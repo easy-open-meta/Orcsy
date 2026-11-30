@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { NButton, NCard, NCheckbox, NInput, NPagination, NSelect, NSpin, NSwitch, NTag } from 'naive-ui'
 import { computed, reactive, ref, shallowRef } from 'vue'
-import { navigateTo, openCommitDlg, openGuide, openProjectEdit, openTaskNew, openTaskView, refresh, store, ui } from '../store'
+import { navigateTo, openCommitDlg, openGroupChat, openGuide, openProjectEdit, openTaskNew, openTaskView, refresh, store, ui } from '../store'
 import { isMobile } from '../mobile'
 import { PRI_COLOR, ST_NAME, ST_TYPE } from '../theme'
 import { parseLogEntries, relTime } from '../utils'
@@ -458,6 +458,9 @@ async function quickAdd(p: ProjectT): Promise<void> {
         </template>
         <template #footer>
           <div class="card-footer-ops">
+            <NButton size="tiny" type="primary" @click="openGroupChat(p.name)">
+              <i class="ms sm">chat</i> {{ it('群聊') }}
+            </NButton>
             <NButton size="tiny" @click="openFolder(p)">{{ it('打开文件夹') }}</NButton>
             <NButton size="tiny" @click="openTaskNew(p.name)">{{ it('新建任务') }}</NButton>
             <NButton size="tiny" @click="openGuide(p.name)">AGENT.md</NButton>
@@ -470,6 +473,11 @@ async function quickAdd(p: ProjectT): Promise<void> {
         <div class="pathline">
           <span class="path">{{ p.path }}</span>
           <span class="counts">{{ stats(p) }}</span>
+        </div>
+
+        <div v-if="p.chat?.last_body" class="chatpreview">
+          <i class="ms sm">forum</i>
+          <span class="cp-text">{{ p.chat.last_body }}</span>
         </div>
 
         <div class="quickadd">
@@ -684,6 +692,10 @@ async function quickAdd(p: ProjectT): Promise<void> {
 .pathline { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
 .path { font-size: 12px; color: var(--dim); word-break: break-all; min-width: 0; }
 .counts { flex: none; font-size: 12px; color: var(--dim); }
+.chatpreview { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--faint);
+  margin-bottom: 8px; min-width: 0; }
+.chatpreview .ms { flex: none; }
+.chatpreview .cp-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .quickadd { display: flex; gap: 6px; margin-bottom: 10px; }
 .quickadd .qpri { width: 88px; flex: none; }
 .tasks { display: flex; flex-direction: column; gap: 8px; }

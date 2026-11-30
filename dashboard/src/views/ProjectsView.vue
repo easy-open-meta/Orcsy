@@ -3,10 +3,11 @@
 // 卡片交互（启停/任务列表/拖拽/批量操作/归档查看）与看板页同款，此处不重复
 // 看板顶部的调度状态条与运行日志。
 import { NButton, NCard, NCheckbox, NEmpty, NInput, NPagination, NSelect, NSwitch, NTag } from 'naive-ui'
-import { computed, reactive, ref, shallowRef } from 'vue'
+import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { api, type ProjectT, type TaskT } from '../api'
 import DagView from '../components/DagView.vue'
-import { openCommitDlg, openGuide, openProjectEdit, openTaskNew, openTaskView, refresh, store, ui } from '../store'
+import ProjectChat from '../components/ProjectChat.vue'
+import { openCommitDlg, openGroupChat, openGuide, openProjectEdit, openTaskNew, openTaskView, refresh, store, ui } from '../store'
 import { PRI_COLOR, ST_NAME, ST_TYPE } from '../theme'
 import { tNow as it, tFmt } from '../lang'
 
@@ -30,6 +31,25 @@ function roleBadgeText(role: string): string {
   }
   return map[role] || role
 }
+
+// ---- 展示方式：卡片 / 聊天（聊天软件式：左群组列表 + 右聊天窗） ----
+const viewMode = shallowRef<'cards' | 'chat'>('cards')
+const chatProject = shallowRef('')
+function setViewMode(mode: 'cards' | 'chat'): void {
+  viewMode.value = mode
+  if (mode === 'chat' && !chatProject.value && projects.value.length) {
+    chatProject.value = projects.value[0].name
+  }
+}
+function selectChat(name: string): void {
+  chatProject.value = name
+}
+// 选中群组被移除时回退到第一个
+watch(projects, (list) => {
+  if (chatProject.value && !list.some(p => p.name === chatProject.value)) {
+    chatProject.value = list[0]?.name || ''
+  }
+})
 
 // ---- 任务排序与卡片内分页（与看板页同规则：状态分组 → 优先级 → 拖拽 order） ----
 // 待审批排在待办之前：它最需要人处理，应一眼看到
@@ -379,11 +399,20 @@ async function quickAdd(p: ProjectT): Promise<void> {
   <div class="projpage">
     <div class="head" v-if="store.state">
       <span class="hint">{{ tFmt('共 {p0} 个受管项目 · 每页 {p1} 个，翻页按需渲染', { p0: total, p1: PAGE_SIZE }) }}</span>
+      <div class="viewmode">
+        <NButton size="tiny" :type="viewMode === 'cards' ? 'primary' : 'default'" @click="setViewMode('cards')">
+          <i class="ms sm">grid_view</i> {{ it('卡片') }}
+        </NButton>
+        <NButton size="tiny" :type="viewMode === 'chat' ? 'primary' : 'default'" @click="setViewMode('chat')">
+          <i class="ms sm">forum</i> {{ it('聊天') }}
+        </NButton>
+      </div>
     </div>
     <div v-if="store.state && !total" class="empty">
       <NEmpty :description="it('还没有项目，点右上「＋ 新建项目」添加')" />
     </div>
 
+    <template v-if="viewMode === 'cards'">
     <div class="grid">
       <NCard v-for="p in pagedProjects" :key="p.name" class="proj"
              :title="p.name" size="small">
@@ -439,6 +468,9 @@ async function quickAdd(p: ProjectT): Promise<void> {
         </template>
         <template #footer>
           <div class="card-footer-ops">
+            <NButton size="tiny" type="primary" @click="openGroupChat(p.name)">
+              <i class="ms sm">chat</i> {{ it('群聊') }}
+            </NButton>
             <NButton size="tiny" @click="openFolder(p)">{{ it('打开文件夹') }}</NButton>
             <NButton size="tiny" @click="openTaskNew(p.name)">{{ it('新建任务') }}</NButton>
             <NButton size="tiny" @click="openGuide(p.name)">AGENT.md</NButton>
@@ -451,6 +483,11 @@ async function quickAdd(p: ProjectT): Promise<void> {
         <div class="pathline">
           <span class="path">{{ p.path }}</span>
           <span class="counts">{{ stats(p) }}</span>
+        </div>
+
+        <div v-if="p.chat?.last_body" class="chatpreview">
+          <i class="ms sm">forum</i>
+          <span class="cp-text">{{ p.chat.last_body }}</span>
         </div>
 
         <div class="quickadd">
@@ -615,12 +652,35 @@ async function quickAdd(p: ProjectT): Promise<void> {
       <NPagination :page="safePage" :page-count="pageCount"
                    @update:page="onPageChange" />
     </div>
+    </template>
+
+    <!-- 聊天模式：左群组列表 + 右聊天窗 -->
+    <template v-else>
+      <div class="chatlayout">
+        <aside class="chatside">
+          <button v-for="p in projects" :key="p.name" type="button" class="chatgroup"
+                  :class="{ active: p.name === chatProject }" @click="selectChat(p.name)">
+            <span class="cg-head">
+              <i class="ms sm">chat</i>
+              <span class="cg-name">{{ p.name }}</span>
+              <span v-if="p.team_enabled" class="cg-members">{{ p.team_members_effective?.length || 0 }}</span>
+            </span>
+            <span class="cg-preview">{{ p.chat?.last_body || it('暂无消息') }}</span>
+          </button>
+        </aside>
+        <main class="chatmain">
+          <ProjectChat v-if="chatProject" :project="chatProject" />
+          <div v-else class="chatempty">{{ it('选择左侧群组开始聊天') }}</div>
+        </main>
+      </div>
+    </template>
   </div>
 </template>
 
 <style scoped>
 .projpage { padding: 0 20px; overflow-x: clip; }
-.head { margin-bottom: 12px; }
+.head { margin-bottom: 12px; display: flex; align-items: center; gap: 12px; }
+.viewmode { display: flex; gap: 6px; margin-left: auto; }
 .hint { font-size: 12px; color: var(--faint); }
 .empty { color: var(--faint); font-size: 13px; text-align: center; padding: 40px 0; }
 /* align-items: start——卡片保持自身内容高度：同行某卡展开任务列表变高时，
@@ -635,6 +695,32 @@ async function quickAdd(p: ProjectT): Promise<void> {
 .pathline { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
 .path { font-size: 12px; color: var(--dim); word-break: break-all; min-width: 0; }
 .counts { flex: none; font-size: 12px; color: var(--dim); }
+.chatpreview { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--faint);
+  margin-bottom: 8px; min-width: 0; }
+.chatpreview .ms { flex: none; }
+.chatpreview .cp-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* 聊天式布局：左群组列表 + 右聊天窗 */
+.chatlayout { display: flex; gap: 12px; height: calc(100vh - 152px); min-height: 420px; }
+.chatside { width: 264px; flex: none; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 6px; }
+.chatgroup { display: flex; flex-direction: column; gap: 3px; width: 100%; border: 0; background: none; padding: 8px 10px; border-radius: 8px; cursor: pointer; text-align: left; color: var(--text); }
+.chatgroup:hover { background: rgba(91, 140, 255, 0.08); }
+.chatgroup.active { background: rgba(91, 140, 255, 0.14); }
+.cg-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cg-head .ms { flex: none; color: var(--faint); }
+.cg-name { flex: 1; font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cg-members { flex: none; font-size: 11px; color: var(--faint); }
+.cg-preview { font-size: 12px; color: var(--dim); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chatmain { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.chatempty { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--faint); font-size: 13px; }
+@media (max-width: 820px) {
+  .chatlayout { flex-direction: column; }
+  .chatside { width: auto; max-height: 180px; }
+}
+/* 手机端（≤768 顶栏 49px + 底部导航 64px + 头部约 50px）：给聊天窗限定高度，
+   否则 height:auto 下消息一多整页无限拉长、输入框沉到页面底部 */
+@media (max-width: 768px) {
+  .chatlayout { height: calc(100vh - 180px); min-height: 380px; }
+}
 .quickadd { display: flex; gap: 6px; margin-bottom: 10px; }
 .quickadd .qpri { width: 88px; flex: none; }
 /* 任务列表折叠条：整行可点，空列表也显示；默认收起以节约卡片高度 */
