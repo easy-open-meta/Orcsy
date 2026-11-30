@@ -255,6 +255,7 @@ requires_human_approval: true   # optional: a human must approve before this tas
 
 - Each round the system scans tasks with `status: open`, sorts them **by priority P0 → P4** and executes in order;
 - A task marked `requires_human_approval: true` (or any task, when the global *task approval gate* is on) is first parked as `awaiting_approval` — no worktree, no tokens — until you approve or reject it in the dashboard. Approval lets **one** execution through; requeueing asks again. Every task also has a comment thread where `@member` asks a team member for a read-only second opinion;
+- Every project is also a **group chat**: send a message to dispatch a task — `@one member` assigns it exclusively to that member, no `@` lets the PM break it down, `@several` asks each member for a read-only opinion, and `/进度 @member` reports that member's progress. The Projects page offers a chat-app layout (group list on the left, chat on the right) alongside the card grid;
 - Status is set to `in_progress` before execution; afterwards it is written back as `done` / `blocked` with an "Agent result" section (summary, commit, changed files, blocking reason); `done` tasks are archived to `tasks/done/`;
 - Format errors (missing title, invalid priority, etc.) are annotated as HTML comments at the top of the file, waiting for manual fixes.
 

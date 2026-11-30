@@ -81,6 +81,11 @@
 `/api/task/approval/request`（POST 人工发起审批）、`/api/task/approval`
 （POST `{project, id | ids, approved, comment}`，`comment` 必填；**API Key 不可代批**，返回 `400`）。
 
+项目群聊与 @指派（0.x 节奏演进，稳定后再评估纳入冻结面）：
+`/api/project/chat`（GET `?project=` → 消息列表 + 可 `@` 成员 + 最后一条摘要；POST
+`{project, body}` → 解析 `@成员` → 建任务并写 `assignee`：0 个 @ 走 PM 拆单、1 个 @
+定向指派该成员、≥2 个 @ 建任务并逐成员征求只读建议；未知成员/空消息返回 `400`）。
+
 `/api/llm/*`、`/api/mirror/*`、`/api/skill/*`、`/api/update/*`、`/api/browse`、
 `/api/mkdir`、`/api/artifact`、`/api/audit`、`/api/egress`、`/api/guide`、
 `/api/approval`、`/api/risk-approval`、`/api/risk-approval/callback/*`、

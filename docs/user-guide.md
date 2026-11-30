@@ -1338,6 +1338,24 @@ Limits on `@` (to keep token spend in check):
 
 The timeout defaults to 0 = wait forever. One restriction applies to API access only: **an API Key cannot approve** — use a logged-in dashboard session.
 
+### 10.29 Project group chat and `@`-directed assignment
+
+Each project is also a **group chat**. On the Projects page, switch between the card grid and the chat-app layout (project groups on the left, the selected group's chat on the right) with the **卡片 / 聊天** toggle; a card's **群聊** button opens the same chat on its own page.
+
+Send a message to dispatch a task:
+
+| Message | Result |
+|---|---|
+| `帮我完成任务编辑框的高度优化。@frontend` | Creates the task and assigns it to `frontend` — **only that member can claim it** |
+| `帮我完成任务编辑框的高度优化。` (no `@`) | Creates the task with no assignee → the PM breaks it down, as usual |
+| `帮我做一个联调页面。@frontend @backend` | Creates the task (no single assignee) and asks **each** mentioned member for a read-only opinion |
+| `/进度 @frontend` | Reports frontend's open/in-progress tasks (reads task files only, no LLM) |
+
+- Type `@` to open the member picker (keyboard ↑/↓ + Enter, or click; multiple members allowed). Chinese lets `@` follow text directly with no space: `帮我做登录页@frontend`.
+- An unknown member rejects the whole message. `@PM` (or no `@`) routes to the PM; in single-Agent mode the only candidate is the project Agent, and the task stays unassigned.
+- The task title is extracted from the message (the `帮我完成` / `帮我` / `完成` lead-ins are stripped; the description stays empty — open the task to add detail).
+- The message and the "task created" confirmation are kept in a persistent per-project chat log (`.chat/project.jsonl`); the project card shows the last message as a preview.
+
 ## 11. Data, backup, and migration
 
 ### 11.1 Where data lives
