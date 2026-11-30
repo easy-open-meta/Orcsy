@@ -21,10 +21,11 @@ function roleLabel(role: string): string {
 }
 
 // ---- 看板仅展示有正在执行任务的项目（其余项目在「项目」页管理） ----
+// 待审批（awaiting_approval）的任务不在执行，但同样需要人盯着——一并纳入
 const runningProjects = computed(() => {
   const list = store.state?.projects || []
   return list.filter(p =>
-    p.tasks.some(t => t.status === 'in_progress') ||
+    p.tasks.some(t => t.status === 'in_progress' || t.status === 'awaiting_approval') ||
     (p.active_roles && Object.keys(p.active_roles).length > 0)
   )
 })
@@ -44,13 +45,15 @@ function stats(p: ProjectT): string {
   const c: Record<string, number> = {}
   for (const t of p.tasks) c[t.status] = (c[t.status] || 0) + 1
   const parts: string[] = []
+  if (c.awaiting_approval) parts.push(tFmt('{p0} 待审批', { p0: c.awaiting_approval }))
   if (c.open) parts.push(tFmt('{p0} 待办', { p0: c.open }))
   if (c.in_progress) parts.push(tFmt('{p0} 执行中', { p0: c.in_progress }))
   if (c.blocked) parts.push(tFmt('{p0} 受阻', { p0: c.blocked }))
   return parts.join(' · ') || it('无待办')
 }
 
-const STATUS_ORD: Record<string, number> = { open: 0, in_progress: 1, blocked: 2, cancelled: 3 }
+// 待审批排在待办之前：它最需要人处理，应一眼看到
+const STATUS_ORD: Record<string, number> = { awaiting_approval: 0, open: 1, in_progress: 2, blocked: 3, cancelled: 4 }
 const sorted = (p: ProjectT) =>
   [...p.tasks].sort((a, b) => {
     // 与 Agent 领取顺序一致：状态分组 → 优先级 → 同 P 内按拖拽 order
@@ -546,6 +549,14 @@ async function quickAdd(p: ProjectT): Promise<void> {
                     :bordered="false" :title="it('Agent 有操作挂起等待人工审批，点顶栏「待审批」处理')">
                 <i class="ms sm">pause_circle</i> {{ it('待审批') }}
               </NTag>
+              <NTag v-if="(tk.comment_count || 0) > 0" size="small" :bordered="false"
+                    :title="tFmt('{p0} 条评论（点击查看任务）', { p0: tk.comment_count ?? 0 })">
+                <i class="ms sm">forum</i> {{ tk.comment_count }}
+              </NTag>
+              <NTag v-else-if="tk.status === 'open' && tk.requires_human_approval === true" size="small"
+                    :bordered="false" :title="it('执行前需要人工审批')">
+                <i class="ms sm">rule</i> {{ it('需审批') }}
+              </NTag>
             </div>
             <div class="t-meta">
               {{ tk.id }}<template v-if="tk.labels.length"> · {{ tk.labels.join(', ') }}</template><template v-if="tk.assignee"> · {{ it('角色') }} {{ tk.assignee }}</template><template v-if="tk.depends_on && tk.depends_on.length"> · {{ it('前置') }} {{ tk.depends_on.join(', ') }}</template>
@@ -562,7 +573,9 @@ async function quickAdd(p: ProjectT): Promise<void> {
                 <NButton size="tiny" :title="it('下移（同一优先级分组内）')"
                          @click="moveTask(p, tk, 1)"><i class="ms sm">keyboard_arrow_down</i></NButton>
               </template>
-              <NButton v-if="tk.status !== 'open' && tk.status !== 'cancelled'" size="tiny"
+              <!-- 待审批的任务不给「重新入队」：改回 open 不等于批准，下一轮会重新挂起；
+                   请在任务详情里同意或拒绝 -->
+              <NButton v-if="tk.status !== 'open' && tk.status !== 'cancelled' && tk.status !== 'awaiting_approval'" size="tiny"
                        @click="setStatus(p, tk, 'open')">{{ it('重新入队') }}</NButton>
               <NButton v-if="tk.status === 'open' || tk.status === 'in_progress'" size="tiny"
                        @click="setStatus(p, tk, 'done')">{{ it('标记完成') }}</NButton>

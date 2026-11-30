@@ -121,6 +121,16 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
 from . import __version__, git_service, masking, notify, settings_service, updater
 from . import skills as skills_lib
+from . import task_approval as task_approval_mod
+from .task_comments import (
+    MAX_BODY_CHARS,
+    append_comment,
+    comment_summary,
+    get_mention_runner,
+    mention_candidates,
+    parse_mentions,
+    read_comments,
+)
 from .agent import ProjectAgent
 from .approvals import MUTATING_TOOLS, RISKY_TOOLS, get_manager
 from .quorum_approval import get_manager as get_quorum_manager
@@ -169,6 +179,9 @@ from .task_model import (
 )
 from .task_service import (
     TaskConflictError,
+)
+from .task_service import (
+    adopt_comments as _svc_adopt_comments,
 )
 from .task_service import (
     auto_task_id as _svc_auto_task_id,
@@ -248,6 +261,10 @@ _POST_AUDIT_ACTIONS = {
     "/api/project/issues-sync": "project.issues_sync",
     "/api/project/resume": "project.resume",
     "/api/approval": "approval.respond",
+    "/api/task/comments": "task.comment",
+    "/api/task/approval/request": "task.approval_request",
+    "/api/task/approval": "task.approval",
+    "/api/task/adopt-comments": "task.adopt_comments",
     "/api/skill": "skill.save",
     "/api/skill/remove": "skill.remove",
     "/api/skill/enabled": "skill.toggle",
@@ -801,6 +818,123 @@ class AppState:
         return {"ok": True,
                 "message": "已发送停止信号，任务将在当前工具调用边界中止并标记为已取消"}
 
+    # ---- 任务评论区（#11）与任务级人类审批门（#12） ----
+
+    @staticmethod
+    def _human_author(actor: str, actor_name: str = "") -> dict:
+        """评论/审批里的人类作者：会话用户记「用户」，API Key 记哈希前缀。"""
+        actor = str(actor or "")
+        if actor.startswith("api_key:"):
+            return {"type": "human", "id": actor, "name": f"API Key({actor[8:]})"}
+        return {"type": "human", "id": actor or "user", "name": actor_name or "用户"}
+
+    def _comment_target(self, project: str, task_id: str):
+        """评论/审批端点的公共定位：返回 (agent, task_id, task_path, Task)。
+
+        沿用 task_path 的 ID 合法性与路径越界校验；归档任务仍可 GET 回看评论，
+        发表评论由调用方按状态拒绝（add_task_comment）。
+        """
+        agent = self.agents.get(project)
+        if agent is None:
+            raise ValueError(f"未知项目：{project}")
+        _svc_task_path(self.agents, project, task_id)  # 仅做校验
+        found = task_approval_mod.find_task(self.agents, project, task_id)
+        if found is None:
+            raise ValueError(f"任务不存在：{task_id}")
+        path, task = found
+        return agent, task_id, path, task
+
+    def task_comments(self, params: dict) -> dict:
+        """任务评论列表 + 可 @ 成员 + 在途 @ 状态（任务弹窗打开/轮询时拉取）。"""
+        project = str(params.get("project") or "").strip()
+        task_id = str(params.get("id") or "").strip()
+        agent, task_id, _path, task = self._comment_target(project, task_id)
+        comments = read_comments(agent.tasks_dir, task_id)
+        runner = get_mention_runner()
+        inflight = runner.inflight_for(project, task_id) if runner is not None else []
+        approval = None
+        if not task.error and task.status == task_approval_mod.STATUS_AWAITING_APPROVAL:
+            approval = task_approval_mod.describe(agent.tasks_dir, task)
+            approval["project"] = project
+        return {
+            "ok": True, "comments": comments,
+            "members": mention_candidates(agent),
+            "inflight": inflight,
+            "approval": approval,
+            "status": task.status,
+            "requires_human_approval": task.requires_human_approval,
+            "task_approval_cfg": {
+                "enabled": self.config.task_approval.enabled,
+                "timeout_minutes": self.config.task_approval.timeout_minutes,
+                "timeout_action": self.config.task_approval.timeout_action,
+            },
+        }
+
+    def add_task_comment(self, data: dict, *, actor: str = "",
+                         actor_name: str = "") -> dict:
+        """发表一条人类评论；含 @成员 时入队征求只读意见。
+
+        未知成员整条拒绝（ValueError → 400），不静默丢弃。
+        """
+        project = str(data.get("project") or "").strip()
+        task_id = str(data.get("id") or "").strip()
+        body = str(data.get("body") or "").strip()
+        if not body:
+            raise ValueError("评论内容不能为空")
+        if len(body) > MAX_BODY_CHARS:
+            raise ValueError(f"评论过长（最多 {MAX_BODY_CHARS} 字符）")
+        reply_to = str(data.get("reply_to") or "").strip()
+        agent, task_id, path, task = self._comment_target(project, task_id)
+        if path.parent.name == "done" or task.status in ("done", "cancelled"):
+            # 与看板只读态一致：归档/终态任务只能回看，不能新发言（否则
+            # append_comment 会把新评论写到活跃 sidecar，与归档文件脑裂）
+            raise ValueError("已归档或已终态（done/cancelled）的任务只读回看，不能发表评论")
+        mentions = parse_mentions(body, mention_candidates(agent))
+        rec = append_comment(
+            agent.tasks_dir, task_id,
+            author=self._human_author(actor, actor_name), body=body,
+            mentions=mentions, reply_to=reply_to)
+        log.info("Web 评论 %s/%s（%d 字，@%d 人）", project, task_id, len(body), len(mentions))
+        if mentions:
+            runner = get_mention_runner()
+            if runner is not None:
+                runner.submit(project, task_id)
+        return {"ok": True, "comment": rec, "queued": mentions}
+
+    def adopt_comments(self, data: dict) -> dict:
+        """把评论采纳进任务正文「补充需求」节（task_service.adopt_comments）。
+
+        评论区是讨论与依据、对执行器不可见；正文才是唯一真值。awaiting 任务
+        采纳即编辑（凭证作废、写回 open、重新触发审批），状态在返回体里回传。"""
+        return _svc_adopt_comments(self.agents, data)
+
+    def task_approval_request(self, data: dict, *, actor: str = "",
+                              actor_name: str = "") -> dict:
+        """人工对 open 任务发起审批（挂起等人决定）。"""
+        project = str(data.get("project") or "").strip()
+        task_id = str(data.get("id") or "").strip()
+        return task_approval_mod.request(
+            self.agents, project, task_id, actor=actor, actor_name=actor_name)
+
+    def task_approval_respond(self, data: dict, *, actor: str = "",
+                              actor_name: str = "") -> dict:
+        """同意/拒绝任务审批；意见必填；API Key 不允许代批（同风险审批规则）。"""
+        if str(actor or "").startswith("api_key:"):
+            raise ValueError("任务审批仅允许看板登录会话，API Key 不可代批")
+        approved = data.get("approved")
+        if not isinstance(approved, bool):
+            raise ValueError("approved 必须是布尔值")
+        project = str(data.get("project") or "").strip()
+        ids_raw = data.get("ids")
+        if ids_raw is None:
+            ids_raw = [data.get("id")]
+        if not isinstance(ids_raw, list) or not ids_raw:
+            raise ValueError("缺少任务 id")
+        ids = [str(x).strip() for x in ids_raw if str(x).strip()][:100]
+        return task_approval_mod.respond(
+            self.agents, project, ids, approved=approved,
+            comment=str(data.get("comment") or ""), actor=actor, actor_name=actor_name)
+
     # ---- 镜像源测速与应用 ----
 
     def mirror_test(self, data: dict) -> dict:
@@ -844,6 +978,7 @@ class AppState:
             budget_today = {}
         bcfg = self.config.budget
         b_limit = int(bcfg.max_tokens_per_project_per_day or 0)
+        pending_task_approvals_all: list[dict] = []
         try:
             health = get_resilience_store().snapshot()
         except Exception:  # noqa: BLE001 — 熔断状态异常不影响看板
@@ -871,11 +1006,21 @@ class AppState:
                     })
             # 所有文件（含 in_progress/blocked/cancelled），不只是 open
             all_tasks = []
+            pending_task_approvals: list[dict] = []
             if agent.tasks_dir.is_dir():
                 for f in sorted(agent.tasks_dir.glob("*.md")):
                     t = parse_task_file(f)
                     dep_info = None if t.error else evaluate_task_dependencies(t, all_statuses, done_ids)
-                    all_tasks.append(self._task_dict(t, dep_info))
+                    item = self._task_dict(t, dep_info)
+                    # 评论数徽标（轻量：只数行数，不解析正文）
+                    item["comment_count"] = comment_summary(agent.tasks_dir, t.id)["count"]
+                    all_tasks.append(item)
+                    # 任务级人工审批：挂起中的任务进顶栏「待审批」分区
+                    if (not t.error
+                            and t.status == task_approval_mod.STATUS_AWAITING_APPROVAL):
+                        entry = task_approval_mod.describe(agent.tasks_dir, t)
+                        entry["project"] = name
+                        pending_task_approvals.append(entry)
             is_git = agent.executor.probe_git_repo()
             pending_git = (git_service.pending_changes(agent) if is_git
                            else {"is_git": False, "count": 0, "files": [], "repos": []})
@@ -942,6 +1087,7 @@ class AppState:
                                  for t in errors],
                 "archived": archived[-30:],
             })
+            pending_task_approvals_all.extend(pending_task_approvals)
         return {
             "version": __version__,
             "config_path": str(self.config.source_path) if self.config.source_path else "",
@@ -1163,6 +1309,17 @@ class AppState:
                 for item in get_quorum_manager(
                     claims_state_dir(self.config)).pending()
             ],
+            # 任务级人类审批门（执行前）：配置 + 挂起中的任务
+            "task_approval_cfg": {
+                "enabled": self.config.task_approval.enabled,
+                "timeout_minutes": self.config.task_approval.timeout_minutes,
+                "timeout_action": self.config.task_approval.timeout_action,
+            },
+            "task_approvals": pending_task_approvals_all,
+            "task_comments_cfg": {
+                "enabled": self.config.task_comments.enabled,
+                "max_per_task_daily": self.config.task_comments.max_per_task_daily,
+            },
             # 命令白名单开关：全局生效 map + 默认白名单目录（逐命令 NSwitch 用）
             "commands_cfg": dict(self.config.commands.enabled),
             "commands_catalog": list(DEFAULT_ALLOWED_COMMANDS),
@@ -1368,6 +1525,8 @@ class AppState:
             "split_depth": t.split_depth,
             "qa_round": t.qa_round,
             "created_by": t.created_by,
+            # 执行前人工审批标注：true 必等 / false 必不等 / null 跟随全局开关
+            "requires_human_approval": t.requires_human_approval,
         }
         if dep_info is not None:
             out["dep_state"] = dep_info["dep_state"]
@@ -1898,6 +2057,8 @@ class AppState:
         # 熔断阈值热生效；状态文件位置不变
         configure_resilience(new_cfg.resilience)
         init_resilience_store(new_cfg, force=True)
+        # 任务审批门：全局开关/超时策略热生效（与调度器 reload_config 同源配置）
+        task_approval_mod.configure(new_cfg.task_approval)
         # agents 覆盖全部项目（含停用的，便于看板展示与编辑）；
         # 调度器只留启用的（reload_config 已按 enabled 过滤）
         self.agents = self._build_agents(new_cfg)
@@ -2183,9 +2344,9 @@ class AppState:
         if not updater.can_apply():
             return  # 源码/Docker 运行不参与换名安装，不消费标记
         res = updater.read_update_result()
+        updater.clear_update_result()  # 新鲜与否都消费掉：过期残留不弹窗也不再残留
         if res is None:
             return
-        updater.clear_update_result()
         if res.get("ok"):
             updater.append_install_log(self.install_log, "上次升级成功，新版本已启动")
             return
@@ -2762,6 +2923,14 @@ class WebHandler(BaseHTTPRequestHandler):
         detail: dict = {"status": status}
         if path in ("/api/config", "/api/task", "/api/project"):
             detail["keys"] = sorted(str(k) for k in body.keys())
+        elif path == "/api/task/comments":
+            # 只记元数据，不记评论正文（同审计日志「不记任务正文」约定）；
+            # mentions 是服务端解析结果，请求 body 里没有，不记录假数据
+            detail["chars"] = len(str(body.get("body") or ""))
+        elif path == "/api/task/approval":
+            detail["decision"] = "approved" if body.get("approved") else "rejected"
+            detail["count"] = (len(body["ids"]) if isinstance(body.get("ids"), list)
+                               else 1)
         self._audit(action, target=self._audit_target(body),
                     result=result, detail=detail,
                     actor=getattr(self, "_audit_actor", None))
@@ -2897,6 +3066,11 @@ class WebHandler(BaseHTTPRequestHandler):
         elif path == "/api/task":
             try:
                 self._json(self.state.get_task(self._query_params()))
+            except (ValueError, OSError) as e:
+                self._json({"ok": False, "message": str(e)}, 400)
+        elif path == "/api/task/comments":
+            try:
+                self._json(self.state.task_comments(self._query_params()))
             except (ValueError, OSError) as e:
                 self._json({"ok": False, "message": str(e)}, 400)
         elif path == "/api/skill":
@@ -3073,6 +3247,17 @@ class WebHandler(BaseHTTPRequestHandler):
                 self._json(self.state.clear_tasks(body))
             elif path == "/api/task/delete":
                 self._json(self.state.delete_task(body))
+            elif path == "/api/task/comments":
+                self._json(self.state.add_task_comment(
+                    body, actor=getattr(self, "_audit_actor", "")))
+            elif path == "/api/task/approval/request":
+                self._json(self.state.task_approval_request(
+                    body, actor=getattr(self, "_audit_actor", "")))
+            elif path == "/api/task/approval":
+                self._json(self.state.task_approval_respond(
+                    body, actor=getattr(self, "_audit_actor", "")))
+            elif path == "/api/task/adopt-comments":
+                self._json(self.state.adopt_comments(body))
             elif path == "/api/models":
                 try:
                     self._json(self.state.fetch_models(body))

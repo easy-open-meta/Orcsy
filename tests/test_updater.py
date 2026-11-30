@@ -7,11 +7,13 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import http.server
 import socketserver
 import zipfile
@@ -275,12 +277,17 @@ def check_update_result_marker() -> None:
     write_update_result({"ok": False, "reason": "tray-missing"})
     res = read_update_result()
     assert res == {"ok": False, "reason": "tray-missing"}, res
+    # 时效：新写的标记在窗口内可读；把 mtime 拨到窗口外（模拟历史残留，如
+    # 手动安装包升级后的首次启动读到几天前的标记）→ 不再当作本次升级结果
+    stale = time.time() - 31 * 60
+    os.utime(update_result_path(), (stale, stale))
+    assert read_update_result() is None, "过期残留不得弹窗"
     clear_update_result()
     assert read_update_result() is None
     # reason → 中文说明兜底
     assert "orcsy-tray" in result_message("tray-missing")
     assert "未知" in result_message("no-such-reason") or "no-such-reason" in result_message("no-such-reason")
-    print("更新结果标记读写 + reason 中文映射 ✅")
+    print("更新结果标记读写 + 时效过滤 + reason 中文映射 ✅")
 
 
 def check_install_log() -> None:

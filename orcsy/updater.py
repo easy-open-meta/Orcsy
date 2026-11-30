@@ -471,6 +471,12 @@ def update_result_path() -> Path:
     return Path(tempfile.gettempdir()) / "orcsy-update-result.json"
 
 
+# 结果标记的时效：看护脚本写完到新进程启动只隔秒~分钟（含提权复制也以分钟计）。
+# %TEMP% 里的标记跨重启、跨安装包存活——隔了几小时/几天才被读到的只可能是
+# 历史残留（如手动安装包升级后的首次启动），不得当作本次升级结果弹窗
+_RESULT_MAX_AGE_SECONDS = 30 * 60
+
+
 def write_update_result(res: dict) -> None:
     try:
         update_result_path().write_text(json.dumps(res, ensure_ascii=False),
@@ -479,12 +485,18 @@ def write_update_result(res: dict) -> None:
         pass
 
 
-def read_update_result() -> dict | None:
+def read_update_result(max_age_seconds: float = _RESULT_MAX_AGE_SECONDS) -> dict | None:
     try:
-        data = json.loads(update_result_path().read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else None
+        path = update_result_path()
+        age = time.time() - path.stat().st_mtime
+        res = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    if not isinstance(res, dict):
+        return None
+    if age > max_age_seconds:
+        return None  # 过期残留：消费方会顺手清掉，不再残留也不弹窗
+    return res
 
 
 def clear_update_result() -> None:

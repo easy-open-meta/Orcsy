@@ -18,6 +18,7 @@ const ST_COLOR: Record<string, string> = {
   blocked: '#e05a4e',
   done: '#39ad5a',
   cancelled: '#9aa3b2',
+  awaiting_approval: '#c08a2e',
 }
 const ST_TEXT: Record<string, string> = {
   open: '待办',
@@ -25,6 +26,7 @@ const ST_TEXT: Record<string, string> = {
   blocked: '受阻',
   done: '已完成',
   cancelled: '已取消',
+  awaiting_approval: '待审批',
 }
 
 const layout = computed(() => {

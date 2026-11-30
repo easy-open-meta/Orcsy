@@ -110,10 +110,12 @@ export const themeOverrides = computed<GlobalThemeOverrides>(() => (theme.value 
 // 任务状态 → n-tag 类型映射
 export const ST_TYPE: Record<string, 'default' | 'info' | 'success' | 'warning' | 'error'> = {
   open: 'info', in_progress: 'warning', done: 'success', blocked: 'error', cancelled: 'default',
+  awaiting_approval: 'warning',
 }
 // 任务状态名（按当前语言；ST_NAME 保留为简中键 → 译文的响应式映射）
 const ST_NAME_ZH: Record<string, string> = {
   open: '待办', in_progress: '执行中', done: '已完成', blocked: '受阻', cancelled: '已取消',
+  awaiting_approval: '待审批',
 }
 export const ST_NAME = computed<Record<string, string>>(() => {
   const out: Record<string, string> = {}

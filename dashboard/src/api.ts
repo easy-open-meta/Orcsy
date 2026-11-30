@@ -2,7 +2,7 @@ import { tNow, tFmt } from './lang'
 // 后端 API 的类型化封装。端点与 orcsy/web.py 的 do_GET/do_POST 一一对应。
 
 export type ThemeName = 'dark' | 'light'
-export type TaskStatus = 'open' | 'in_progress' | 'done' | 'blocked' | 'cancelled'
+export type TaskStatus = 'open' | 'in_progress' | 'done' | 'blocked' | 'cancelled' | 'awaiting_approval'
 
 export type AgentRoleType = 'pm' | 'backend' | 'frontend' | 'qa' | 'custom'
 
@@ -121,6 +121,10 @@ export interface TaskT {
   blocking_deps?: { id: string; status: string }[]
   dep_done_count?: number
   dep_total_count?: number
+  /** 执行前人工审批标注：true 必等 / false 必不等 / null 跟随全局开关 */
+  requires_human_approval?: boolean | null
+  /** 评论数徽标 */
+  comment_count?: number
 }
 
 /** 任务详情里的前置依赖概览（Phase 1）：状态/归档/成果摘要 */
@@ -320,6 +324,69 @@ export interface RiskApprovalT {
   }[]
   expires_at?: number
   external_url?: string
+}
+
+/** 一条任务评论（tasks/.comments/<id>.jsonl 的一行） */
+export interface TaskCommentT {
+  id: string
+  task_id: string
+  author: { type: 'human' | 'agent' | 'system'; id: string; name: string }
+  body: string
+  mentions: string[]
+  reply_to: string
+  /** 本条是对哪个成员的 @ 的回复 */
+  mention_of: string
+  run_id: string
+  /** comment = 普通评论；其余为审批/系统记录 */
+  kind: 'comment' | 'approval_request' | 'approval_decision' | 'approval_reminder' | 'mention_status'
+  created_at: string
+  /** approval_decision 用 */
+  decision?: 'approved' | 'rejected' | 'timeout'
+  source?: string
+  by?: string
+}
+
+/** 可被 @ 的项目小组成员 */
+export interface MentionMemberT {
+  id: string
+  name: string
+  role: string
+  icon: string
+}
+
+export interface TaskApprovalCfgT {
+  enabled: boolean
+  timeout_minutes: number
+  timeout_action: 'block' | 'reject' | 'remind'
+}
+
+/** 一个挂起中的任务级人工审批（执行前） */
+export interface TaskApprovalT {
+  project: string
+  id: string
+  title: string
+  priority: string
+  assignee: string
+  requested_at: string
+  requested_by: string
+  /** 超时时刻（ISO）；空 = 不超时 */
+  timeout_at: string
+  /** 触发依据 */
+  source: string
+}
+
+/** GET /api/task/comments 的响应 */
+export interface TaskCommentsRespT {
+  ok: boolean
+  comments: TaskCommentT[]
+  members: MentionMemberT[]
+  /** 正在征求中的 (评论, 成员) 对 */
+  inflight: { comment_id: string; member_id: string }[]
+  /** 任务处于等待审批时的请求信息；否则 null */
+  approval: TaskApprovalT | null
+  status: TaskStatus
+  requires_human_approval: boolean | null
+  task_approval_cfg: TaskApprovalCfgT
 }
 
 /** 一个外部审批 Provider（/api/state.approval_providers；secret 只回掩码） */
@@ -582,6 +649,11 @@ export interface AppStateT {
   }
   /** 当前挂起的合入前风险审批请求 */
   risk_approvals: RiskApprovalT[]
+  /** 任务级人工审批门（执行前）：配置 + 挂起中的任务 */
+  task_approval_cfg: TaskApprovalCfgT
+  task_approvals: TaskApprovalT[]
+  /** 评论区 @Agent：配置 */
+  task_comments_cfg: { enabled: boolean; max_per_task_daily: number }
   /** 全局命令白名单开关：只含显式设置过的项，未列出的命令默认放行 */
   commands_cfg: Record<string, boolean>
   /** 默认命令白名单目录（逐命令开关用，含通配符模式如 gradle*） */
@@ -853,6 +925,9 @@ export const api = {
       dep_tasks?: TaskDepT[]
       parent_id: string
       qa_round: number
+      /** 执行前人工审批标注（null = 未标注，跟随全局开关） */
+      requires_human_approval?: boolean | null
+      comments?: { count: number; last_at: string }
       description: string
       archived: boolean
       version_token: string
@@ -895,6 +970,8 @@ export const api = {
   taskSave: (p: {
     project: string; id: string; title: string; priority: string; status: string
     labels: string[]; assignee: string; description: string; depends_on?: string[]
+    /** 执行前人工审批三态：true 必等 / false 必不等 / null 或省略 = 清除标注跟随全局 */
+    requires_human_approval?: boolean | null
     /** 乐观锁比对基准（编辑已有任务时必带）：与磁盘版本不符返回 409 Conflict */
     base_version?: string
     /** true=409 冲突后用户明确选择「保留我的修改」：强制覆盖落盘 */
@@ -1025,6 +1102,21 @@ export const api = {
   /** 响应一条合入前风险审批（仅看板登录会话可批，API Key 会被后端拒绝） */
   riskApprovalRespond: (id: string, approved: boolean, comment = '') =>
     post('/api/risk-approval', { id, approved, comment }),
+  /** 任务评论列表 + 可 @ 成员 + 在途 @ 状态（任务弹窗打开/轮询时拉取） */
+  taskComments: (project: string, id: string) =>
+    get(`/api/task/comments?project=${encodeURIComponent(project)}&id=${encodeURIComponent(id)}`) as Promise<TaskCommentsRespT>,
+  /** 发表任务评论；正文含 @成员 时后端入队征求只读意见（未知成员 400） */
+  taskCommentAdd: (p: { project: string; id: string; body: string; reply_to?: string }) =>
+    post('/api/task/comments', p) as Promise<{ ok: boolean; comment: TaskCommentT; queued: string[] }>,
+  /** 人工对 open 任务发起执行前审批（挂起等人决定） */
+  taskApprovalRequest: (project: string, id: string) =>
+    post('/api/task/approval/request', { project, id }) as Promise<{ ok: boolean; id: string }>,
+  /** 同意/拒绝任务审批：意见必填；仅看板登录会话可批，API Key 会被后端拒绝 */
+  taskApprovalRespond: (p: { project: string; ids: string[]; approved: boolean; comment: string }) =>
+    post('/api/task/approval', p) as Promise<{ ok: boolean; decided: string[]; failed: { id: string; reason: string }[] }>,
+  /** 把评论采纳进任务正文「补充需求」节（open/awaiting/blocked 可用；awaiting 采纳即编辑，重新触发审批） */
+  taskAdoptComments: (p: { project: string; id: string; comment_ids: string[] }) =>
+    post('/api/task/adopt-comments', p) as Promise<{ ok: boolean; adopted: string[]; status: string }>,
   /** 镜像源测速（category 缺省测全部）：HTTP 直连探测（绕过系统代理），结果存服务端边车 */
   mirrorTest: (category?: string) => post('/api/mirror/test', { category: category ?? '' }) as Promise<{
     ok: boolean; message: string

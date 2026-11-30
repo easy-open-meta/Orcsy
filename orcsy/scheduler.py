@@ -69,6 +69,14 @@ class Scheduler:
         # 熔断停机（V1-R4）：配置 + 项目健康状态（与租约同 state/ 目录）
         configure_resilience(config.resilience)
         init_resilience_store(config)
+        # 任务审批门 + 评论区 @Agent：配置模块级读取；@Agent 运行器解析执行侧
+        # Agent 名单（热重载后 self.agents 自动指向新名单）
+        from . import task_approval
+        from .task_comments import configure_mention_runner
+        task_approval.configure(config.task_approval)
+        # 运行器按项目名取 Agent：调度器内部是列表，这里给出名字 → Agent 的映射
+        configure_mention_runner(
+            lambda: {a.project.name: a for a in self.agents}, lambda: self.config)
         # 镜像源运行时（测速结果边车与 config.yaml 同目录）：executor 的
         # speedtest_mirrors 工具与 env-setup 技能动态优选段共用
         self.mirror_runtime = mirror_runtime_for(config)
@@ -166,6 +174,8 @@ class Scheduler:
             # 预算/熔断配置热生效（模块级读取）
             configure_budget(new_config.budget)
             configure_resilience(new_config.resilience)
+            from . import task_approval
+            task_approval.configure(new_config.task_approval)
             self.skills_dir = skills_base(new_config)
             self.mirror_runtime = mirror_runtime_for(new_config)
             self._agents_stale = True
@@ -241,6 +251,15 @@ class Scheduler:
         try:
             log.info("========== 调度周期开始 ==========")
             self._rotate_logs_if_due()
+            # 评论区未回复的 @ 续跑（重启后/上次名额已满时留下的）：幂等，已回复的不再跑
+            try:
+                from .task_comments import get_mention_runner
+                runner = get_mention_runner()
+                if runner is not None:
+                    # 调度器的 Agent 名单是列表；运行器按项目名取，这里给出映射
+                    runner.scan_pending({a.project.name: a for a in self.agents})
+            except Exception:  # noqa: BLE001 — 旁路，不阻断调度
+                log.warning("扫描待回复的 @ 失败（忽略）", exc_info=True)
             stats: dict[str, int] = {}
             max_parallel = max(1, self.config.scheduler.max_parallel_agents)
 
@@ -321,6 +340,12 @@ class Scheduler:
     def stop(self) -> None:
         self._stop_event.set()
         self._issue_stop_event.set()
+        # @Agent 运行器联动停机：不再拾取新 @，并请求在途运行在工具/轮次边界
+        # 协作退出。被中断的 mention 留在待回复队列，下次启动自动续跑
+        from .task_comments import get_mention_runner
+        runner = get_mention_runner()
+        if runner is not None:
+            runner.stop()
 
     # ---- 定时拉取远程 Issues（独立后台线程） ----
 

@@ -37,9 +37,9 @@
 | 端点 | 方法 | 说明 |
 | --- | --- | --- |
 | `/api/scan` | POST | 立即触发一轮调度扫描 |
-| `/api/task` | POST | 新建/编辑任务：`{project, id(空=自动), title, priority, status, description, assignee?, depends_on?, base_version?, force_overwrite?}`；`id+base_version` 不符 → `409` |
-| `/api/task/status` | POST | 任务状态变更 |
-| `/api/task/delete` / `/api/task/clear` | POST | 删除 / 清空任务 |
+| `/api/task` | POST | 新建/编辑任务：`{project, id(空=自动), title, priority, status, description, assignee?, depends_on?, requires_human_approval?, base_version?, force_overwrite?}`；`id+base_version` 不符 → `409`。`requires_human_approval` 三态：`true` 必等审批 / `false` 不等 / `null` 或省略 = 清除标注跟随全局开关 |
+| `/api/task/status` | POST | 任务状态变更（不接受 `awaiting_approval`，见下方状态域说明） |
+| `/api/task/delete` / `/api/task/clear` | POST | 删除 / 清空任务（连同其评论） |
 | `/api/task/reorder` | POST | 任务排序 |
 | `/api/task/stop` | POST | 强制停止执行中的任务 |
 | `/api/project` | POST | 新建/编辑项目（含小组、专属模型/审查覆盖；`original_name` 供改名） |
@@ -57,13 +57,29 @@
 
 - `POST /api/config` 的**键缺失 = 保持现值**（全部分区一致）——看板分块保存
   与第三方脚本的局部更新都依赖此语义，变更需走 deprecation 流程。
-- 任务状态域固定为 `open / in_progress / done / blocked / cancelled`。
+- 任务状态域：`open / in_progress / done / blocked / cancelled`，外加审批挂起态
+  `awaiting_approval`（2026-11-30 新增，见 [`design-task-comments-approval.md`](design-task-comments-approval.md)）。
+  **这是对原「五状态固定」承诺的一次显式扩展**，兼容性约定如下：
+  - 消费方**读取**任务列表/`GET /api/task` 时可能遇到 `awaiting_approval`，应按「未在执行、
+    等待人工」处理，**不要**当成非法状态丢弃或报错；不识别时按 `open` 之外的静止态展示即可。
+  - 消费方**写入** `POST /api/task/status` 不能直接设成 `awaiting_approval`（返回 `400`）；
+    挂起只能经 `/api/task/approval/request`，保证每次挂起都有审批请求留痕。
+  - 未启用任务审批门（默认关闭）时不会产生该状态，既有工作流不受影响。
 - `/api/task` 的乐观锁：编辑已有任务时可携带最近一次 `GET /api/task`
   返回的 `version_token` 作为 `base_version`；提供基准且版本不符时返回
   `409` 与最新任务内容（`latest_task`）。未提供基准时直接保存；
   `force_overwrite: true` 可跳过版本比对。
 
 ## 已知非契约端点（会变，勿依赖）
+
+任务评论区与任务审批门（0.x 节奏演进，稳定后再评估纳入冻结面）：
+`/api/task/comments`（GET 列表 / POST 发表，`@成员` 触发只读意见；POST 对已归档或
+终态（done/cancelled）任务返回 `400`——只读回看）、
+`/api/task/adopt-comments`（POST `{project, id, comment_ids}` 把评论采纳进任务正文
+「补充需求」节；仅 open/awaiting_approval/blocked 可用，awaiting 采纳即编辑——
+凭证作废、写回 `open` 重新触发审批），
+`/api/task/approval/request`（POST 人工发起审批）、`/api/task/approval`
+（POST `{project, id | ids, approved, comment}`，`comment` 必填；**API Key 不可代批**，返回 `400`）。
 
 `/api/llm/*`、`/api/mirror/*`、`/api/skill/*`、`/api/update/*`、`/api/browse`、
 `/api/mkdir`、`/api/artifact`、`/api/audit`、`/api/egress`、`/api/guide`、

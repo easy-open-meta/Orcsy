@@ -43,6 +43,8 @@ def configure(cfg) -> None:
 _ENDINGS: dict[str, tuple[str, str, str]] = {
     "done": ("✅ 任务完成", "ding-dong.wav", "SystemAsterisk"),
     "blocked": ("⚠️ 任务受阻", "blocked.wav", "SystemExclamation"),
+    # 任务级人类审批门：任务挂起等人在看板同意/拒绝
+    "awaiting_approval": ("⏸ 任务待审批", "blocked.wav", "SystemExclamation"),
 }
 
 

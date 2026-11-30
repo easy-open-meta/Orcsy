@@ -50,6 +50,7 @@ from .task_model import (
     set_task_file_review_pending,
     set_task_file_status,
 )
+from . import task_approval as task_approval_mod
 from .templates import default_guide
 
 # 回写到任务文件的结果节
@@ -228,6 +229,10 @@ class ProjectAgent:
         self.team_enabled = bool(self.team_cfg and self.team_cfg.enabled)
         self.merge_lock = threading.Lock()
         self._active_lock = threading.Lock()
+        # 任务审批门串行锁：调度线程「领取→标 in_progress」与 Web 线程「发起/响应
+        # 审批」共用（按任务目录共享，看板的 Agent 实例拿到的是同一把），避免
+        # 人工挂起与调度器刚领走互相覆盖状态
+        self._gate_lock = task_approval_mod.gate_lock(self.tasks_dir)
         self.active_roles: dict[str, str] = {}  # task_id -> member_id
         self.members: dict[str, dict] = {}
         self.team_roles_meta: dict[str, dict] = {}
@@ -404,6 +409,15 @@ class ProjectAgent:
             log.error("项目目录不存在：%s，跳过", self.project.path)
             return []
 
+        # 任务审批超时：独立于预算/熔断（项目暂停时超时也要照常处理）
+        try:
+            timed_out = task_approval_mod.apply_timeouts(self)
+        except Exception:  # noqa: BLE001 — 审批超时处理失败不阻断调度
+            log.warning("处理审批超时失败（忽略）", exc_info=True)
+            timed_out = []
+        if timed_out:
+            log.info("%d 个任务的审批超时已处理：%s", len(timed_out), ", ".join(timed_out))
+
         # 预算软停：项目当日 token 用尽 → 本轮不领取新任务；
         # 正在执行的任务不受影响（由各自的任务级硬闸负责）
         try:
@@ -471,6 +485,7 @@ class ProjectAgent:
 
             all_statuses, done_ids = collect_task_statuses(self.tasks_dir)
             ready_candidates: list[tuple[Task, str, TaskExecutor]] = []
+            gated: list[str] = []
             for task in tasks:
                 dep_info = evaluate_task_dependencies(task, all_statuses, done_ids)
                 if dep_info["dep_state"] != "ready":
@@ -480,12 +495,22 @@ class ProjectAgent:
                     log.debug("任务 %s 依赖未就绪（%s），跳过（未满足：%s）",
                               task.id, dep_info["dep_state"], blockers)
                     continue
+                # 任务级人类审批门（roadmap #12）：需要审批的任务在此挂起，
+                # 本轮不领取、不建 worktree、不调用模型
+                try:
+                    if task_approval_mod.gate_if_needed(self, task):
+                        gated.append(task.id)
+                        continue
+                except Exception:  # noqa: BLE001 — 闸门异常按不拦截处理
+                    log.warning("任务 %s 审批闸门检查失败（忽略）", task.id, exc_info=True)
                 picked = self._select_member_for_task(task)
                 if picked is None:
                     continue
                 mid, ex = picked
                 ready_candidates.append((task, mid, ex))
 
+            if gated:
+                log.info("发现需要人工审批的任务，已挂起等待看板处理：%s", ", ".join(gated))
             if not ready_candidates:
                 if total_claimed == 0:
                     log.info("发现 %d 个 open 任务，但当前无依赖就绪且匹配角色的待领任务", len(tasks))
@@ -591,8 +616,28 @@ class ProjectAgent:
                 log.info("本轮候选任务均被活跃租约持有，等待下一轮")
                 break
 
-            for t, _, _ in wave:
-                self._mark_in_progress(t)
+            # 领取到标 in_progress 整段持有审批门锁：期间看板无法把任务挂起；
+            # 拿锁后再核一次状态——扫描快照之后被人工挂起（awaiting_approval）/
+            # 改状态的任务不再执行，释放租约
+            runnable: list[tuple[Task, str, TaskExecutor]] = []
+            with self._gate_lock:
+                for t, mid, ex in wave:
+                    fresh = parse_task_fresh(t.path)
+                    if fresh.error or fresh.status != "open":
+                        log.info("任务 %s 在领取前状态已变为 %s，本轮不执行",
+                                 t.id, fresh.status or "解析失败")
+                        self._release_claim(t)
+                        continue
+                    self._mark_in_progress(t)
+                    # 消费审批批准凭证：人类的同意只放行紧接的这一次执行，
+                    # 下次再入队（返工/受阻重开）仍会重新触发审批
+                    task_approval_mod.consume_grant(t.path)
+                    runnable.append((t, mid, ex))
+            wave = runnable
+            if not wave:
+                if total_claimed:
+                    continue
+                break
 
             def _finalize_wave_item(t: Task, res: TaskResult) -> None:
                 """单个并行任务一结束就回写，不等待同波其他任务。"""
@@ -1122,6 +1167,9 @@ class ProjectAgent:
         target = done_dir / task.path.name
         try:
             task.path.replace(target)
+            # 评论 sidecar 随任务归档（.comments/ → .comments/done/）
+            from .task_comments import move_comments
+            move_comments(self.tasks_dir, task.id, archived=True)
             self.log.info("任务 %s 已归档到 %s", task.id, target)
         except OSError as e:
             self.log.warning("归档任务 %s 失败：%s", task.id, e)

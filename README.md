@@ -240,9 +240,10 @@ One Markdown file per task, placed in the project's `tasks/` directory; the file
 ---
 title: Fix login page crash
 priority: P1        # P0 highest, P4 lowest; lower number runs first
-status: open        # open / in_progress / done / blocked / cancelled
+status: open        # open / in_progress / done / blocked / cancelled / awaiting_approval
 labels: [bug, login]
 assignee:           # empty = any Agent may claim it; a name restricts to that Agent
+requires_human_approval: true   # optional: a human must approve before this task runs
 ---
 
 ## Symptom
@@ -253,6 +254,7 @@ assignee:           # empty = any Agent may claim it; a name restricts to that A
 ```
 
 - Each round the system scans tasks with `status: open`, sorts them **by priority P0 → P4** and executes in order;
+- A task marked `requires_human_approval: true` (or any task, when the global *task approval gate* is on) is first parked as `awaiting_approval` — no worktree, no tokens — until you approve or reject it in the dashboard. Approval lets **one** execution through; requeueing asks again. Every task also has a comment thread where `@member` asks a team member for a read-only second opinion;
 - Status is set to `in_progress` before execution; afterwards it is written back as `done` / `blocked` with an "Agent result" section (summary, commit, changed files, blocking reason); `done` tasks are archived to `tasks/done/`;
 - Format errors (missing title, invalid priority, etc.) are annotated as HTML comments at the top of the file, waiting for manual fixes.
 

@@ -518,6 +518,7 @@ priority: P2
 status: open
 labels: [bug, ui]
 assignee:
+requires_human_approval: true   # optional: a human must approve before this task runs (see 10.28)
 ---
 
 ## Symptoms
@@ -551,15 +552,27 @@ in_progress (running)
   ├── success ──▶ done ──▶ moved to tasks/done/
   ├── blocked ──▶ blocked ──▶ waiting for you; can be requeued
   └── manual stop ──▶ cancelled ──▶ set `status` back to `open` in the task file to rerun
+
+(tasks that need the *task approval gate* take one extra step before the Agent claims them)
+open (to-do)
+  │  scheduler sees approval is required
+  ▼
+awaiting_approval (awaiting approval) ──▶ no worktree, no tokens; waits for you
+  ├── approve ──▶ open ──▶ one execution is let through next cycle
+  ├── reject  ──▶ blocked (block_reason: approval_rejected)
+  └── timeout ──▶ block / treat as rejected / remind once, per your setting
 ```
 
 | Status | Dashboard label | What you can do |
 |---|---|---|
 | `open` | Open | Edit, delete, drag to reorder |
 | `in_progress` | In progress | View, force stop, mark done (not recommended) |
+| `awaiting_approval` | Awaiting approval | Write a comment and **approve / reject** in the task details; comment and `@` members for opinions. Description is read-only |
 | `done` | Done | View; archived automatically |
 | `blocked` | Blocked | View reason, requeue, delete |
 | `cancelled` | Cancelled | View, delete; to rerun, set `status` back to `open` in the task file (or copy it into a new task) |
+
+> 💡 Tasks awaiting approval are sorted to the top of the list and light up the "🔔 awaiting approval" badge. They are **not** executed, so they cost no tokens. Approve to let one run through, or discuss in the comments first. See [10.28 Task approval gate](#1028-task-approval-gate-human-check-before-execution).
 
 ### 7.6 Actions on the task list
 
@@ -571,7 +584,7 @@ in_progress (running)
 | Select page | Above the list | Select the 10 tasks on the current page |
 | Batch delete | Appears after selection | Delete the selected task files; irreversible |
 | Clear tasks (N) | Above the list | Delete all active tasks in the project; archived tasks are kept |
-| Requeue | Blocked/in-progress task | Back to open; picked up first next scan |
+| Requeue | Blocked/in-progress task | Back to open; picked up first next scan (tasks awaiting approval have no such button — going back to open is not an approval; approve or reject in the task details) |
 | Mark done | Open/in-progress task | Mark complete manually and archive it to `tasks/done/` (same location as agent completions; appears in the Archived list immediately) |
 | Force stop | In-progress task | Abort the AI loop and running commands, discard temporary changes, mark cancelled |
 | Delete | Each task row | Delete one task file |
@@ -1258,6 +1271,73 @@ Task run details now include a full-process event stream replay: beyond existing
 - **Tool execution results** (full result text, 4KB truncation).
 
 Open task details → "Run records" → click a run_id to expand the event stream. Events are sanitized (API keys and sensitive values never leave local).
+
+### 10.27 Task comments and @-mentioning members for an opinion
+
+Every task has a comment thread. Open the task details and scroll down to "Comments":
+
+- **Both you and the AI can post**: your comments are tagged "User"; system approval/status notices are tagged "System"; AI member replies carry the member's name.
+- **`@` a member to ask for an opinion**: type `@` and a list of mentionable members pops up (each team member in Project Team mode; "Project Agent" in single-Agent mode). Pick one and post — the mentioned member then looks at the task and discussion **read-only** and replies in the thread.
+  - In Chinese you can put `@` straight after text, no space needed: `这个方案不太确定，想听听@backend`.
+  - The member can read code but cannot modify any file. Its opinion is **advisory only** and never changes the task status.
+  - The reply shows "↳ reply to your comment" and links to its run record.
+- **Reply to a comment**: click "Reply" under it; your comment is nested under that one.
+- **Comments travel with the task**: archived along with it and still readable; deleting a task deletes its comments. Archived or finished (done/cancelled) tasks are read-only review — you can read the thread but not post.
+- **Adopt into task body**: click "Adopt into task body" under a comment to append it into the task file's "Supplementary requirements" section — that section is what the Agent actually reads when it runs (comments alone never reach execution). Available for open / awaiting-approval / blocked tasks; adopting on an awaiting task counts as an edit, so approval is requested again. In-progress / archived / finished tasks cannot adopt.
+
+Limits on `@` (to keep token spend in check):
+
+| Limit | Default | Where to change |
+|---|---|---|
+| Members being asked concurrently on one task | 1 | `task_comments.max_per_task` in `config.yaml` |
+| Runs in flight across all tasks | 2 | `task_comments.max_concurrent` |
+| Asks per task per day | 20 | `task_comments.max_per_task_daily` |
+| Tool rounds per ask | 8 | `task_comments.max_turns` |
+
+> 💡 Mentioning the same person twice in one comment asks only once. After a restart, mentions still waiting for a reply resume automatically.
+> An unknown name (e.g. `@nobody`) rejects the whole comment and lists the valid members — nothing is silently ignored.
+
+### 10.28 Task approval gate (human check before execution)
+
+"Manual approval" (10.1) governs sensitive operations **while the Agent runs**; "Risk approval" (10.23.2) governs **merging**. The approval gate here sits one step earlier: **should this task run at all?** Use it for irreversible work (dropping a column, a DB migration) or tasks whose requirements are not settled yet.
+
+**Off by default.** Two ways to make a task require approval:
+
+| How | What to do |
+|---|---|
+| Per task | Set "Approval before execution" to "Must be approved…" when creating/editing; or add `requires_human_approval: true` to the task file |
+| Global switch | Settings → "Scheduling & dashboard" → "Task approval gate" → turn on "Also require approval before running unmarked tasks" |
+
+**The task's own marking always wins over the global switch**:
+
+| Task marking | Global switch | Result |
+|---|---|---|
+| `true` (must) | on or off | waits |
+| `false` (exempt) | on or off | does not wait (even with the switch on) |
+| unmarked | on | waits |
+| unmarked | off | does not wait (exactly as before) |
+
+**Flow:**
+
+1. The scheduler sees approval is required and parks the task as "awaiting approval". **No worktree, no tokens**;
+2. The top bar shows "🔔 awaiting approval N"; the task row gets an "awaiting approval" tag and sorts to the top;
+3. Open the task (or the top-bar panel): the description is read-only, but you can discuss in the comments and `@` members first;
+4. Fill in the **comment (required)**, then click "Approve and run" or "Reject";
+5. **Approve** → back to open, and the next cycle lets **one** execution through; **reject** → blocked with reason "approval rejected".
+
+> ⚠️ **An approval lets exactly one execution through.** After the task finishes, is sent back for rework, or is requeued from blocked, approval is requested **again**. If you edit the task after approving but before it runs, it is asked again too — changing the task invalidates the approval, by design.
+> Tasks awaiting approval have **no** "Requeue" button: going back to open is not an approval and the task would just be parked again. Approve or reject explicitly.
+
+**Timeouts** (same settings card):
+
+| On timeout | Effect |
+|---|---|
+| Block the task (default) | Task becomes "blocked" with reason "approval timed out"; you can requeue to ask again |
+| Treat as rejected | Same as reject, reason "approval rejected" |
+| Remind once | Posts one reminder in the comments; the task keeps waiting |
+
+The timeout defaults to 0 = wait forever. One restriction applies to API access only: **an API Key cannot approve** — use a logged-in dashboard session.
+
 ## 11. Data, backup, and migration
 
 ### 11.1 Where data lives

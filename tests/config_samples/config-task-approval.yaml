@@ -1,0 +1,19 @@
+# 样本：任务审批门（task_approval）与评论区 @Agent（task_comments）两个配置节。
+# 命名不带版本号：这两个节是可选键、不升 config_version，任何世代加载后都应原样往返。
+config_version: 3
+llm:
+  provider: openai
+  api_key: sk-test
+  base_url: https://api.example.com/v1
+  model: test-model
+task_approval:
+  enabled: true
+  timeout_minutes: 120
+  timeout_action: remind
+task_comments:
+  enabled: true
+  max_concurrent: 3
+  max_per_task: 2
+  max_per_task_daily: 40
+  max_turns: 6
+projects: []

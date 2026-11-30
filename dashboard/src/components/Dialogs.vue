@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { NButton, NCheckbox, NInput, NInputNumber, NModal, NSelect, NSpin, NSwitch, NTag, useDialog, useMessage } from 'naive-ui'
 import { computed, nextTick, onMounted, reactive, ref, shallowRef, watch } from 'vue'
-import { api, ConflictError, type DirListing, type ModelInfo, type PermissionMode, type RunDetailT, type RunSummaryT, type TaskDepT, type TeamMemberT } from '../api'
+import { api, ConflictError, type DirListing, type ModelInfo, type PermissionMode, type RunDetailT, type RunSummaryT, type TaskApprovalT, type TaskDepT, type TeamMemberT } from '../api'
+import { PRI_COLOR } from '../theme'
 import { isMobile, viewportHeight } from '../mobile'
 import { miIcon } from '../mi'
 import { beginRestartWait, navigateTo, openTaskView, refresh, ui, store } from '../store'
 import { tNow as t, tFmt } from '../lang'
 import ProjectFormSection from './project/ProjectFormSection.vue'
 import ProviderHelp from './ProviderHelp.vue'
+import TaskComments from './TaskComments.vue'
 
 // 把 useMessage/useDialog 桥接到 window，供任意组件调用。
 // bridge 兼容两种用法：message('文本') 默认 info；message.success('文本') 等——
@@ -380,6 +382,34 @@ async function respondRiskApproval(id: string, approved: boolean): Promise<void>
     delete riskComments[id]
   } catch (e: any) { message(e.message, 'error') }
   finally { riskResponding.value = '' }
+  void refresh(true)
+}
+
+// 任务级人工审批（执行前，roadmap #12）：决定的是「做不做」，意见必填；
+// 与工具审批、风险合入审批并列，互不替代
+const taskApprovals = computed(() => store.state?.task_approvals ?? [])
+const taskApprovalComments = reactive<Record<string, string>>({})
+const taskApprovalBusy = shallowRef('')
+function taskApprovalWaited(iso: string): string {
+  const ms = Date.now() - new Date(iso).getTime()
+  return isNaN(ms) || ms < 0 ? '' : fmtWaited(Math.floor(ms / 1000))
+}
+async function respondTaskApproval(a: TaskApprovalT, approved: boolean): Promise<void> {
+  const opinion = (taskApprovalComments[a.id] || '').trim()
+  if (!opinion) {
+    message(t('审批意见必填：请说明同意或拒绝的理由'), 'warning')
+    return
+  }
+  taskApprovalBusy.value = a.id
+  try {
+    const r = await api.taskApprovalRespond({ project: a.project, ids: [a.id], approved, comment: opinion })
+    if (r.failed?.length) message(r.failed.map(f => f.reason).join('；'), 'error')
+    else {
+      message(approved ? t('已同意，任务重新入队执行') : t('已拒绝，任务转为受阻'), approved ? 'success' : 'warning')
+      delete taskApprovalComments[a.id]
+    }
+  } catch (e: any) { message(e.message, 'error') }
+  finally { taskApprovalBusy.value = '' }
   void refresh(true)
 }
 const pVisible = computed({
@@ -866,6 +896,8 @@ const tDraft = reactive({
   parent_id: '',
   qa_round: 0,
   dep_state: '',
+  // 执行前人工审批三态：'' = 跟随全局（未标注）/ 'must' 必等 / 'no' 不等
+  approval: '' as '' | 'must' | 'no',
   // 乐观锁基准（编辑已有任务时由 /api/task 下发；保存时回传 base_version）
   versionToken: '',
 })
@@ -873,6 +905,23 @@ const tDraft = reactive({
 const tForceOverwrite = shallowRef(false)
 // Phase 1：前置依赖概览（状态 / 是否归档 / 成果摘要），数据来自 /api/task
 const depTasks = ref<TaskDepT[]>([])
+// 任务当前状态：评论区组件审批后会改变它（挂起/恢复），弹窗的只读态与按钮据此更新
+const tStatus = shallowRef('open')
+// 评论区只读 = 归档或已终态（已完成/已取消）。执行中/受阻/待审批的任务仍可评论——
+// 待审批时审批操作就在评论区里，不能跟随正文一起只读
+const commentsReadonly = computed(() => {
+  const st = tStatus.value
+  return !!ui.taskDlg?.readonly && (st === 'done' || st === 'cancelled')
+})
+const approvalOptions = computed(() => [
+  { label: t('执行前人工审批：跟随全局设置'), value: '' },
+  { label: t('执行前必须人工审批'), value: 'must' },
+  { label: t('执行前不需要人工审批（豁免）'), value: 'no' },
+])
+function onTaskStatusChange(status: string): void {
+  tStatus.value = status
+  void refresh(true)
+}
 
 type DepTagType = 'success' | 'warning' | 'default' | 'error' | 'info'
 function depTag(d: TaskDepT): { type: DepTagType; label: string } {
@@ -1161,6 +1210,8 @@ watch(() => ui.taskDlg, async (dlg) => {
   tDraft.versionToken = ''
   depTasks.value = []
   tForceOverwrite.value = false
+  tDraft.approval = ''
+  tStatus.value = 'open'
   // 运行记录：重开对话框时清空，避免看到上一个任务的 run
   runList.value = []; runOpen.value = ''; runDetail.value = null
   runArtifact.value = ''; runArtifactName.value = ''; runError.value = ''
@@ -1180,6 +1231,9 @@ watch(() => ui.taskDlg, async (dlg) => {
       tDraft.parent_id = t.parent_id || ''
       tDraft.qa_round = t.qa_round || 0
       tDraft.dep_state = t.dep_state || ''
+      tDraft.approval = t.requires_human_approval === true ? 'must'
+        : t.requires_human_approval === false ? 'no' : ''
+      tStatus.value = t.status || 'open'
       // 首屏先用缓存拼出依赖概览（API 返回后覆盖为带成果摘要的完整数据）
       depTasks.value = (t.depends_on || []).map((id: string) => {
         const d = p?.tasks.find(x => x.id === id) || p?.archived.find(x => x.id === id)
@@ -1204,6 +1258,10 @@ watch(() => ui.taskDlg, async (dlg) => {
       if (r.parent_id) tDraft.parent_id = r.parent_id
       if (r.qa_round) tDraft.qa_round = r.qa_round
       if (r.error) tDraft.err = `注意：任务文件解析有问题 —— ${r.error}`
+      if (r.requires_human_approval === true) tDraft.approval = 'must'
+      else if (r.requires_human_approval === false) tDraft.approval = 'no'
+      else if (typeof r.requires_human_approval === 'boolean' || 'requires_human_approval' in r) tDraft.approval = ''
+      if (r.status) tStatus.value = r.status
       // 版本快照：编辑保存时回传 base_version 触发乐观锁比对
       tDraft.versionToken = r.version_token || ''
     } catch { /* 拉不到就用缓存 */ }
@@ -1232,6 +1290,9 @@ async function saveTask(force = false): Promise<void> {
       assignee: tDraft.assignee.trim(),
       depends_on: tDraft.depends_on,
       description: tDraft.description,
+      // 执行前人工审批三态：'' 显式传 null = 清除标注（跟随全局）
+      requires_human_approval: tDraft.approval === 'must' ? true
+        : tDraft.approval === 'no' ? false : null,
       // 乐观锁：编辑已有任务带 base_version 比对；409 后明确选择覆盖才带 force
       ...(tDraft.versionToken && !force ? { base_version: tDraft.versionToken } : {}),
       ...(force ? { force_overwrite: true } : {}),
@@ -1983,10 +2044,11 @@ async function newFolder(): Promise<void> {
        软键盘顶起时仍可触达）+ Markdown 快捷工具条 + 草稿恢复提示；高度跟随
        visualViewport（键盘弹起自动压缩滚动区，杜绝遮挡） -->
   <NModal v-model:show="tVisible" preset="card" :title="tTitle"
-          :class="isMobile ? 'tsheet' : ''"
+          :class="isMobile ? 'tsheet' : 'tdlg'"
           :style="isMobile
             ? { width: '100vw', height: viewportHeight + 'px', maxHeight: viewportHeight + 'px' }
-            : { width: 'min(560px, 92vw)' }">
+            : { width: 'min(560px, 92vw)', maxHeight: 'min(92vh, 880px)',
+                display: 'flex', flexDirection: 'column' }">
     <!-- 移动端吸顶操作条：保存/取消永远固定在最顶端 -->
     <div class="tsheet-bar" v-if="isMobile">
       <NButton size="small" quaternary @click="ui.taskDlg = null">{{ tReadonly ? t('关闭') : t('取消') }}</NButton>
@@ -2000,7 +2062,9 @@ async function newFolder(): Promise<void> {
       <NButton size="tiny" type="primary" @click="restoreDraft">{{ t('恢复') }}</NButton>
       <NButton size="tiny" quaternary @click="discardDraft">{{ t('丢弃') }}</NButton>
     </div>
-    <div class="hint" v-if="tReadonly">{{ t('该任务不在待办状态（已归档/执行中/受阻），只读查看；重新入队后再编辑。') }}</div>
+    <div class="hint" v-if="tReadonly && tStatus === 'awaiting_approval'">{{ t('任务正在等待人工审批：正文只读，可在下方评论区填写意见并同意或拒绝。') }}</div>
+    <div class="hint" v-else-if="tReadonly && tStatus === 'open'">{{ t('任务已回到待办，下个调度周期会执行；关闭后重新打开即可编辑正文。') }}</div>
+    <div class="hint" v-else-if="tReadonly">{{ t('该任务不在待办状态（已归档/执行中/受阻），只读查看；重新入队后再编辑。') }}</div>
     <div class="hint" v-else>{{ t('仅待办（open）状态的任务可编辑；执行中/受阻的任务请等本轮结束后再改。') }}</div>
     <div class="err" v-if="tDraft.err">{{ tDraft.err }}</div>
     <div class="duo">
@@ -2016,6 +2080,17 @@ async function newFolder(): Promise<void> {
         <label>{{ t('指派执行角色') }}</label>
         <NSelect v-model:value="tDraft.assignee" :options="projectAssigneeOptions" :disabled="tReadonly" filterable tag clearable :placeholder="t('留空自动认领')" />
       </div>
+    </div>
+    <!-- 执行前人工审批（三态）：任务标注优先于全局开关 -->
+    <div v-if="!tReadonly" style="margin-bottom: 6px;">
+      <label>{{ t('执行前人工审批') }}</label>
+      <NSelect v-model:value="tDraft.approval" :options="approvalOptions" />
+    </div>
+    <div v-else-if="tDraft.approval || tStatus === 'awaiting_approval'" class="hint" style="margin-top: 6px;">
+      <i class="ms sm">rule</i>
+      <template v-if="tDraft.approval === 'must'">{{ t('此任务执行前必须人工审批') }}</template>
+      <template v-else-if="tDraft.approval === 'no'">{{ t('此任务豁免执行前人工审批') }}</template>
+      <template v-else>{{ t('此任务按全局设置决定是否需要执行前审批') }}</template>
     </div>
     <div style="margin-bottom: 6px;">
       <label>{{ t('前置依赖任务（全部完成后本任务方可认领执行）') }}</label>
@@ -2049,7 +2124,10 @@ async function newFolder(): Promise<void> {
       <button type="button" :title="t('行内代码')" @click="mdInsert('`', '`')"><i class="ms sm">code</i></button>
       <button type="button" :title="t('代码块')" @click="mdInsert('\n```\n', '\n```\n')"><i class="ms sm">integration_instructions</i></button>
     </div>
-    <NInput ref="descInputRef" v-model:value="tDraft.description" type="textarea" :disabled="tReadonly" :autosize="{ minRows: 7, maxRows: 16 }" />
+    <NInput ref="descInputRef" v-model:value="tDraft.description" type="textarea" :disabled="tReadonly" :autosize="{ minRows: 5, maxRows: 14 }" />
+    <!-- 评论区（@ 成员征求意见）+ 执行前审批操作：归档/终态只读回看，其余状态可评论 -->
+    <TaskComments v-if="ui.taskDlg?.id" :project="ui.taskDlg.project" :task-id="ui.taskDlg.id"
+                  :readonly="commentsReadonly" :status="tStatus" @status-change="onTaskStatusChange" />
     <!-- 结构化审查意见（从正文「## 审查结果」节解析）：severity 色标条目列表 -->
     <template v-if="reviewIssues.length">
       <label style="margin-top:10px">{{ t('审查意见（独立审查 Agent 退回的问题清单）') }}</label>
@@ -2281,7 +2359,10 @@ async function newFolder(): Promise<void> {
     <div class="hint">
       {{ t('风险合入审批由合入前风险策略触发，与工具访问权限无关；批准后才会合入，拒绝或超时保留任务分支。') }}
     </div>
-    <div v-if="!approvals.length && !riskApprovals.length" class="appr-empty">
+    <div class="hint">
+      {{ t('任务执行前审批决定「做不做」（高风险或需求待定的任务），同意后才派发给 Agent；意见必填。') }}
+    </div>
+    <div v-if="!approvals.length && !riskApprovals.length && !taskApprovals.length" class="appr-empty">
       {{ t('当前没有挂起的审批请求（已处理或超时的条目会自动消失）。') }}
     </div>
     <div v-for="a in approvals" :key="a.id" class="appr">
@@ -2351,6 +2432,33 @@ async function newFolder(): Promise<void> {
                      @click="respondRiskApproval(r.id, true)">{{ t('批准合入') }}</NButton>
           </div>
         </template>
+      </div>
+    </div>
+    <!-- 任务级人工审批（执行前）：决定「做不做」；意见必填 -->
+    <div v-if="taskApprovals.length" class="appr-sec">
+      <div class="appr-sec-title">{{ t('任务执行前审批') }}</div>
+      <div v-for="a in taskApprovals" :key="`${a.project}/${a.id}`" class="appr task">
+        <div class="appr-head">
+          <NTag size="small" :bordered="false" type="warning"><i class="ms sm">pending_actions</i> {{ t('待审批') }}</NTag>
+          <NTag size="small" :bordered="false" :color="{ color: PRI_COLOR[a.priority] || '#64748f', textColor: '#fff' }">{{ a.priority }}</NTag>
+          <NTag size="small" :bordered="false" type="info">{{ a.project }}</NTag>
+          <NTag v-if="a.assignee" size="small" :bordered="false">{{ a.assignee }}</NTag>
+          <span v-if="taskApprovalWaited(a.requested_at)" class="hint appr-wait">{{ t('已等待') }} {{ taskApprovalWaited(a.requested_at) }}</span>
+        </div>
+        <div class="appr-title">{{ a.title }}</div>
+        <div class="hint">{{ t('触发依据') }}：{{ a.source }}<template v-if="a.timeout_at"> · {{ t('超时时刻') }} {{ a.timeout_at.slice(5, 16).replace('T', ' ') }}</template></div>
+        <NInput v-model:value="taskApprovalComments[a.id]" type="textarea" :rows="2"
+                :placeholder="t('审批意见（必填）：说明同意或拒绝的理由')" />
+        <div class="btnrow" style="justify-content:flex-end; margin-top:8px">
+          <NButton size="small" quaternary @click="ui.approvalDlg = false; openTaskView(a.project, a.id)">
+            {{ t('打开任务看讨论') }}
+          </NButton>
+          <NButton size="small" :disabled="taskApprovalBusy === a.id || !(taskApprovalComments[a.id] || '').trim()"
+                   @click="respondTaskApproval(a, false)">{{ t('拒绝执行') }}</NButton>
+          <NButton size="small" type="primary" :loading="taskApprovalBusy === a.id"
+                  :disabled="!(taskApprovalComments[a.id] || '').trim()"
+                  @click="respondTaskApproval(a, true)">{{ t('同意执行') }}</NButton>
+        </div>
       </div>
     </div>
   </NModal>
@@ -2490,6 +2598,13 @@ label, .checkline { font-size: 12.5px; color: var(--dim); display: flex; gap: 8p
 /* ---- 移动端任务全屏抽屉（Sheet）：吸顶操作条 + 键盘避让 + 工具条 ---- */
 .tsheet { border-radius: 0; }
 .tsheet :deep(.n-card-header) { display: none; }  /* 顶部由吸顶操作条接管 */
+/* 桌面端任务弹窗：高度封顶 + 卡片内滚动——14 寸笔记本（有效视口 ~700px，
+   含 125%/150% DPI 缩放）上顶部内容不再被截断；大屏由 880px 上限约束比例。
+   标题头常驻，内容区独立滚动 */
+.tdlg { display: flex; flex-direction: column; overflow: hidden; }
+.tdlg :deep(.n-card__content) {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+}
 .tsheet :deep(.n-card__content) {
   display: flex; flex-direction: column;
   height: calc(100% - 2px); overflow-y: auto; padding-bottom: 24px;

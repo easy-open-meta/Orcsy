@@ -127,6 +127,13 @@ def tool_create_tasks(ctx: ToolContext, args: dict) -> str:
         if isinstance(labels_raw, list):
             labels = [str(x).strip() for x in labels_raw if str(x).strip()]
 
+        # 执行前人工审批标注（三态）：True 必等、False 必不等、缺省继承全局开关
+        rha_raw = it.get("requires_human_approval")
+        if rha_raw is not None and not isinstance(rha_raw, bool):
+            return (f"错误：第 {idx + 1} 个子任务的 requires_human_approval "
+                    "必须是布尔值（true/false）或省略")
+        requires_human_approval: bool | None = rha_raw
+
         ext_deps_raw = it.get("depends_on")
         ext_deps: list[str] = []
         if isinstance(ext_deps_raw, list):
@@ -160,6 +167,7 @@ def tool_create_tasks(ctx: ToolContext, args: dict) -> str:
             "description": description,
             "assignee": assignee,
             "labels": labels,
+            "requires_human_approval": requires_human_approval,
             "ext_deps": ext_deps,
             "refs": refs,
         })
@@ -213,6 +221,9 @@ def tool_create_tasks(ctx: ToolContext, args: dict) -> str:
             fm.append("labels: [" + ", ".join(p["labels"]) + "]")
         if p["depends_on"]:
             fm.append("depends_on: [" + ", ".join(p["depends_on"]) + "]")
+        if p["requires_human_approval"] is not None:
+            fm.append(f"requires_human_approval: "
+                      f"{'true' if p['requires_human_approval'] else 'false'}")
         if ctx.team_roles is not None or parent_depth > 0:
             fm.append(f"parent_id: {task.id}")
             fm.append(f"split_depth: {parent_depth + 1}")
@@ -510,6 +521,8 @@ TASK_TOOLS: dict[str, tuple[str, dict, object]] = {
                                                 "description": "依赖本批 tasks 数组内其他子任务的 0-based 下标（如 [0, 1] 表示依赖第 1、2 项）"},
                             "labels": {"type": "array", "items": {"type": "string"},
                                        "description": "任务标签列表（如 [\"backend\", \"api\"]）"},
+                            "requires_human_approval": {"type": "boolean",
+                                                        "description": "执行前是否需要人类审批：true 必等、false 不等、省略则跟随全局开关（高风险/不可逆或需求尚有争议的子任务建议填 true）"},
                         },
                         "required": ["title"],
                     },

@@ -63,6 +63,8 @@ from .config import (
     parse_approval_providers,
     parse_approvers,
     parse_risk_approval_config,
+    parse_task_approval_config,
+    parse_task_comments_config,
     resolve_storage_target,
 )
 from .egress import validate_extra_hosts
@@ -420,6 +422,30 @@ def save_settings(state: AppState, data: dict) -> dict:
             system=bool(not_cfg.get("system", state.config.notify.system)),
         )
         notify.configure(state.config.notify)
+
+    # 任务审批门 / 评论区 @Agent：分块保存，缺省字段保持现值（非法值 400 透传看板）
+    if "task_approval" in data:
+        ta_raw = data.get("task_approval") or {}
+        if not isinstance(ta_raw, dict):
+            raise ValueError("task_approval 配置必须是字典（键值对）。")
+        cur = state.config.task_approval
+        state.config.task_approval = parse_task_approval_config({
+            "enabled": ta_raw.get("enabled", cur.enabled),
+            "timeout_minutes": ta_raw.get("timeout_minutes", cur.timeout_minutes),
+            "timeout_action": ta_raw.get("timeout_action", cur.timeout_action),
+        })
+    if "task_comments" in data:
+        tc_raw = data.get("task_comments") or {}
+        if not isinstance(tc_raw, dict):
+            raise ValueError("task_comments 配置必须是字典（键值对）。")
+        cur = state.config.task_comments
+        state.config.task_comments = parse_task_comments_config({
+            "enabled": tc_raw.get("enabled", cur.enabled),
+            "max_concurrent": tc_raw.get("max_concurrent", cur.max_concurrent),
+            "max_per_task": tc_raw.get("max_per_task", cur.max_per_task),
+            "max_per_task_daily": tc_raw.get("max_per_task_daily", cur.max_per_task_daily),
+            "max_turns": tc_raw.get("max_turns", cur.max_turns),
+        })
 
     # 数据脱敏：分块保存，只带 masking 的请求不触碰其它配置；自定义正则
     # 校验（条数/长度/可编译）400 透传看板
