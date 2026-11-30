@@ -229,19 +229,26 @@ def parse_mentions(body: str, candidates: list[dict]) -> list[str]:
     """
     by_key: dict[str, str] = {}
     for c in candidates:
-        by_key[str(c["id"])] = str(c["id"])
+        mid = str(c["id"])
+        by_key[mid] = mid
+        # 成员 ID 大小写不敏感（@Frontend == @frontend）：人类按角色英文名 @ 时
+        # 常首字母大写，而成员 ID 多为小写角色名。精确匹配优先、小写兜底，
+        # 同 ID 仅大小写不同的退化配置才可能歧义（以先注册者为准）。
+        by_key.setdefault(mid.lower(), mid)
         name = str(c.get("name") or "").strip()
         # 成员名称可能含空格（「后端 工程师」），而 @ 后的记号不含空格：
         # 名称去空格后也可匹配
         for key in (name, name.replace(" ", "")):
             if key and key not in by_key:
-                by_key[key] = str(c["id"])
+                by_key[key] = mid
     text = _CODE_SPAN_RE.sub("", body or "")
     found: list[str] = []
     unknown: list[str] = []
     for m in _MENTION_RE.finditer(text):
         token = m.group(1).strip()
         mid = by_key.get(token)
+        if mid is None:
+            mid = by_key.get(token.lower())
         if mid is None:
             unknown.append(token)
             continue

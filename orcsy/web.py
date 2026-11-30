@@ -131,6 +131,11 @@ from .task_comments import (
     parse_mentions,
     read_comments,
 )
+from .project_chat import (
+    chat_summary,
+    post_message,
+    read_chat,
+)
 from .agent import ProjectAgent
 from .approvals import MUTATING_TOOLS, RISKY_TOOLS, get_manager
 from .quorum_approval import get_manager as get_quorum_manager
@@ -259,6 +264,7 @@ _POST_AUDIT_ACTIONS = {
     "/api/project/discard": "project.discard",
     "/api/project/git-init": "project.git_init",
     "/api/project/issues-sync": "project.issues_sync",
+    "/api/project/chat": "project.chat",
     "/api/project/resume": "project.resume",
     "/api/approval": "approval.respond",
     "/api/task/comments": "task.comment",
@@ -901,6 +907,28 @@ class AppState:
                 runner.submit(project, task_id)
         return {"ok": True, "comment": rec, "queued": mentions}
 
+    def project_chat(self, params: dict) -> dict:
+        """项目群聊消息列表 + 可 @ 成员 + 最后一条摘要（群聊页拉取）。"""
+        project = str(params.get("project") or "").strip()
+        agent = self.agents.get(project)
+        if agent is None:
+            raise ValueError(f"未知项目：{project}")
+        return {
+            "ok": True,
+            "messages": read_chat(agent.tasks_dir),
+            "members": mention_candidates(agent),
+            "last": chat_summary(agent.tasks_dir),
+        }
+
+    def project_chat_send(self, data: dict, *, actor: str = "",
+                          actor_name: str = "") -> dict:
+        """群聊发消息：解析 @ → 建任务 + 指派（业务实现在 project_chat）。"""
+        return post_message(
+            self.agents,
+            str(data.get("project") or "").strip(),
+            str(data.get("body") or "").strip(),
+            author=self._human_author(actor, actor_name))
+
     def adopt_comments(self, data: dict) -> dict:
         """把评论采纳进任务正文「补充需求」节（task_service.adopt_comments）。
 
@@ -1058,6 +1086,8 @@ class AppState:
                 "git_author_email": p.git_author_email,
                 "worktree_isolation_effective": resolve_worktree_isolation(self.config.git, p),
                 "pending_git_changes": pending_git,
+                # 项目群聊摘要（最后一条消息预览，看板卡片「群组化」用；轻量只读）
+                "chat": chat_summary(agent.tasks_dir),
                 "team": self._team_public(p.team),
                 "team_enabled": bool(p.team and p.team.enabled),
                 "team_members_effective": self._team_members_effective(p),
@@ -2927,6 +2957,9 @@ class WebHandler(BaseHTTPRequestHandler):
             # 只记元数据，不记评论正文（同审计日志「不记任务正文」约定）；
             # mentions 是服务端解析结果，请求 body 里没有，不记录假数据
             detail["chars"] = len(str(body.get("body") or ""))
+        elif path == "/api/project/chat":
+            # 群聊消息：只记元数据，不记正文（同评论口径）
+            detail["chars"] = len(str(body.get("body") or ""))
         elif path == "/api/task/approval":
             detail["decision"] = "approved" if body.get("approved") else "rejected"
             detail["count"] = (len(body["ids"]) if isinstance(body.get("ids"), list)
@@ -3071,6 +3104,11 @@ class WebHandler(BaseHTTPRequestHandler):
         elif path == "/api/task/comments":
             try:
                 self._json(self.state.task_comments(self._query_params()))
+            except (ValueError, OSError) as e:
+                self._json({"ok": False, "message": str(e)}, 400)
+        elif path == "/api/project/chat":
+            try:
+                self._json(self.state.project_chat(self._query_params()))
             except (ValueError, OSError) as e:
                 self._json({"ok": False, "message": str(e)}, 400)
         elif path == "/api/skill":
@@ -3258,6 +3296,9 @@ class WebHandler(BaseHTTPRequestHandler):
                     body, actor=getattr(self, "_audit_actor", "")))
             elif path == "/api/task/adopt-comments":
                 self._json(self.state.adopt_comments(body))
+            elif path == "/api/project/chat":
+                self._json(self.state.project_chat_send(
+                    body, actor=getattr(self, "_audit_actor", "")))
             elif path == "/api/models":
                 try:
                     self._json(self.state.fetch_models(body))
