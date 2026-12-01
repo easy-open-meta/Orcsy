@@ -1630,6 +1630,22 @@ class AppState:
         runs = get_run_store().list_runs(project or None, task_id, limit)
         return {"ok": True, "runs": runs}
 
+    def usage_role_entries(self, params: dict) -> dict:
+        """某角色的用量明细（看板角色行展开用）：与 summary 的角色聚合同源同口径。
+
+        不能复用 /api/runs：runlog 台账的 role 只有 ''/pm/backend/...，没有
+        review 这个值，按 review 过滤必然为空（历史 bug）。
+        """
+        role = str(params.get("role") or "").strip()
+        if not role:
+            raise ValueError("role 不能为空")
+        try:
+            limit = int(params.get("limit") or 30)
+        except (TypeError, ValueError):
+            limit = 30
+        return {"ok": True, "role": role,
+                "entries": get_usage_store().role_entries(role, limit)}
+
     def get_run(self, params: dict) -> dict:
         """单个 run 的 meta + 事件分页 + 工件清单。"""
         project = str(params.get("project") or "").strip()
@@ -3132,6 +3148,11 @@ class WebHandler(BaseHTTPRequestHandler):
         elif path == "/api/runs":
             try:
                 self._json(self.state.list_runs(self._query_params()))
+            except (ValueError, OSError) as e:
+                self._json({"ok": False, "message": str(e)}, 400)
+        elif path == "/api/usage/role":
+            try:
+                self._json(self.state.usage_role_entries(self._query_params()))
             except (ValueError, OSError) as e:
                 self._json({"ok": False, "message": str(e)}, 400)
         elif path == "/api/runs/detail":

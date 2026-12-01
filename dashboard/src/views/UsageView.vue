@@ -3,7 +3,7 @@
 // 数据来自 /api/state 的 usage 聚合（台账 logs/usage.jsonl，任务结束即记）。
 import { NCard, NTag } from 'naive-ui'
 import { computed, ref, shallowRef } from 'vue'
-import { api } from '../api'
+import { api, type UsageRoleEntryT } from '../api'
 import { store } from '../store'
 import { fmtTokens, type TokenUnit } from '../utils'
 import { tNow as t, tFmt } from '../lang'
@@ -74,8 +74,11 @@ const filteredRecent = computed(() =>
 const roleRunsRole = shallowRef('')
 const roleRunsLoading = shallowRef(false)
 const roleRunsError = shallowRef('')
-const roleRuns = shallowRef<{ run_id: string; task_id: string; outcome: string; turns: number; tokens?: Record<string, number> }[]>([])
+const roleRuns = shallowRef<UsageRoleEntryT[]>([])
 
+// 角色展开明细：走用量台账（/api/usage/role），与角色聚合行同源同口径。
+// 不能用 /api/runs——runlog 的 role 只有 ''/pm/backend/...，没有 review 值，
+// 按 review 过滤必然为空（历史 bug：审查角色展开显示「暂无运行记录」）。
 async function toggleRoleRuns(role: string): Promise<void> {
   if (roleRunsRole.value === role) {
     roleRunsRole.value = ''
@@ -84,17 +87,23 @@ async function toggleRoleRuns(role: string): Promise<void> {
   }
   roleRunsRole.value = role
   roleRunsLoading.value = true
+  roleRunsError.value = ''
   roleRuns.value = []
   try {
-    const r = await api.runs({ limit: 200 })
-    roleRuns.value = (r.runs || [])
-      .filter(x => (x.role || '') === (role === 'solo' ? '' : role))
-      .slice(0, 30)
+    const r = await api.usageRoleEntries(role, 30)
+    if (roleRunsRole.value === role) roleRuns.value = r.entries || []
   } catch (e: any) {
-    roleRunsError.value = e.message
+    if (roleRunsRole.value === role) roleRunsError.value = e.message
   } finally {
     roleRunsLoading.value = false
   }
+}
+
+// 展开明细的结果列：审查条目用审查词汇（通过/不通过/失败/免审查），
+// 任务条目用完成/受阻等；与「最近任务记录」的 badge 语义保持一致
+function roleRunOutcome(run: UsageRoleEntryT): string {
+  const tag = tagOf(run)
+  return tag.name || '-'
 }
 
 function roleLabel(role: string): string {
@@ -222,13 +231,16 @@ const heat = computed(() => {
             <tr v-if="roleRunsRole === r.role && roleRunsError" class="member-row">
               <td colspan="6" class="hint">{{ roleRunsError }}</td>
             </tr>
-            <tr v-for="run in roleRuns" v-show="roleRunsRole === r.role" :key="run.run_id" class="member-row">
-              <td class="mname">⌙ {{ run.task_id.slice(0, 34) }}</td>
-              <td>{{ run.outcome || '-' }}</td>
+            <tr v-for="run in roleRuns" v-show="roleRunsRole === r.role" :key="run.at + run.task_id + run.kind" class="member-row">
+              <td class="mname" :title="run.task_id">
+                ⌙ {{ run.kind === 'review' ? '🔍 ' : '' }}{{ run.task_id.slice(0, 34) }}
+                <span v-if="run.project" class="hint">· {{ run.project }}</span>
+              </td>
+              <td>{{ roleRunOutcome(run) }}</td>
               <td>{{ fmtFull(run.turns) }}</td>
-              <td>{{ fmt(run.tokens?.prompt_tokens || 0) }}</td>
-              <td>{{ fmt(run.tokens?.completion_tokens || 0) }}</td>
-              <td class="sum">{{ fmt((run.tokens?.prompt_tokens || 0) + (run.tokens?.completion_tokens || 0)) }}</td>
+              <td>{{ fmt(run.prompt_tokens) }}</td>
+              <td>{{ fmt(run.completion_tokens) }}</td>
+              <td class="sum">{{ fmt(run.prompt_tokens + run.completion_tokens) }}</td>
             </tr>
             <tr v-if="roleRunsRole === r.role && !roleRunsLoading && !roleRuns.length" class="member-row">
               <td colspan="6" class="hint">{{ t('该角色暂无运行记录') }}</td>

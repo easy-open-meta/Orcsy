@@ -454,6 +454,19 @@ export interface UsageAggT {
   prompt_tokens: number
   completion_tokens: number
 }
+/** 角色明细一条（「按 Agent 角色用量」展开行；与聚合行同源台账） */
+export interface UsageRoleEntryT {
+  at: string
+  project: string
+  task_id: string
+  outcome: string
+  kind: string
+  turns: number
+  prompt_tokens: number
+  completion_tokens: number
+  model: string
+  agent_name: string
+}
 /** 模型用量聚合：总体 + 各项目 + 按角色 + 近 14 天逐日 + 最近记录 */
 export interface UsageT {
   total: UsageAggT
@@ -964,6 +977,11 @@ export const api = {
     if (p.limit) qs.set('limit', String(p.limit))
     return get(`/api/runs?${qs.toString()}`) as Promise<{ ok: boolean; runs: RunSummaryT[] }>
   },
+  /** 某角色的用量明细（与「按 Agent 角色用量」聚合行同源同口径） */
+  usageRoleEntries: (role: string, limit = 30) =>
+    get(`/api/usage/role?role=${encodeURIComponent(role)}&limit=${limit}`) as Promise<{
+      ok: boolean; role: string; entries: UsageRoleEntryT[]
+    }>,
   runDetail: (project: string, runId: string, offset = 0, limit = 2000) =>
     get(`/api/runs/detail?project=${encodeURIComponent(project)}`
       + `&run_id=${encodeURIComponent(runId)}&offset=${offset}&limit=${limit}`) as Promise<RunDetailT>,

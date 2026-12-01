@@ -221,11 +221,61 @@ def check_singleton_and_web() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def check_role_entries_match_aggregate() -> None:
+    """角色展开明细与聚合行同口径：review 桶必须能取到明细且合计一致。
+
+    历史 bug：看板角色行展开走 /api/runs 按 role=review 过滤，而 runlog
+    台账压根没有 review 这个 role 值 → 聚合行有数、展开永远「暂无运行记录」。
+    """
+    import orcsy.web as W
+    tmp = Path(tempfile.mkdtemp(prefix="usage-role-entries-"))
+    try:
+        st = UsageStore(tmp / "usage.jsonl")
+        # 无归属成员的审查 → review 桶
+        st.record("p", "T1", "pass", 2, 300, 50, "m", kind="review")
+        st.record("p", "T2", "error", 1, 100, 20, "m", kind="review")
+        # 有归属成员的审查 → 并入该成员的角色行，不进 review 桶
+        st.record("p", "T3", "pass", 3, 500, 60, "m",
+                  kind="review", role="backend", agent_name="小明")
+        # solo 执行
+        st.record("p", "T4", "done", 1, 80, 8, "m")
+        s = st.summary(days=84)
+        review_row = next(r for r in s["roles"] if r["role"] == "review")
+        ents = st.role_entries("review", 30)
+        assert review_row["tasks"] == len(ents) == 2, (review_row, ents)
+        assert sum(e["prompt_tokens"] for e in ents) == review_row["prompt_tokens"]
+        assert sum(e["completion_tokens"] for e in ents) == review_row["completion_tokens"]
+        assert all(e["kind"] == "review" for e in ents)
+        # 每个角色的明细合计都必须与该角色聚合行一致（含 solo / backend）
+        for row in s["roles"]:
+            es = st.role_entries(row["role"], 500)
+            assert len(es) == row["tasks"], (row["role"], len(es), row["tasks"])
+            assert sum(e["prompt_tokens"] for e in es) == row["prompt_tokens"], row["role"]
+        # 空角色不炸
+        assert st.role_entries("", 30) == [] and st.role_entries("nope", 30) == []
+
+        # Web 层接口：AppState.usage_role_entries 走同一台账
+        U._STORE = st  # 绕开 init_usage_store 的配置路径锚定
+        state = AppState.__new__(AppState)
+        out = state.usage_role_entries({"role": "review", "limit": 30})
+        assert out["ok"] and len(out["entries"]) == 2, out
+        try:
+            state.usage_role_entries({})
+            raise AssertionError("缺少 role 应报 ValueError")
+        except ValueError:
+            pass
+        print("ok: 角色展开明细与聚合行同口径（含 review 桶）")
+    finally:
+        U._STORE = None
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main() -> int:
     check_record_and_summary()
     check_recent_excludes_review()
     check_review_outcome_normalized()
     check_member_aggregation()
+    check_role_entries_match_aggregate()
     check_days_bucket()
     check_persistence_and_truncation()
     check_singleton_and_web()
