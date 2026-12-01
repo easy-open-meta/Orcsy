@@ -1566,6 +1566,16 @@ CI 脚本」「改 .env
 <pre class="bash"><code>orcsy reset-password                    # 交互式安全重置（带隐藏输入与二次确认）
 orcsy reset-password &lt;新密码&gt;            # 命令行直接指定新密码
 orcsy reset-password --clear            # 清除密码，切回本机免密访问</code></pre></li>
+<li><strong>Windows 安装版注意</strong>：安装目录下没有
+<code>orcsy</code> 命令，可执行文件是
+<strong><code>orcsy-web.exe</code></strong>。先退出托盘里的
+Orcsy，再打开 CMD / PowerShell，<code>cd</code>
+到安装目录（默认 <code>C:\Program Files\Orcsy</code>）执行：
+<pre class="bash"><code>orcsy-web.exe reset-password --clear    # 清除密码，切回本机免密访问
+orcsy-web.exe reset-password            # 或交互式重置新密码</code></pre>
+配置文件默认在 <code>%APPDATA%\Orcsy\config.yaml</code>，普通权限即可修改，无需管理员；CLI
+只改配置文件，<strong>改完必须重启 Orcsy 才生效</strong>。</li>
+<li><code>--clear</code> 仅允许回环地址（<code>127.0.0.1</code>）：如果配置了局域网/公网监听地址，命令会拒绝免密，请改用重置新密码。</li>
 </ul>
 <p>设置后打开看板会先出现登录页：输入密码 →
 点「登录」。顶部右侧会出现「退出」按钮。</p>

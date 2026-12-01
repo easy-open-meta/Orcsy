@@ -1874,6 +1874,22 @@ log into the server and run <code>orcsy reset-password</code> (or
 <pre class="bash"><code>orcsy reset-password                    # Interactive hidden input with confirmation
 orcsy reset-password &lt;new_password&gt;     # Specify new password directly
 orcsy reset-password --clear            # Clear password to return to local passwordless mode</code></pre></li>
+<li><strong>Windows installer note</strong>: there is no <code>orcsy</code>
+command on PATH; the installed executable is
+<strong><code>orcsy-web.exe</code></strong> in the install directory.
+Quit Orcsy from the tray first, then open CMD / PowerShell and
+<code>cd</code> into the install directory (default
+<code>C:\Program Files\Orcsy</code>) and run:
+<pre class="bash"><code>orcsy-web.exe reset-password --clear    # Clear password to return to local passwordless mode
+orcsy-web.exe reset-password            # Or reset interactively</code></pre>
+The config file lives in <code>%APPDATA%\Orcsy\config.yaml</code> by
+default and is writable without administrator rights; the CLI only
+edits the config file, so <strong>you must restart Orcsy afterwards
+for the change to take effect</strong>.</li>
+<li><code>--clear</code> is only allowed on a loopback address
+(<code>127.0.0.1</code>): if the dashboard listens on a LAN/public
+address, the command refuses to clear the password — reset it to a new
+one instead.</li>
 </ul>
 <p>After it is set, opening the dashboard shows a login page: enter the
 password and click <strong>Log in</strong>. A <strong>Log out</strong>

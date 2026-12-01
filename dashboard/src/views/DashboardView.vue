@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { NButton, NCard, NCheckbox, NInput, NPagination, NSelect, NSpin, NSwitch, NTag } from 'naive-ui'
-import { computed, reactive, ref, shallowRef } from 'vue'
+import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue'
 import { navigateTo, openCommitDlg, openGroupChat, openGuide, openProjectEdit, openTaskNew, openTaskView, refresh, store, ui } from '../store'
 import { isMobile } from '../mobile'
 import { PRI_COLOR, ST_NAME, ST_TYPE } from '../theme'
@@ -32,6 +32,16 @@ const runningProjects = computed(() => {
 
 // 运行日志按从新到旧展示；💭 思考条目在渲染层折叠成可展开块
 const logEntries = computed(() => parseLogEntries(store.state?.log_tail || ''))
+
+// 新日志插入顶部（从新到旧）：内容变化时自动滚回顶部，最新日志始终可见。
+// 否则用户往下翻旧日志时，新日志在视口上方，看起来像「没刷新」
+const logboxEl = ref<HTMLElement | null>(null)
+watch(() => store.state?.log_tail, () => {
+  void nextTick(() => {
+    const el = logboxEl.value
+    if (el) el.scrollTop = 0
+  })
+})
 
 // 任务是否有挂起的人工审批（行内「⏸ 待审批」标签；点击顶栏 🔔 处理）
 function waitingApproval(project: string, taskId: string): boolean {
@@ -629,7 +639,7 @@ async function quickAdd(p: ProjectT): Promise<void> {
          打开日志区按需全量拉取 + 手动刷新（低耗优先） -->
     <details v-if="store.state && !isMobile" class="logsec" open>
       <summary>{{ it('运行日志（从新到旧，点击收起）') }}</summary>
-      <div class="logbox">
+      <div ref="logboxEl" class="logbox">
         <div v-if="!logEntries.length" class="logempty">{{ it('（暂无日志）') }}</div>
         <template v-for="(e, i) in logEntries" :key="i">
           <!-- 模型思考条目：默认折叠，展开查看完整思考过程 -->

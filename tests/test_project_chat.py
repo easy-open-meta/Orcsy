@@ -280,6 +280,54 @@ def check_progress_query() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def check_split_chat_feedback() -> None:
+    """PM 拆分 / 直接指派后，结果逐条回显到项目群聊。"""
+    tmp = Path(tempfile.mkdtemp(prefix="pc-split-"))
+    try:
+        from orcsy.tools import ToolContext, dispatch_tool
+
+        tasks_dir = tmp / "tasks"
+        tasks_dir.mkdir(parents=True)
+        p = tasks_dir / "P0-根需求.md"
+        p.write_text("---\ntitle: 根需求\npriority: P0\nstatus: open\n---\n\n把整个系统做出来。\n",
+                     encoding="utf-8")
+        task = parse_task_file(p)
+        team_roles = {
+            "pm": {"name": "项目经理 PM", "role": "pm"},
+            "backend": {"name": "后端工程师", "role": "backend"},
+            "frontend": {"name": "前端工程师", "role": "frontend"},
+        }
+
+        # 拆分：子任务逐条回显
+        ctx = ToolContext(root=tmp, current_task=task, team_roles=team_roles,
+                          current_role="pm", project_name="p", produces_code=False)
+        dispatch_tool(ctx, "create_tasks", {"tasks": [
+            {"title": "后端接口", "assignee": "backend"},
+            {"title": "前端页面", "assignee": "frontend"},
+        ]})
+        recs = pc.read_chat(tasks_dir)
+        assert len(recs) == 1, recs
+        body = recs[0]["body"]
+        assert "拆分为 2 个子任务" in body and "后端接口" in body and "前端页面" in body, body
+        assert "（@backend）" in body and "（@frontend）" in body, body
+        assert recs[0]["author"]["type"] == "agent"
+        assert recs[0]["author"]["name"] == "项目经理 PM"
+
+        # 直接指派：回显一条
+        p2 = tasks_dir / "P0-小任务.md"
+        p2.write_text("---\ntitle: 小任务\npriority: P0\nstatus: open\n---\n\n修一个 bug。\n",
+                      encoding="utf-8")
+        ctx2 = ToolContext(root=tmp, current_task=parse_task_file(p2), team_roles=team_roles,
+                           current_role="pm", project_name="p", produces_code=False)
+        dispatch_tool(ctx2, "reassign_task", {"assignee": "backend", "note": "单任务直接指派"})
+        recs2 = pc.read_chat(tasks_dir)
+        assert len(recs2) == 2, recs2
+        assert "直接指派给 @backend" in recs2[1]["body"] and recs2[1]["mentions"] == ["backend"]
+        print("ok: 拆分/指派结果回写项目群聊")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main() -> None:
     check_extract_title()
     check_resolve_assignee()
@@ -288,6 +336,7 @@ def main() -> None:
     check_post_message_errors()
     check_post_message_single_agent()
     check_progress_query()
+    check_split_chat_feedback()
     check_web_api()
     print("全部通过 ✅")
 

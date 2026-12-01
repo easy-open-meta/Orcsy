@@ -586,6 +586,7 @@ class TaskExecutor:
                           session=session,
                           team_roles=self.team_roles,
                           current_role=self.team_role,
+                          project_name=self.project.name,
                           produces_code=self.produces_code,
                           max_split_depth=self.max_split_depth,
                           llm_config=self.llm,

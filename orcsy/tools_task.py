@@ -45,6 +45,41 @@ def tool_finish(ctx: ToolContext, args: dict) -> str:
     raise FinishSignal(args)
 
 
+def _chat_author(ctx: ToolContext) -> dict:
+    """拆分/指派回写项目群聊时的作者：优先用当前成员显示名（如「项目经理 PM」）。"""
+    role_name = ""
+    if ctx.team_roles and ctx.current_role:
+        role_name = str(ctx.team_roles.get(ctx.current_role, {}).get("name") or ctx.current_role)
+    return {"type": "agent", "id": ctx.current_role or "agent",
+            "name": role_name or "项目 Agent"}
+
+
+def _notify_split_to_chat(ctx: ToolContext, task, prepared: list[dict]) -> None:
+    """PM 拆分后把子任务逐条回显到项目群聊（用户不只看到「已创建任务」）。"""
+    try:
+        from .project_chat import append_chat
+        lines = [f"已将任务「{task.title}」拆分为 {len(prepared)} 个子任务："]
+        for p in prepared:
+            a = f"（@{p.get('assignee')}）" if p.get("assignee") else ""
+            lines.append(f"- {p['stem']} {p['title']}{a}")
+        append_chat(Path(task.path).parent, ctx.project_name or "",
+                    author=_chat_author(ctx), body="\n".join(lines),
+                    mentions=[], kind="message")
+    except Exception as e:  # noqa: BLE001 — 群聊回显是旁路，失败不影响拆分
+        log.warning("拆分结果回写项目群聊失败（忽略）：%s", e)
+
+
+def _notify_reassign_to_chat(ctx: ToolContext, task, assignee: str, note: str) -> None:
+    """PM 直接指派（无需拆分）时回显到项目群聊。"""
+    try:
+        from .project_chat import append_chat
+        body = f"已将任务「{task.title}」直接指派给 @{assignee}" + (f"：{note}" if note else "")
+        append_chat(Path(task.path).parent, ctx.project_name or "",
+                    author=_chat_author(ctx), body=body, mentions=[assignee], kind="message")
+    except Exception as e:  # noqa: BLE001 — 群聊回显是旁路
+        log.warning("指派结果回写项目群聊失败（忽略）：%s", e)
+
+
 def tool_create_tasks(ctx: ToolContext, args: dict) -> str:
     """把当前任务拆分为若干子任务（写入本项目任务队列），并可选关闭当前任务。
 
@@ -236,6 +271,8 @@ def tool_create_tasks(ctx: ToolContext, args: dict) -> str:
             "\n".join(fm) + "\n\n" + body + "\n", encoding="utf-8")
         created.append(p["stem"])
 
+    _notify_split_to_chat(ctx, task, prepared)
+
     lines = [f"已创建 {len(created)} 个子任务（status=open，按优先级与手动序领取）："
              + "、".join(created)]
     if bool(args.get("close_current", True)):
@@ -419,6 +456,7 @@ def tool_reassign_task(ctx: ToolContext, args: dict) -> str:
         return "错误：写入任务指派字段失败"
 
     ctx.reassigned_to = assignee
+    _notify_reassign_to_chat(ctx, task, assignee, note)
     msg = f"👑 项目经理直接指派给 [{assignee}]" + (f"：{note}" if note else "")
     append_progress(Path(task.path), msg)
     log.info("reassign_task：%s -> %s", task.id, assignee)

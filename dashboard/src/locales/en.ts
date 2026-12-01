@@ -1427,6 +1427,7 @@ export default {
   "聊天": "Chat",
   "暂无消息": "No messages yet",
   "选择左侧群组开始聊天": "Select a group on the left to start chatting",
+  "暂无任务": "No tasks yet",
   // 历史欠账补齐：0.26~0.33 的备份归档 / 存储目标 / 并发预算 / 工具协议 / 依赖图等
   "产品主页": "Product homepage",
   "提交作者名（留空 = 跟随全局）": "Commit author name (empty = follow global)",

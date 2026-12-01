@@ -9,6 +9,7 @@ import { computed, nextTick, onActivated, ref, shallowRef, watch } from 'vue'
 import { api, type MentionMemberT, type ProjectChatMessageT } from '../api'
 import { refresh } from '../store'
 import { tNow as it } from '../lang'
+import TaskPanel from './TaskPanel.vue'
 
 const props = defineProps<{ project: string }>()
 
@@ -20,6 +21,10 @@ const draft = shallowRef('')
 const err = shallowRef('')
 const listEl = ref<HTMLElement | null>(null)
 const inputEl = ref<any>(null)
+
+// 右上角任务面板开关（查看待办/执行中/受阻/归档任务，复用现有任务弹窗）
+const panelOpen = shallowRef(false)
+function togglePanel(): void { panelOpen.value = !panelOpen.value }
 
 // @ 补全状态（须在 watch 之前声明：watch 的 immediate 回调会重置 atOpen）
 const atOpen = shallowRef(false)
@@ -154,7 +159,14 @@ function fmtTime(iso: string): string {
 
 <template>
   <div class="pc">
-    <div ref="listEl" class="pc-list" :class="{ empty: !messages.length }">
+    <div class="pc-head">
+      <NButton size="tiny" :type="panelOpen ? 'primary' : 'default'" @click="togglePanel">
+        <i class="ms sm">checklist</i> {{ it('任务') }}
+      </NButton>
+    </div>
+    <div class="pc-main">
+      <div class="pc-chat">
+        <div ref="listEl" class="pc-list" :class="{ empty: !messages.length }">
       <div v-if="!messages.length && !loading" class="pc-empty">
         {{ it('还没有消息。发一条任务，例如「帮我完成任务编辑框的高度优化。@frontend」') }}
       </div>
@@ -195,12 +207,25 @@ function fmtTime(iso: string): string {
       </div>
       <NButton size="small" type="primary" :loading="sending" :disabled="!draft.trim()"
                @click="send">{{ it('发送') }}</NButton>
+      </div>
+      </div>
+      <TaskPanel v-if="panelOpen" :project="project" class="pc-panel" />
     </div>
   </div>
 </template>
 
 <style scoped>
 .pc { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.pc-head { display: flex; justify-content: flex-end; gap: 8px; flex: none; margin-bottom: 6px; }
+.pc-main { display: flex; gap: 10px; flex: 1; min-height: 0; min-width: 0; }
+.pc-chat { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.pc-panel { width: 240px; flex: none; overflow-y: auto; min-height: 0;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 10px 12px; }
+@media (max-width: 768px) {
+  .pc-main { position: relative; }
+  .pc-panel { position: absolute; right: 0; top: 0; bottom: 0; z-index: 6;
+    width: min(240px, 82vw); box-shadow: 0 8px 24px rgba(0,0,0,.3); }
+}
 .pc-list {
   flex: 1; overflow-y: auto; min-height: 0;
   border: 1px solid var(--line); border-radius: 8px;

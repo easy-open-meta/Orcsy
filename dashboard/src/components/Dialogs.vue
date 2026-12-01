@@ -1225,8 +1225,10 @@ watch(() => ui.taskDlg, async (dlg) => {
     const t = p?.tasks.find(x => x.id === dlg.id) || p?.archived.find(x => x.id === dlg.id)
     if (t) {
       tDraft.title = t.title; tDraft.priority = t.priority
-      tDraft.labels = t.labels.join(', '); tDraft.assignee = t.assignee
-      tDraft.description = t.description
+      // 归档任务在 /api/state 里只有 id/title/priority/status，labels 等字段缺失——
+      // 未兜底会在这里抛 TypeError 中断加载，正文/运行记录都拉不到
+      tDraft.labels = (t.labels || []).join(', '); tDraft.assignee = t.assignee || ''
+      tDraft.description = t.description || ''
       tDraft.depends_on = t.depends_on ? [...t.depends_on] : []
       tDraft.parent_id = t.parent_id || ''
       tDraft.qa_round = t.qa_round || 0
@@ -2602,10 +2604,10 @@ label, .checkline { font-size: 12.5px; color: var(--dim); display: flex; gap: 8p
    含 125%/150% DPI 缩放）上顶部内容不再被截断；大屏由 880px 上限约束比例。
    标题头常驻，内容区独立滚动 */
 .tdlg { display: flex; flex-direction: column; overflow: hidden; }
-.tdlg :deep(.n-card__content) {
+.tdlg :deep(.n-card-content) {
   flex: 1 1 auto; min-height: 0; overflow-y: auto;
 }
-.tsheet :deep(.n-card__content) {
+.tsheet :deep(.n-card-content) {
   display: flex; flex-direction: column;
   height: calc(100% - 2px); overflow-y: auto; padding-bottom: 24px;
 }
@@ -2724,8 +2726,14 @@ label, .checkline { font-size: 12.5px; color: var(--dim); display: flex; gap: 8p
   .project-dialog-mobile.n-card > .n-card-header { padding: max(14px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 14px max(12px, env(safe-area-inset-left)); }
 }
 .tsheet .n-card-header { display: none; }
-.tsheet .n-card__content {
+.tsheet .n-card-content {
   display: flex; flex-direction: column;
   height: calc(100% - 2px); overflow-y: auto; padding-bottom: 24px;
 }
+/* 任务弹窗（桌面 .tdlg）：高度封顶 + 内容区独立滚动。
+   注意：.tdlg / .tsheet 是 NModal 透传给内部 NCard 的类，落在 NCard 根上而非
+   带 data-v 的作用域元素，scoped :deep() 编译出的 `.tdlg[data-v] …` 永远匹配不到，
+   因此这些布局规则必须写在全局样式里（上面 .tsheet 同）。 */
+.tdlg { display: flex; flex-direction: column; overflow: hidden; }
+.tdlg .n-card-content { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 </style>
