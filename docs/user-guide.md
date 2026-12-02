@@ -657,6 +657,9 @@ The **Run log (newest first, click to collapse)** section at the bottom of the d
 
 The page refreshes every 5 seconds. Logs are also written to `logs/orcsy.log`.
 
+> 💡 On phones: once the **Run log** section is expanded it refreshes automatically with the poll
+> (collapsing it stops the traffic); the manual **Refresh** button fetches immediately.
+
 ### 8.5 After a task ends
 
 - Success: the task becomes **Done** and moves to the archive; the project gets a Git commit;
@@ -1088,6 +1091,13 @@ Manual alternative: set `web.host` to `0.0.0.0` and `web.auth_password` in `conf
 The wizard lists every reachable URL, renders the QR code, and copies the address; after a restart the
 terminal also prints the LAN addresses plus a **scan-to-connect QR code**.
 
+> ⚠️ **Security coupling**: clearing the **dashboard login password** in Settings (auth off) while no
+> `api_keys` are configured **automatically closes phone remote access** — the listen address is pulled
+> back to `127.0.0.1` (local only) and the save message tells you so (effective after restart). An
+> unauthenticated dashboard on the LAN is equivalent to handing the machine to anyone on the network;
+> to re-enable phone access, set a login password again (with `api_keys` present the binding is kept —
+> still protected by API keys).
+
 **Step 2: connect from the phone**
 
 - Phone on the **same Wi-Fi**: scan the code (or type the address), enter the login password;
@@ -1102,7 +1112,7 @@ terminal also prints the LAN addresses plus a **scan-to-connect QR code**.
 - **Touch reorder**: ▲▼ buttons on each task card move it within its priority group (desktop keeps drag-and-drop);
 - **Draft protection**: edits are auto-stashed locally every 0.3 s; if the browser is killed (incoming call, backgrounded), reopening shows "unsaved draft found" with one-tap restore;
 - **No clobbering**: saving runs an **optimistic-lock check** — if the Agent just modified the task, the server returns 409 and you choose "keep my changes" or "take the latest"; Agent write-backs are never silently overwritten;
-- **Weak-network friendly**: polling pauses when the screen is off and self-heals with an instant refresh on return; mobile polling uses a lightweight summary (log tail and archives omitted, ~80 KB → a few KB per poll); the run log loads on demand;
+- **Weak-network friendly**: polling pauses when the screen is off and self-heals with an instant refresh on return; mobile polling uses a lightweight summary (log tail and archives omitted, ~80 KB → a few KB per poll); the run log refreshes automatically while expanded (lightweight log endpoint; collapsing stops the traffic);
 - **Add to home screen (PWA)**: "Install / Add to home screen" in the phone browser menu opens Orcsy like a standalone app (icon + splash).
 
 **Reverse proxy deployments (optional)**: when the peer address is always the proxy, login throttling resolves the real client IP from `X-Forwarded-For` only if the proxy is listed in `web.trusted_proxies` — loopback is trusted by default (same-host Nginx/Caddy/FRP works out of the box), so a lockout can never pin `127.0.0.1` and lock the local machine out too.
