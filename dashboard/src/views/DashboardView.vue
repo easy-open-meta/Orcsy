@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { NButton, NCard, NCheckbox, NInput, NPagination, NSelect, NSpin, NSwitch, NTag } from 'naive-ui'
-import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import { navigateTo, openCommitDlg, openGroupChat, openGuide, openProjectEdit, openTaskNew, openTaskView, refresh, store, ui } from '../store'
 import { isMobile } from '../mobile'
 import { PRI_COLOR, ST_NAME, ST_TYPE } from '../theme'
@@ -145,27 +145,60 @@ async function moveTask(p: ProjectT, t: TaskT, dir: -1 | 1): Promise<void> {
   } catch (e: any) { window.$message?.(e.message, 'error') }
 }
 
-// ---- 移动端运行日志：摘要轮询不含 60KB 日志尾部（省流量），打开日志区按需
-// 全量拉取 + 手动刷新（不挂自动定时器，蜂窝网络下保持低耗） ----
+// ---- 移动端运行日志：摘要轮询不含 60KB 日志尾部（省流量），展开日志区后改用
+// 轻量 /api/logs 随轮询节奏自动刷新（只回日志不带全量 state）；收起即停。
+// 手动「刷新」按钮保留（立即拉一次，带 loading 反馈） ----
 const mobileLog = shallowRef('')
 const mobileLogOpen = shallowRef(false)
 const mobileLogLoading = shallowRef(false)
 const mobileLogEntries = computed(() => parseLogEntries(mobileLog.value))
+const mobileLogboxEl = ref<HTMLElement | null>(null)
 
-async function loadMobileLog(): Promise<void> {
-  mobileLogLoading.value = true
+async function loadMobileLog(manual = true): Promise<void> {
+  if (manual) mobileLogLoading.value = true
   try {
-    const s = await api.state(false)
-    mobileLog.value = s.log_tail || ''
+    const r = await api.logs()
+    mobileLog.value = r.log_tail || ''
   } catch (e: any) {
-    mobileLog.value = `加载失败：${e.message}`
-  } finally { mobileLogLoading.value = false }
+    // 自动刷新失败静默保留旧内容；手动刷新才明确报错
+    if (manual) mobileLog.value = `加载失败：${e.message}`
+  } finally {
+    mobileLogLoading.value = false
+  }
+}
+
+// 内容变化时滚动回顶部（与桌面端同语义：新日志插在最前，跳回去才看得到）
+watch(mobileLog, () => {
+  void nextTick(() => {
+    const el = mobileLogboxEl.value
+    if (el) el.scrollTop = 0
+  })
+})
+
+let mobileLogTimer: number | undefined
+function stopMobileLogPoll(): void {
+  if (mobileLogTimer !== undefined) {
+    window.clearInterval(mobileLogTimer)
+    mobileLogTimer = undefined
+  }
+}
+function startMobileLogPoll(): void {
+  stopMobileLogPoll()
+  mobileLogTimer = window.setInterval(() => {
+    if (!document.hidden) void loadMobileLog(false)  // 后台标签不拉；静默刷新
+  }, 5000)
 }
 
 function toggleMobileLog(): void {
   mobileLogOpen.value = !mobileLogOpen.value
-  if (mobileLogOpen.value && !mobileLog.value) void loadMobileLog()
+  if (mobileLogOpen.value) {
+    if (!mobileLog.value) void loadMobileLog()
+    startMobileLogPoll()
+  } else {
+    stopMobileLogPoll()  // 收起即停：不看日志时不花流量
+  }
 }
+onUnmounted(stopMobileLogPoll)
 
 // ---- 任务列表分页：批量导入 Issue 后卡片不至于无限长 ----
 const TASK_PAGE_SIZE = 10
@@ -653,14 +686,14 @@ async function quickAdd(p: ProjectT): Promise<void> {
     </details>
     <details v-else-if="store.state" class="logsec" :open="mobileLogOpen">
       <summary @click.prevent="toggleMobileLog">
-        <span class="logsum-title">{{ it('运行日志') }}{{ mobileLogOpen ? it('（点击收起）') : '' }}</span>
+        <span class="logsum-title">{{ it('运行日志') }}{{ mobileLogOpen ? it('（自动刷新，点击收起）') : '' }}</span>
         <NButton v-if="mobileLogOpen" size="tiny" quaternary :loading="mobileLogLoading"
-                 class="log-refresh" @click.stop="loadMobileLog">
+                 class="log-refresh" @click.stop="loadMobileLog(true)">
           <i class="ms sm">refresh</i> {{ it('刷新') }}
         </NButton>
       </summary>
       <template v-if="mobileLogOpen">
-        <div class="logbox">
+        <div ref="mobileLogboxEl" class="logbox">
           <div v-if="!mobileLogEntries.length" class="logempty">{{ it('（暂无日志）') }}</div>
           <template v-for="(e, i) in mobileLogEntries" :key="i">
             <details v-if="e.thinking" class="think">
@@ -676,7 +709,7 @@ async function quickAdd(p: ProjectT): Promise<void> {
 </template>
 
 <style scoped>
-.dash { padding: 0 20px; }
+.dash { padding: 0 20px; overflow-x: clip; }
 .dash-empty {
   border: 1px dashed var(--line);
   border-radius: 8px;
@@ -692,11 +725,21 @@ async function quickAdd(p: ProjectT): Promise<void> {
 .stats { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
 /* align-items: start——卡片保持自身内容高度：同行某卡展开任务列表变高时，
    其余卡片不跟随拉伸（默认 stretch 会把矮卡拉到与高卡等高，底部空出大段空白） */
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); gap: 14px; align-items: start; }
-.phead { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+/* min(400px, 100%)：容器窄于 400px 时列宽收缩到容器宽，否则 minmax(400px) 强制列宽
+   撑破容器产生横向溢出（与 ProjectsView 同规则） */
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(400px, 100%), 1fr)); gap: 14px; align-items: start; }
+.phead { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; min-width: 0; }
 /* 卡片较窄时徽章行（.phead）会把标题区压成 0 宽（标题竖排一字一行）：
    Naive 的 __main 是 flex: 1 1 0%，只吃剩余空间，这里给标题区保底宽度 */
 .proj :deep(.n-card-header__main) { min-width: 90px; }
+/* 标题区保底宽度后，extra 区需 min-width:0 才能收缩，flex-wrap 才能正常换行，
+   否则徽章列（小组/待人工提交…）被挤到标题区右侧溢出容器 */
+.proj :deep(.n-card-header__extra) { min-width: 0; }
+/* 小屏：徽章行独占一行（标题下方），避免与标题并排时被裁掉右缘的徽章 */
+@media (max-width: 768px) {
+  .proj :deep(.n-card-header__extra) { flex: 1 0 100%; }
+  .proj :deep(.n-card-header__main) { min-width: 0; }
+}
 .git-refresh { padding: 0 6px; font-size: 13px; }
 /* 路径与任务统计同行两端对齐：路径过长自行折行，统计钉在右上角不随路径折行漂移 */
 .pathline { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
@@ -719,7 +762,7 @@ async function quickAdd(p: ProjectT): Promise<void> {
 .task.drop-before { box-shadow: 0 -2px 0 0 var(--acc, #5b8cff); }
 .task.drop-after { box-shadow: 0 2px 0 0 var(--acc, #5b8cff); }
 .task.dragging { opacity: .45; }
-.t-main { display: flex; gap: 8px; align-items: center; }
+.t-main { display: flex; gap: 8px; align-items: center; min-width: 0; }
 .t-main.clickable { cursor: pointer; }
 .task .title { flex: 1; font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .t-meta { font-size: 12px; color: var(--dim); margin-top: 3px; word-break: break-all; }
@@ -758,7 +801,7 @@ async function quickAdd(p: ProjectT): Promise<void> {
   .t-main { flex-wrap: wrap; }
   .task .title { white-space: normal; }
   .ops-row { flex-wrap: wrap; }
-  .card-footer-ops { flex-wrap: wrap; }
+  .card-footer-ops { flex-wrap: wrap; padding-right: 0; }
   .quickadd { flex-wrap: wrap; }
   .quickadd .qpri { width: 76px; }
   .pathline { flex-direction: column; align-items: flex-start; gap: 2px; }

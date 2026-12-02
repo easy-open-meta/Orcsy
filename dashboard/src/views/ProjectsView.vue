@@ -686,10 +686,23 @@ async function quickAdd(p: ProjectT): Promise<void> {
 /* align-items: start——卡片保持自身内容高度：同行某卡展开任务列表变高时，
    其余卡片不跟随拉伸（默认 stretch 会把矮卡拉到与高卡等高，底部空出大段空白） */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(400px, 100%), 1fr)); gap: 14px; align-items: start; }
-.phead { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.phead { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; min-width: 0; }
 /* 卡片较窄时徽章行（.phead）会把标题区压成 0 宽（标题竖排一字一行）：
    Naive 的 __main 是 flex: 1 1 0%，只吃剩余空间，这里给标题区保底宽度 */
 .proj :deep(.n-card-header__main) { min-width: 90px; }
+/* 标题区保底宽度后，extra 区需 min-width:0 才能收缩，flex-wrap 才能正常换行，
+   否则徽章列（嵌套仓库/小组/待人工提交…）被挤到标题区右侧溢出容器 */
+.proj :deep(.n-card-header__extra) { min-width: 0; }
+/* 小屏：徽章行独占一行（标题下方），避免与标题并排时被裁掉右缘的徽章 */
+@media (max-width: 768px) {
+  /* 小屏：徽章行独占一行（标题下方），避免与标题并排时被裁掉右缘的徽章 */
+  .proj :deep(.n-card-header__extra) { flex: 1 0 100%; }
+  .proj :deep(.n-card-header__main) { min-width: 0; }
+  /* 卡片底部操作按钮行：全部换行显示完整（去掉为桌面滚动条预留的右内边距） */
+  .card-footer-ops { flex-wrap: wrap; padding-right: 0; }
+  .quickadd { flex-wrap: wrap; }
+  .quickadd .qpri { width: 76px; }
+}
 .git-refresh { padding: 0 6px; font-size: 13px; }
 /* 路径与任务统计同行两端对齐：路径过长自行折行，统计钉在右上角不随路径折行漂移 */
 .pathline { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }

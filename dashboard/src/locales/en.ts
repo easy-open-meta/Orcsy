@@ -295,6 +295,7 @@ export default {
   '展开': 'Expand',
   '收起': 'Collapse',
   '（点击收起）': '(click to collapse)',
+  '（自动刷新，点击收起）': '(auto-refreshing; click to collapse)',
   '运行日志（从新到旧，点击收起）': 'Run log (newest first; click to collapse)',
   '…（思考内容超过 {n} 字，已截断）': '…(thinking truncated after {n} chars)',
   '全选': 'Select all',

@@ -938,6 +938,8 @@ export const api = {
   /** 全量状态；summary=true 移动端轻量摘要（省略日志尾部与归档，省流量省电） */
   state: (summary = false): Promise<AppStateT> =>
     get(summary ? '/api/state?summary=true' : '/api/state'),
+  /** 轻量日志尾部（移动端日志区展开期间的实时刷新用，只回 60KB 日志） */
+  logs: (): Promise<{ ok: boolean; log_tail: string }> => get('/api/logs'),
   /** 鉴权状态：enabled=是否配置了登录密码；authed=当前会话是否有效 */
   authStatus: () => get('/api/auth') as Promise<{
     ok: boolean; enabled: boolean; authed: boolean
