@@ -1418,9 +1418,14 @@ async function saveAuthPwd(): Promise<void> {
     return
   }
   try {
-    await api.config({ web: { auth_password: authPwdClear.value ? '' : authPwd.value } })
-    if (authPwdClear.value) message()?.(it('已保存：看板密码保护已关闭'), 'success')
-    else message()?.(it('已保存：登录密码已更新，旧会话已失效，请重新登录'), 'success')
+    const r = await api.config({ web: { auth_password: authPwdClear.value ? '' : authPwd.value } })
+    // 后端可能在清除密码时自动收回非回环绑定（关闭手机远程连接），返回消息里带说明
+    const note = (r as { message?: string })?.message || ''
+    if (authPwdClear.value) {
+      message()?.(note || it('已保存：看板密码保护已关闭'), 'success')
+    } else {
+      message()?.(note || it('已保存：登录密码已更新，旧会话已失效，请重新登录'), 'success')
+    }
     authPwd.value = ''
     authPwdTouched.value = false
     authPwdClear.value = false
