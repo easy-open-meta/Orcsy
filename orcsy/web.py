@@ -1017,8 +1017,19 @@ class AppState:
                 return False
             day = budget_today.get(name) or {}
             return int(day.get("total_tokens") or 0) >= b_limit
+        # 分段计时：轮询慢时能直接定位是哪段（任务文件解析/git 探测/日志尾部…）
+        _t_all = time.monotonic()
+        _seg: dict[str, float] = {}
+        _seg_last = _t_all
+
+        def _mark(seg: str) -> None:
+            nonlocal _seg_last
+            now = time.monotonic()
+            _seg[seg] = _seg.get(seg, 0.0) + (now - _seg_last)
+            _seg_last = now
+
         for name, agent in self.agents.items():
-            p = agent.project
+            _mark("其他")
             open_tasks, errors = scan_tasks(agent.tasks_dir)
             all_statuses, done_ids = collect_task_statuses(agent.tasks_dir)
             archive_dir = agent.tasks_dir / "done"
@@ -1032,6 +1043,8 @@ class AppState:
                         "id": t.id, "title": t.title,
                         "priority": t.priority, "status": t.status,
                     })
+            _mark(f"任务解析({name})")
+            p = agent.project
             # 所有文件（含 in_progress/blocked/cancelled），不只是 open
             all_tasks = []
             pending_task_approvals: list[dict] = []
@@ -1049,9 +1062,11 @@ class AppState:
                         entry = task_approval_mod.describe(agent.tasks_dir, t)
                         entry["project"] = name
                         pending_task_approvals.append(entry)
+            _mark(f"评论/依赖({name})")
             is_git = agent.executor.probe_git_repo()
             pending_git = (git_service.pending_changes(agent) if is_git
                            else {"is_git": False, "count": 0, "files": [], "repos": []})
+            _mark(f"git探测({name})")
             projects.append({
                 "name": name,
                 "path": str(p.path),
@@ -1118,6 +1133,13 @@ class AppState:
                 "archived": archived[-30:],
             })
             pending_task_approvals_all.extend(pending_task_approvals)
+        _mark("其他")
+        # 总耗时 ≥2s：输出分段明细（慢请求 WARNING 只有总时长，这里给分解）
+        total = time.monotonic() - _t_all
+        if total >= 2.0:
+            breakdown = "、".join(f"{k}={v * 1000:.0f}ms" for k, v in _seg.items()
+                                  if v >= 0.05)
+            log.warning("full_state 慢：%.0f ms（%s）", total * 1000, breakdown)
         return {
             "version": __version__,
             "config_path": str(self.config.source_path) if self.config.source_path else "",
@@ -2827,6 +2849,9 @@ class WebHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # noqa: A002 — 静默默认访问日志
         pass
 
+    # 慢请求计时在 _timed_dispatch（do_GET/do_POST 入口）：只计真正的处理段，
+    # keep-alive 空闲等待不算（否则轮询间隔 5s 会让每条请求都被记成"慢 5s"）
+
     def _cors_headers(self) -> list[tuple[str, str]]:
         """为支持第三方系统/跨域单页调用生成标准 CORS 响应头。"""
         origins = getattr(self.state.config.web, "cors_origins", None) or ["*"]
@@ -3052,7 +3077,32 @@ class WebHandler(BaseHTTPRequestHandler):
 
     # ---- 路由 ----
 
+    # 超过该耗时的请求记一条慢请求日志：长任务期间如果某处理路径变慢
+    # （锁竞争/大文件读/正则回溯），这里是唯一能留下证据的地方。
+    # 顺带记录活跃线程数——线程泄漏（每轮执行留挂线程）会推高它。
+    SLOW_REQUEST_MS = 2000
+
+    def _timed_dispatch(self, handler) -> None:  # noqa: ANN001
+        """只给真正的处理段计时。
+
+        不能包 handle_one_request：HTTP/1.1 keep-alive 下它会在 readline 上
+        阻塞等待同连接的下一条请求（轮询间隔 5s → 每条都被记成"慢 5s"，
+        空闲连接则等到 75s 超时——全部是等待不是处理，日志全是噪音）。"""
+        started = time.monotonic()
+        try:
+            handler()
+        finally:
+            dur_ms = round((time.monotonic() - started) * 1000)
+            if dur_ms >= self.SLOW_REQUEST_MS:
+                log.warning("慢请求 %s %s：%d ms（活跃线程 %d）",
+                            getattr(self, "command", "?"),
+                            getattr(self, "path", "?"),
+                            dur_ms, threading.active_count())
+
     def do_GET(self) -> None:  # noqa: N802
+        self._timed_dispatch(self._do_get)
+
+    def _do_get(self) -> None:
         path = urlparse(self.path).path
         # 鉴权守卫：SPA 壳（/、/index.html）、PWA 资源、连接向导与 /api/auth 放行，
         # 登录界面由页内接管
@@ -3107,6 +3157,11 @@ class WebHandler(BaseHTTPRequestHandler):
         elif path == "/api/state":
             self._json(self.state.full_state(
                 summary=self._query_params().get("summary") in ("1", "true")))
+        elif path == "/api/logs":
+            # 轻量日志尾部：移动端摘要轮询省略 log_tail（省流量），日志区展开期间
+            # 用本端点单独拉取（只回 60KB 日志，不带全量 state），实时性不打折
+            self._json({"ok": True, "log_tail": read_log_tail(
+                self.state.log_path or self.state.config.logging.file)})
         elif path == "/api/guide":
             try:
                 self._json(self.state.get_guide(self._query_params()))
@@ -3264,6 +3319,9 @@ class WebHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self) -> None:  # noqa: N802
+        self._timed_dispatch(self._do_post)
+
+    def _do_post(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
         body: dict = {}
         self._last_json_status = 200
@@ -3473,10 +3531,17 @@ class OrcsyHTTPServer(ThreadingHTTPServer):
             self._active_sockets.add(request)
         try:
             super().process_request(request, client_address)
-        except BaseException:
+        except Exception:
+            # 线程创建失败等资源性异常（长任务后期线程/句柄紧张时高发）：
+            # 放任上抛会让基类 serve_forever 的 accept 循环整个死亡——监听
+            # socket 还开着、TCP 握手照常完成，但永远没人取连接处理，浏览器
+            # 表现为 ERR_CONNECTION_TIMED_OUT（进程与托盘看着都"活着"）。
+            # 这里丢弃该连接、留证据、继续监听；BaseException 仍照常穿透。
             with self._active_lock:
                 self._active_sockets.discard(request)
-            raise
+            log.exception("为 %s 创建处理线程失败（资源紧张），已丢弃该连接",
+                          client_address)
+            self.shutdown_request(request)
 
     def shutdown_request(self, request):  # type: ignore[no-untyped-def]
         try:
@@ -3500,6 +3565,27 @@ class OrcsyHTTPServer(ThreadingHTTPServer):
             except OSError:
                 pass
         return len(sockets)
+
+    def serve_forever(self, poll_interval: float = 0.5) -> None:  # type: ignore[override]
+        """带自愈的 accept 循环。
+
+        基类 serve_forever 循环里任何一处异常（线程创建失败、selector 瞬时
+        抖动、service_actions 抛错）都会让 accept 循环整体退出：监听 socket
+        仍在，TCP 握手照常完成，但永远没人取连接——浏览器全部表现为
+        ERR_CONNECTION_TIMED_OUT，进程/托盘看着都"活着"，极难排查。长任务
+        跑几十上百轮命令后线程/句柄资源紧张，正是这类异常的高发期。
+        这里逐次吞掉 Exception 并短歇重试，让监听循环不因单条连接的意外
+        而死亡；shutdown()（托盘退出/收尾）仍正常返回，Ctrl+C 照常穿透。
+        """
+        while True:
+            try:
+                super().serve_forever(poll_interval)
+                return  # shutdown() 被调用 → 正常退出
+            except KeyboardInterrupt:
+                raise
+            except Exception:
+                log.exception("web accept 循环异常退出，1s 后自愈重启监听循环")
+                time.sleep(1.0)
 
     def server_close(self) -> None:
         try:

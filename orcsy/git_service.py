@@ -26,6 +26,8 @@ log = get_logger("web")
 # 首次无缓存同步计算。manual_commit / discard_files / git_init 后主动失效。
 _pending_cache: dict[str, dict] = {}
 _pending_lock = threading.Lock()
+# 后台重算去重：同一 key 已有线程在算就不再起（轮询 5s 一次，重算可能更慢）
+_pending_refreshing: set[str] = set()
 # 超过该秒数且有缓存时，启动后台线程重新探测（不等它完成，本次仍返回旧值）
 _PENDING_REFRESH_AFTER = 3.0
 
@@ -196,11 +198,24 @@ def pending_changes(agent) -> dict:
     with _pending_lock:
         # 缓存条目结构：(时间戳 monotonic, 结果 dict)
         cached = _pending_cache.get(cache_key)
+        refreshing = cache_key in _pending_refreshing
 
     if cached is not None and now - cached[0] <= _PENDING_REFRESH_AFTER:
         return cached[1]
 
-    # 无缓存 / 已过期：同步计算并写入
+    if cached is not None and not refreshing:
+        # 缓存过期：回旧值，后台线程重算供下次轮询使用。
+        # 必须异步——任务执行期 worktree/git 操作密集，git 探测会从 ~0.7s
+        # 拖到数秒，同步算一次就把 5s 轮询的 /api/state 拖成慢请求（实测
+        # 4.7~6s，页面持续转圈）。曾实现为同步，注释却写异步，本次对齐。
+        with _pending_lock:
+            _pending_refreshing.add(cache_key)
+        t = threading.Thread(target=_refresh_pending_async,
+                             args=(cache_key, agent, name), daemon=True)
+        t.start()
+        return cached[1]
+
+    # 无缓存（首次访问）：同步计算并写入——没有旧值可回，看板要尽快拿到数据
     try:
         result = _compute_pending(agent)
     except GitError as e:
@@ -208,8 +223,27 @@ def pending_changes(agent) -> dict:
         result = {"is_git": True, "count": 0, "files": [], "repos": [],
                   "errors": [str(e)]}
     with _pending_lock:
-        _pending_cache[cache_key] = (now, result)
+        # 时间戳取计算完成时刻：重算耗时（git 慢时可达数秒）不计入缓存年龄，
+        # 否则同步算完缓存即"半旧"，下次轮询立刻触发后台重算
+        _pending_cache[cache_key] = (time.monotonic(), result)
     return result
+
+
+def _refresh_pending_async(cache_key: str, agent, name: str) -> None:
+    """后台重算过期缓存：结果写回供下次轮询取用；异常记为错误结果。"""
+    try:
+        result = _compute_pending(agent)
+    except GitError as e:
+        log.warning("读取项目 %s 改动失败：%s", name, e)
+        result = {"is_git": True, "count": 0, "files": [], "repos": [],
+                  "errors": [str(e)]}
+    except Exception:  # noqa: BLE001 — 后台线程绝不能拖垮调度/看板
+        log.exception("后台重算项目 %s 改动失败", name)
+        result = {"is_git": True, "count": 0, "files": [], "repos": [],
+                  "errors": ["后台重算异常"]}
+    with _pending_lock:
+        _pending_cache[cache_key] = (time.monotonic(), result)
+        _pending_refreshing.discard(cache_key)
 
 
 def manual_commit(agents: dict, data: dict) -> dict:
