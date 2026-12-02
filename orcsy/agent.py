@@ -898,9 +898,14 @@ class ProjectAgent:
         if result.llm_error and not result.summary:
             detail = (result.llm_error if len(result.llm_error) <= 300
                       else result.llm_error[:300] + "…")
+            # 不写结果节（正文原内容不被顶下去），但必须写明是谁把任务标为
+            # 受阻：写在进度行里，任务内容「## 执行进度」末条即见
+            who = (f"{result.agent_name}（{result.role}）"
+                   if result.agent_name and result.role
+                   else (result.agent_name or result.role or "Agent（单兵模式）"))
             append_progress(
                 task.path,
-                f"⚠ 调用大模型失败：{detail}"
+                f"⚠ {who} 调用大模型失败：{detail}"
                 f"（{result.turns} 轮，输入 {result.prompt_tokens} / "
                 f"输出 {result.completion_tokens} tokens）；任务已标为受阻，可重新入队")
             self._set_status(task.path, result.outcome)
@@ -1071,7 +1076,18 @@ class ProjectAgent:
         append_progress(task.path,
                         f"⛔ 连续 {new_round} 次审查不通过，转受阻等人工裁决；"
                         f"成果保留在 arranger/{self.project.name} 分支")
-        self._set_status(task.path, "blocked")
+        # 写明是谁把任务标为受阻：执行 Agent 的角色/成员名（TaskResult 已带）
+        who = (f"{result.agent_name}（{result.role}）"
+               if result.agent_name and result.role
+               else (result.agent_name or result.role or "Agent（单兵模式）"))
+        self._set_status(
+            task.path, "blocked",
+            result_section=("\n".join([
+                f"- 时间：{_now_str()}",
+                "- 结果：blocked",
+                f"- 负责角色：{who}",
+                f"- 原因：连续 {new_round} 次独立审查不通过，转人工裁决",
+            ])).strip())
         self.log.warning("任务 %s 连续 %d 次审查不通过，转 blocked", task.id, new_round)
 
     def _handle_review_error(self, task: Task, result: TaskResult, review) -> None:
@@ -1096,7 +1112,18 @@ class ProjectAgent:
                              task.id, round_str, review.error[:80])
             return
         set_task_file_review_pending(task.path, False)
-        set_task_file_status(task.path, "blocked")
+        # 写明是谁把任务标为受阻：执行 Agent 的角色/成员名（TaskResult 已带）
+        who = (f"{result.agent_name}（{result.role}）"
+               if result.agent_name and result.role
+               else (result.agent_name or result.role or "Agent（单兵模式）"))
+        self._set_status(
+            task.path, "blocked",
+            result_section=("\n".join([
+                f"- 时间：{_now_str()}",
+                "- 结果：blocked",
+                f"- 负责角色：{who}",
+                f"- 原因：审查连续失败 {new_round} 次，转人工裁决",
+            ])).strip())
         append_progress(task.path,
                         f"⛔ 审查连续失败 {new_round} 次，转受阻等人工；"
                         f"成果保留在 arranger/{self.project.name} 分支")
