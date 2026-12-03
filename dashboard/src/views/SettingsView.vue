@@ -2407,7 +2407,7 @@ const protocolOptions = computed(() => [
       <div class="sfoot"><NButton type="primary" @click="saveSched">{{ it('保存调度配置') }}</NButton></div>
           </NCard>
           <!-- 任务级人类审批门：任务执行前挂起等人同意。默认关闭，行为与从前完全一致 -->
-          <NCard size="small" class="scard">
+          <NCard size="small" class="scard" style="margin-top:14px">
             <template #header><i class="ms">rule</i> {{ it('任务审批门') }}</template>
       <label class="checkline">
         <NSwitch v-model:value="approvalDraft.enabled" />
