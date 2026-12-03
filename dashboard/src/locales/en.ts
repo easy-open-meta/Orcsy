@@ -1106,7 +1106,7 @@ export default {
   '负责项目前后端联调验证与 E2E 测试，拥有新建 Bug 任务至项目列表权限': 'Owns front/back-end integration testing and E2E verification, with permission to file Bug tasks into the project list',
   '浏览器渲染页面的纯视觉把关，视觉缺陷逐条报 Bug': 'Purely visual gatekeeping of rendered pages; files each visual defect as a bug',
   '变更范围静态扫描 + 依赖 CVE 检索 + 数据流风险识别': 'Static scanning of changed scope, dependency CVE lookup and data-flow risk review',
-  '补齐全部内置角色预设（七角色缺哪补哪）': 'Fill in all built-in role presets (fills whichever of the seven roles is missing)',
+  '补齐全部内置角色预设': 'Fill in all built-in role presets',
   '已补齐 {p0} 个内置角色预设进草稿（模型默认继承全局，检查后点「保存角色预设池」生效）': 'Added {p0} built-in role preset(s) to the draft (models inherit the global LLM by default; review then click "Save role presets" to apply)',
   '七个内置角色预设均已存在，无需补齐': 'All seven built-in role presets already exist — nothing to fill',
   '测试 Test': "Test command",

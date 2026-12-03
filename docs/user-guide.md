@@ -1019,7 +1019,7 @@ Orcsy 0.22.0 introduces **Multi-Model Agent Project Teams**. You can assemble sp
 
 > **Adding the three new roles after upgrading from an older version (0.31.0's `devops` / `ui_critic` / `security`)**:
 > the upgrade only extends the selectable role list — an old config's preset pool still has the original four defaults. Two steps to adopt them:
-> ① **Fill presets (optional)**: Settings → 🤖 Models & Team → Multi-Model Team, click **"Fill in all built-in role presets (fills whichever of the seven roles is missing)"** — the missing built-in presets (including the original four, with responsibility templates and default turn limits matching the built-in role metadata) enter the draft, models inheriting the global LLM by default; review then click "Save role presets" to apply;
+> ① **Fill presets (optional)**: Settings → 🤖 Models & Team → Multi-Model Team, click **"Fill in all built-in role presets"** — the missing built-in presets (including the original four, with responsibility templates and default turn limits matching the built-in role metadata) enter the draft, models inheriting the global LLM by default; review then click "Save role presets" to apply;
 > ② **Join a project**: in a project's Settings → Multi-Model Team, click **"+ Add member"** and pick the role in the role-type dropdown (new projects already include all three as default members). You can also skip presets and add members directly — model and tools then follow the role's built-in defaults, tunable per member afterwards.
 
 > **Read-only verify-role semantics**: `ui_critic` / `security` share QA's semantics —

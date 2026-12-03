@@ -2264,7 +2264,7 @@ const protocolOptions = computed(() => [
             </div>
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; gap:8px; flex-wrap:wrap;">
               <span class="hint">{{ it('配置不同专业职能角色的专属大模型与能力边界，进驻任意项目时可自由选用或局部微调。') }}</span>
-              <NButton size="small" secondary @click="fillBuiltinProfiles">{{ it('补齐全部内置角色预设（七角色缺哪补哪）') }}</NButton>
+              <NButton size="small" secondary @click="fillBuiltinProfiles">{{ it('补齐全部内置角色预设') }}</NButton>
               <NButton size="small" type="primary" secondary @click="addProfile">{{ it('+ 新建角色预设') }}</NButton>
             </div>
 
