@@ -346,9 +346,31 @@ def save_settings(state: AppState, data: dict) -> dict:
         if not (0 <= max_cost <= 1_000_000_000):
             raise ValueError("单任务成本上限应为 0~1000000000 元")
         prices = state.config.budget.prices
-        if "prices" in b and isinstance(b.get("prices"), dict):
-            prices = {str(k): {str(pk): float(pv) for pk, pv in (pv or {}).items()}
-                      for k, pv in b["prices"].items()}
+        if "prices" in b:
+            # 单价表可视化维护：严格校验——模型名非空、价格非负数字；
+            # 非法值报错而不是静默丢弃（旧实现在非 dict 时静默保持原值，
+            # 用户会以为保存成功但单价没生效）
+            p_raw = b.get("prices")
+            if not isinstance(p_raw, dict):
+                raise ValueError("单价表必须是「模型名 → {prompt, completion}」字典")
+            parsed_prices: dict[str, dict[str, float]] = {}
+            for p_name, p_val in p_raw.items():
+                model = str(p_name or "").strip()
+                if not model:
+                    raise ValueError("单价表存在空模型名")
+                if not isinstance(p_val, dict):
+                    raise ValueError(
+                        f"单价表 {model} 必须是 {{prompt, completion}} 字典")
+                try:
+                    pp = float(p_val.get("prompt", 0) or 0)
+                    pc = float(p_val.get("completion", 0) or 0)
+                except (TypeError, ValueError) as e:
+                    raise ValueError(f"单价表 {model} 的价格必须是数字：{e}") from e
+                if not (0 <= pp <= 1_000_000 and 0 <= pc <= 1_000_000):
+                    raise ValueError(
+                        f"单价表 {model} 的价格应为 0~1000000 元/百万 tokens")
+                parsed_prices[model] = {"prompt": pp, "completion": pc}
+            prices = parsed_prices
         state.config.budget = BudgetConfig(
             enabled=bool(b.get("enabled", state.config.budget.enabled)),
             max_tokens_per_task=max_task,

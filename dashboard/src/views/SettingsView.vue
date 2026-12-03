@@ -137,9 +137,10 @@ const draft = reactive({
   interval: 300, parallel: 1, port: 5116, retention: 7, max_total_mb: 200,
   // 运行台账（V1-R1）：开关 + 保留期 + 占用上限 + 自定义目录（留空 = 默认）
   runlog_enabled: true, runlog_retention: 30, runlog_max_mb: 500, runlog_dir: '',
-  // 预算硬闸：0 = 不限制；单价表在 config.yaml 维护
+  // 预算硬闸：0 = 不限制；单价表可视化编辑（模型名 → prompt/completion 元/百万 tokens）
   budget_enabled: false, budget_task_tokens: 0, budget_day_tokens: 0,
   budget_task_cost: 0,
+  budget_prices: [] as Array<{ model: string, prompt: number, completion: number }>,
   // 熔断停机（V1-R4）：rate 用百分比展示，保存时 /100
   res_enabled: true, res_consec: 3, res_window: 120,
   res_rate_pct: 60, res_samples: 5, res_auto: false,
@@ -992,6 +993,13 @@ watch(() => store.state, (s) => {
   draft.budget_task_tokens = s.budget_cfg?.max_tokens_per_task ?? 0
   draft.budget_day_tokens = s.budget_cfg?.max_tokens_per_project_per_day ?? 0
   draft.budget_task_cost = s.budget_cfg?.max_cost_per_task_cny ?? 0
+  // 单价表：state 的 prices 是「模型名 → {prompt, completion}」对象，转成可编辑行
+  draft.budget_prices = Object.entries(s.budget_cfg?.prices || {})
+    .map(([model, p]: [string, any]) => ({
+      model,
+      prompt: Number(p?.prompt ?? 0),
+      completion: Number(p?.completion ?? 0),
+    }))
   draft.res_enabled = s.resilience_cfg?.enabled ?? true
   draft.res_consec = s.resilience_cfg?.max_consecutive_failures ?? 3
   draft.res_window = s.resilience_cfg?.window_minutes ?? 120
@@ -1467,6 +1475,14 @@ function pickRunlogDir(): void {
 // ---- 预算硬闸：保存后立即生效 ----
 const budgetSaving = shallowRef(false)
 async function saveBudget(): Promise<void> {
+  // 单价表行 → 「模型名 → {prompt, completion}」对象；空行忽略，重复模型名拦截
+  const prices: Record<string, { prompt: number, completion: number }> = {}
+  for (const row of draft.budget_prices) {
+    const model = (row.model || '').trim()
+    if (!model) continue
+    if (prices[model]) { message()?.(tFmt('单价表模型名重复：{p0}', { p0: model }), 'error'); return }
+    prices[model] = { prompt: Number(row.prompt) || 0, completion: Number(row.completion) || 0 }
+  }
   budgetSaving.value = true
   try {
     await api.config({ budget: {
@@ -1474,6 +1490,7 @@ async function saveBudget(): Promise<void> {
       max_tokens_per_task: draft.budget_task_tokens,
       max_tokens_per_project_per_day: draft.budget_day_tokens,
       max_cost_per_task_cny: draft.budget_task_cost,
+      prices,
     } })
     message()?.(it('预算设置已保存并立即生效'))
   } catch (e: any) { message()?.(e.message, 'error') }
@@ -2411,11 +2428,33 @@ const protocolOptions = computed(() => [
                 <NInputNumber v-model:value="draft.budget_task_tokens" :min="0" :max="1000000000" /></div>
               <div class="f1"><label>{{ it('项目当日 token 上限（本地自然日，0 = 不限制）') }}</label>
                 <NInputNumber v-model:value="draft.budget_day_tokens" :min="0" :max="10000000000" /></div>
-              <div class="f1"><label>{{ it('单任务成本上限（元，需在 config.yaml 的 budget.prices 配单价）') }}</label>
+              <div class="f1"><label>{{ it('单任务成本上限（元，0 = 不限制）') }}</label>
                 <NInputNumber v-model:value="draft.budget_task_cost" :min="0" :max="1000000000" /></div>
             </div>
+            <label style="margin-top:10px">{{ it('模型单价表（元/百万 tokens，配置后成本上限才生效）') }}</label>
+            <div class="price-table">
+              <div v-for="(row, i) in draft.budget_prices" :key="i" class="price-row">
+                <NInput v-model:value="row.model" size="small"
+                        :placeholder="it('模型名（如 deepseek-chat）')" />
+                <NInputNumber v-model:value="row.prompt" size="small" :min="0" :max="1000000"
+                              :placeholder="it('prompt')" />
+                <NInputNumber v-model:value="row.completion" size="small" :min="0" :max="1000000"
+                              :placeholder="it('completion')" />
+                <NButton size="tiny" quaternary type="error"
+                         @click="draft.budget_prices.splice(i, 1)">
+                  <i class="ms sm">delete</i>
+                </NButton>
+              </div>
+              <div v-if="!draft.budget_prices.length" class="hint">
+                {{ it('尚未配置单价：未配单价的模型只按 token 限额，不计算成本') }}
+              </div>
+              <NButton size="tiny" secondary
+                       @click="draft.budget_prices.push({ model: '', prompt: 0, completion: 0 })">
+                <i class="ms sm">add</i> {{ it('添加模型单价') }}
+              </NButton>
+            </div>
             <div class="hint">
-              {{ it('成本只对配置了单价的模型计算（`budget.prices` 里配置 模型名→prompt 元/百万、completion 元/百万，单价表当前在 config.yaml 维护）。') }}
+              {{ it('成本只对配置了单价的模型计算（单价单位：元/百万 tokens，prompt 与 completion 分别填）。') }}
               {{ it('预算超限不是失败：任务停在受阻，调高预算后重新入队即可续跑。') }}
             </div>
             <label style="margin-top:6px">{{ it('各项目今日用量') }}</label>
@@ -3483,6 +3522,18 @@ const protocolOptions = computed(() => [
 .budget-row:last-child { border-bottom: none; }
 .budget-name { flex: 1; color: var(--text); overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
+/* 模型单价表：模型名 + prompt/completion 单价 + 删除，一行一个模型 */
+.price-table { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+  margin-bottom: 8px; display: flex; flex-direction: column; gap: 6px; }
+.price-row { display: grid; grid-template-columns: 1fr 130px 130px 30px;
+  gap: 8px; align-items: center; }
+@media (max-width: 768px) {
+  .price-row { grid-template-columns: 1fr 1fr 30px; }
+  .price-row > :nth-child(2) { grid-column: 1 / 2; }
+  .price-row > :nth-child(3) { grid-column: 2 / 3; }
+  .price-row > :nth-child(4) { grid-column: 3 / 4; }
+  .price-row > :first-child { grid-column: 1 / -1; }
+}
 .audit-list { border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px;
   max-height: 460px; overflow: auto; }
 .audit-row { display: flex; gap: 10px; align-items: center; font-size: 12px;
