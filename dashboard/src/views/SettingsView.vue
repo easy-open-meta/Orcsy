@@ -1163,12 +1163,18 @@ function addProfile(): void {
 // 一键按内置角色元数据生成预设进草稿（带内置职责模板与默认轮数），确认保存生效；
 // 已存在的预设跳过不覆盖。
 function fillBuiltinProfiles(): void {
-  const wanted: Array<{ id: string, role: string, nameKey: string, descKey: string }> = [
-    { id: 'devops_default', role: 'devops', nameKey: '运维/DevOps 工程师', descKey: '负责容器化/CI/CD/K8s 声明与环境配置的编写维护' },
-    { id: 'ui_critic_default', role: 'ui_critic', nameKey: 'UI 视觉审查专家', descKey: '浏览器渲染页面的纯视觉把关，视觉缺陷逐条报 Bug' },
-    { id: 'security_default', role: 'security', nameKey: '安全合规审计工程师', descKey: '变更范围静态扫描 + 依赖 CVE 检索 + 数据流风险识别' },
+  // 七个内置角色预设缺哪补哪：id 命名（{role}_default）、默认轮数与
+  // produces_code 均与后端 BUILT_IN_ROLES（config.py）对齐——ui_critic/
+  // security 此前硬编码 25 轮，实为 35；描述沿用设置页既有文案（en/zhTW 已有翻译条目）
+  const wanted: Array<{ id: string, role: string, nameKey: string, descKey: string, turns: number, code: boolean }> = [
+    { id: 'pm_default', role: 'pm', nameKey: '项目经理 (PM)', descKey: '负责对用户下发的需求进行深度分析、子任务拆分与前后端依赖编排', turns: 20, code: false },
+    { id: 'backend_default', role: 'backend', nameKey: '后端开发工程师', descKey: '负责后端服务架构、接口路由、数据库与业务逻辑编码及单元测试', turns: 40, code: true },
+    { id: 'frontend_default', role: 'frontend', nameKey: '前端开发工程师', descKey: '负责前端页面组件、状态管理、接口联调与构建校验', turns: 40, code: true },
+    { id: 'qa_default', role: 'qa', nameKey: '测试工程师 (QA)', descKey: '负责项目前后端联调验证与 E2E 测试，拥有新建 Bug 任务至项目列表权限', turns: 35, code: false },
+    { id: 'devops_default', role: 'devops', nameKey: '运维/DevOps 工程师', descKey: '负责容器化/CI/CD/K8s 声明与环境配置的编写维护', turns: 40, code: true },
+    { id: 'ui_critic_default', role: 'ui_critic', nameKey: 'UI 视觉审查专家', descKey: '浏览器渲染页面的纯视觉把关，视觉缺陷逐条报 Bug', turns: 35, code: false },
+    { id: 'security_default', role: 'security', nameKey: '安全合规审计工程师', descKey: '变更范围静态扫描 + 依赖 CVE 检索 + 数据流风险识别', turns: 35, code: false },
   ]
-  const turnsByRole: Record<string, number> = { devops: 40, ui_critic: 25, security: 25 }
   let added = 0
   for (const w of wanted) {
     if (profilesDraft.value[w.id]) continue
@@ -1177,8 +1183,8 @@ function fillBuiltinProfiles(): void {
       name: it(w.nameKey),
       role: w.role,
       description: it(w.descKey),
-      max_turns: turnsByRole[w.role] ?? 40,
-      produces_code: w.role === 'devops',
+      max_turns: w.turns,
+      produces_code: w.code,
       allow_test_scripts: false,
       extra_prompt: getRoleTemplate(w.role),
       llm: { provider: '', model: '', base_url: '', api_key: '', api_key_masked: '', api_key_configured: false, tool_protocol: '' },
@@ -1186,10 +1192,10 @@ function fillBuiltinProfiles(): void {
     added++
   }
   if (added) {
-    editingProfileId.value = added < 3 ? Object.keys(profilesDraft.value)[0] : wanted[0].id
+    editingProfileId.value = added < wanted.length ? Object.keys(profilesDraft.value)[0] : wanted[0].id
     message()?.(tFmt('已补齐 {p0} 个内置角色预设进草稿（模型默认继承全局，检查后点「保存角色预设池」生效）', { p0: added }), 'success')
   } else {
-    message()?.(it('三个内置角色预设（devops / ui_critic / security）均已存在，无需补齐'), 'info')
+    message()?.(it('七个内置角色预设均已存在，无需补齐'), 'info')
   }
 }
 
@@ -2159,7 +2165,7 @@ const protocolOptions = computed(() => [
             </div>
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; gap:8px; flex-wrap:wrap;">
               <span class="hint">{{ it('配置不同专业职能角色的专属大模型与能力边界，进驻任意项目时可自由选用或局部微调。') }}</span>
-              <NButton size="small" secondary @click="fillBuiltinProfiles">{{ it('补齐内置角色预设（devops / ui_critic / security）') }}</NButton>
+              <NButton size="small" secondary @click="fillBuiltinProfiles">{{ it('补齐全部内置角色预设（七角色缺哪补哪）') }}</NButton>
               <NButton size="small" type="primary" secondary @click="addProfile">{{ it('+ 新建角色预设') }}</NButton>
             </div>
 
