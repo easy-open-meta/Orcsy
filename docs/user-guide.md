@@ -1725,4 +1725,4 @@ projects:
 
 ---
 
-**Now hand the repetitive work to Orcsy and keep your time for what matters.**
+**Hand the repetitive work to Orcsy and keep your time for what matters.**
