@@ -54,6 +54,18 @@ a:hover{text-decoration:underline}
 .nav-links a{color:var(--dim)}
 .nav-links a:hover,.nav-links a.on{color:var(--text);text-decoration:none}
 .nav-gh{display:flex;gap:10px}
+/* 小屏导航：≤920px 时 nav-links 隐藏，汉堡按钮展开下拉菜单（防止链接直接消失） */
+.nav-burger{display:none;align-items:center;justify-content:center;width:38px;height:38px;
+  border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--text);
+  font-size:18px;cursor:pointer;line-height:1;padding:0}
+.nav-menu{display:none;position:absolute;top:60px;left:0;right:0;z-index:49;
+  background:var(--bg);border-bottom:1px solid var(--line);
+  box-shadow:0 14px 28px rgba(8,12,20,.18);
+  padding:6px 24px 14px;flex-direction:column}
+.nav-menu.open{display:flex}
+.nav-menu a{padding:11px 2px;color:var(--dim);font-size:14.5px;border-bottom:1px dashed var(--line)}
+.nav-menu a:last-child{border-bottom:0}
+.nav-menu a:hover{color:var(--text);text-decoration:none}
 .btn{display:inline-flex;align-items:center;gap:8px;border-radius:8px;font-size:14px;
   padding:8px 16px;border:1px solid var(--line2);color:var(--text);background:var(--card);
   transition:border-color .15s,transform .15s;cursor:pointer}
@@ -117,6 +129,7 @@ footer{border-top:1px solid var(--line);padding:36px 0 44px;color:var(--faint);f
 
 @media (max-width:920px){
   .nav-links{display:none}
+  .nav-burger{display:flex}
   .guide-wrap{grid-template-columns:1fr;gap:20px;padding-top:24px}
   .guide-toc{position:static;max-height:none;order:-1}
   .guide-body{max-width:none}
@@ -161,8 +174,18 @@ footer{border-top:1px solid var(--line);padding:36px 0 44px;color:var(--faint);f
         <svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
         GitHub
       </a>
+      <button class="nav-burger" id="navBurger" aria-label="打开导航菜单" aria-expanded="false" aria-controls="navMenu">☰</button>
     </div>
   </div>
+<nav class="nav-menu" id="navMenu">
+    <a href="index.html">首页</a>
+    <a href="index.html#features">产品优势</a>
+    <a href="index.html#how">工作原理</a>
+    <a href="index.html#start">快速开始</a>
+    <a href="docs.html">文档</a>
+    <a href="guide.html" class="on">用户指南</a>
+    <a href="index.html#download">下载</a>
+  </nav>
 </header>
 
 
@@ -3240,6 +3263,29 @@ what matters.</strong></p>
     }, { rootMargin: '-15% 0px -75% 0px', threshold: 0 });
     Object.keys(map).forEach(function (id) { io.observe(document.getElementById(id)); });
   }
+})();
+</script>
+<script>
+// 小屏导航：≤920px 时 nav-links 隐藏，汉堡按钮开合下拉菜单
+(function () {
+  var burger = document.getElementById('navBurger');
+  var menu = document.getElementById('navMenu');
+  if (!burger || !menu) return;
+  function setOpen(open) {
+    menu.classList.toggle('open', open);
+    burger.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  burger.addEventListener('click', function (e) {
+    e.stopPropagation();
+    setOpen(!menu.classList.contains('open'));
+  });
+  menu.addEventListener('click', function (e) {
+    if (e.target.closest('a')) setOpen(false);
+  });
+  document.addEventListener('click', function (e) {
+    if (menu.classList.contains('open') &&
+        !menu.contains(e.target) && !burger.contains(e.target)) setOpen(false);
+  });
 })();
 </script>
 </body>
