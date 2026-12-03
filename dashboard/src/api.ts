@@ -539,7 +539,8 @@ export interface AppStateT {
       shrink_count: number
     }[]
   }
-  web_cfg: { host: string; port: number; open_browser: boolean; auth_enabled: boolean }
+  web_cfg: { host: string; port: number; open_browser: boolean; auth_enabled: boolean
+    cors_origins: string[]; trusted_proxies: string[]; public_url: string }
   update_cfg: {
     repo: string
     /** 掩码回显（如 ghp_…abcd），绝不返回明文（安全审计 H2） */
@@ -557,7 +558,7 @@ export interface AppStateT {
     /** 自定义脱敏正则列表（整段匹配替换） */
     custom_patterns: string[]
   }
-  logging: { retention_days: number; max_total_mb: number }
+  logging: { level: string; file: string; retention_days: number; max_total_mb: number }
   /** 运行台账（V1-R1）：dir 为空 = 配置文件同级 runs/ */
   runlog?: {
     enabled: boolean
@@ -691,7 +692,8 @@ export interface AppStateT {
   task_approval_cfg: TaskApprovalCfgT
   task_approvals: TaskApprovalT[]
   /** 评论区 @Agent：配置 */
-  task_comments_cfg: { enabled: boolean; max_per_task_daily: number }
+  task_comments_cfg: { enabled: boolean; max_concurrent: number; max_per_task: number
+    max_per_task_daily: number; max_turns: number }
   /** 全局命令白名单开关：只含显式设置过的项，未列出的命令默认放行 */
   commands_cfg: Record<string, boolean>
   /** 默认命令白名单目录（逐命令开关用，含通配符模式如 gradle*） */

@@ -26,6 +26,8 @@ const SETTING_GROUPS: SettingGroup[] = [
         desc: '配置 PM / 后端 / 前端 / QA 角色专属大模型与 API Key 预设池，供各项目 Team 引用。' },
       { key: 'review', label: '任务审查（Review Agent）', icon: 'rate_review',
         desc: '独立模型合并前审查任务成果；未配置审查模型时审查未启用。' },
+      { key: 'comments', label: '任务评论与 @Agent', icon: 'forum',
+        desc: '评论区 @成员征求只读意见的开关与并发/预算上限；超额自动排队或拒绝。' },
     ],
   },
   {
@@ -43,6 +45,8 @@ const SETTING_GROUPS: SettingGroup[] = [
         desc: '可视化配置 GitLab / GitHub / 飞书 / 钉钉等外部审批 Provider；密钥只显示掩码。' },
       { key: 'risk', label: '风险审批', icon: 'verified_user',
         desc: '高风险合入前需看板人工批准；Phase 1 为单机单审批人，API Key 不可代批。' },
+      { key: 'git', label: 'Git 自动化', icon: 'commit',
+        desc: '任务完成后的自动提交与合并策略、Agent 提交作者身份；项目级可覆盖。' },
     ],
   },
   {
@@ -141,6 +145,15 @@ const draft = reactive({
   budget_enabled: false, budget_task_tokens: 0, budget_day_tokens: 0,
   budget_task_cost: 0,
   budget_prices: [] as Array<{ model: string, prompt: number, completion: number }>,
+  // 任务评论 @Agent 上限（模型与团队 → 任务评论与 @Agent）
+  comments_enabled: true, comments_max_concurrent: 2, comments_max_per_task: 1,
+  comments_max_per_task_daily: 20, comments_max_turns: 8,
+  // Git 自动化（全局默认，项目级可覆盖）
+  git_commit_and_merge: false, git_author_name: '', git_author_email: '',
+  // 网络与反代（应用分区）：CORS 来源 / 信任代理链 / 公网地址 / 启动打开浏览器
+  web_cors: '', web_trusted: '', web_public_url: '', web_open_browser: true,
+  // 日志级别与文件（调度与看板；级别立即生效，路径下次启动生效）
+  log_level: 'INFO', log_file: 'logs/orcsy.log',
   // 熔断停机（V1-R4）：rate 用百分比展示，保存时 /100
   res_enabled: true, res_consec: 3, res_window: 120,
   res_rate_pct: 60, res_samples: 5, res_auto: false,
@@ -1000,6 +1013,20 @@ watch(() => store.state, (s) => {
       prompt: Number(p?.prompt ?? 0),
       completion: Number(p?.completion ?? 0),
     }))
+  draft.comments_enabled = s.task_comments_cfg?.enabled ?? true
+  draft.comments_max_concurrent = s.task_comments_cfg?.max_concurrent ?? 2
+  draft.comments_max_per_task = s.task_comments_cfg?.max_per_task ?? 1
+  draft.comments_max_per_task_daily = s.task_comments_cfg?.max_per_task_daily ?? 20
+  draft.comments_max_turns = s.task_comments_cfg?.max_turns ?? 8
+  draft.git_commit_and_merge = s.git_cfg?.commit_and_merge ?? false
+  draft.git_author_name = s.git_cfg?.author_name ?? ''
+  draft.git_author_email = s.git_cfg?.author_email ?? ''
+  draft.web_cors = (s.web_cfg?.cors_origins ?? ['*']).join(', ')
+  draft.web_trusted = (s.web_cfg?.trusted_proxies ?? ['127.0.0.1', '::1']).join(', ')
+  draft.web_public_url = s.web_cfg?.public_url ?? ''
+  draft.web_open_browser = s.web_cfg?.open_browser ?? true
+  draft.log_level = s.logging?.level ?? 'INFO'
+  draft.log_file = s.logging?.file ?? 'logs/orcsy.log'
   draft.res_enabled = s.resilience_cfg?.enabled ?? true
   draft.res_consec = s.resilience_cfg?.max_consecutive_failures ?? 3
   draft.res_window = s.resilience_cfg?.window_minutes ?? 120
@@ -1412,14 +1439,69 @@ function effTaskModel(): { value: string } {
   return { value: store.state?.llm.model || '' }
 }
 
+// ---- 任务评论与 @Agent：保存后立即生效 ----
+const commentsSaving = shallowRef(false)
+async function saveComments(): Promise<void> {
+  commentsSaving.value = true
+  try {
+    await api.config({ task_comments: {
+      enabled: draft.comments_enabled,
+      max_concurrent: draft.comments_max_concurrent,
+      max_per_task: draft.comments_max_per_task,
+      max_per_task_daily: draft.comments_max_per_task_daily,
+      max_turns: draft.comments_max_turns,
+    } })
+    message()?.(it('任务评论与 @Agent 设置已保存并立即生效'))
+  } catch (e: any) { message()?.(e.message, 'error') }
+  finally { commentsSaving.value = false }
+  void import('../store').then(m => m.refresh(true))
+}
+
+// ---- Git 自动化（全局默认）：保存后立即生效 ----
+const gitSaving = shallowRef(false)
+async function saveGit(): Promise<void> {
+  gitSaving.value = true
+  try {
+    await api.config({ git: {
+      commit_and_merge: draft.git_commit_and_merge,
+      author_name: draft.git_author_name.trim(),
+      author_email: draft.git_author_email.trim(),
+    } })
+    message()?.(it('Git 自动化设置已保存并立即生效'))
+  } catch (e: any) { message()?.(e.message, 'error') }
+  finally { gitSaving.value = false }
+  void import('../store').then(m => m.refresh(true))
+}
+
+// ---- 网络与反向代理：CORS / 信任代理链 / 公网地址 / 启动打开浏览器 ----
+const webSaving = shallowRef(false)
+async function saveWebSettings(): Promise<void> {
+  webSaving.value = true
+  try {
+    await api.config({ web: {
+      cors_origins: draft.web_cors.split(',').map(s => s.trim()).filter(Boolean),
+      trusted_proxies: draft.web_trusted.split(',').map(s => s.trim()).filter(Boolean),
+      public_url: draft.web_public_url.trim(),
+      open_browser: draft.web_open_browser,
+    } })
+    message()?.(it('网络与反向代理设置已保存并立即生效'))
+  } catch (e: any) { message()?.(e.message, 'error') }
+  finally { webSaving.value = false }
+  void import('../store').then(m => m.refresh(true))
+}
+
 async function saveSched(): Promise<void> {
   try {
     await api.config({
       scheduler: { interval_seconds: draft.interval, max_parallel_agents: draft.parallel },
       web: { port: draft.port },
-      logging: { retention_days: draft.retention, max_total_mb: draft.max_total_mb },
+      logging: {
+        level: draft.log_level,
+        file: draft.log_file.trim() || 'logs/orcsy.log',
+        retention_days: draft.retention, max_total_mb: draft.max_total_mb,
+      },
     })
-    message()?.(it('已保存（端口下次启动生效；日志归档清理立即按新天数执行）'))
+    message()?.(it('已保存（端口与日志文件路径下次启动生效；日志级别与归档清理立即生效）'))
   } catch (e: any) { message()?.(e.message, 'error') }
   void import('../store').then(m => m.refresh(true))
 }
@@ -2302,6 +2384,13 @@ const protocolOptions = computed(() => [
         <div class="f1"><label>{{ it('日志总占用上限（MB，超出从最旧删起，0 为不限制）') }}</label>
           <NInputNumber v-model:value="draft.max_total_mb" :min="0" :max="100000" /></div>
       </div>
+      <div class="frow">
+        <div class="f1"><label>{{ it('日志级别（立即生效；文件日志恒记 DEBUG）') }}</label>
+          <NSelect v-model:value="draft.log_level" size="small"
+                   :options="['DEBUG', 'INFO', 'WARNING', 'ERROR'].map(v => ({ label: v, value: v }))" /></div>
+        <div class="f1"><label>{{ it('日志文件路径（下次启动生效，留空 = logs/orcsy.log）') }}</label>
+          <NInput v-model:value="draft.log_file" size="small" placeholder="logs/orcsy.log" /></div>
+      </div>
       <div class="sfoot"><NButton type="primary" @click="saveSched">{{ it('保存调度配置') }}</NButton></div>
           </NCard>
           <!-- 任务级人类审批门：任务执行前挂起等人同意。默认关闭，行为与从前完全一致 -->
@@ -2467,6 +2556,50 @@ const protocolOptions = computed(() => [
               <div v-if="!Object.keys(store.state.budget_today || {}).length" class="hint">{{ it('今日暂无用量记录') }}</div>
             </div>
             <div class="sfoot"><NButton type="primary" :loading="budgetSaving" @click="saveBudget">{{ it('保存预算设置') }}</NButton></div>
+          </NCard>
+        </div>
+        <div v-if="settingsSection === 'git'">
+          <NCard size="small" class="scard">
+            <template #header><i class="ms">commit</i> {{ it('Git 自动化') }}</template>
+            <label class="checkline">
+              <NSwitch v-model:value="draft.git_commit_and_merge" />
+              {{ it('任务完成后自动提交并合并回主分支') }}
+              <span class="hint">{{ it('默认关闭：改动直接保留在工作区供人工检查（项目卡片「待人工提交」）。开启后 Agent 完成任务即自动 commit + merge；项目级设置可覆盖此全局默认。') }}</span>
+            </label>
+            <div class="frow">
+              <div class="f1"><label>{{ it('Agent 提交作者名（空 = 跟随仓库现有 git config）') }}</label>
+                <NInput v-model:value="draft.git_author_name" size="small" placeholder="Orcsy Agent" /></div>
+              <div class="f1"><label>{{ it('Agent 提交作者邮箱（空 = 跟随仓库现有 git config）') }}</label>
+                <NInput v-model:value="draft.git_author_email" size="small" placeholder="agent@example.com" /></div>
+            </div>
+            <div class="hint">
+              {{ it('企业审计场景用作者身份区分「Agent 提交」与「人工提交」；项目级可在项目设置里单独覆盖。') }}
+            </div>
+            <div class="sfoot"><NButton type="primary" :loading="gitSaving" @click="saveGit">{{ it('保存 Git 自动化设置') }}</NButton></div>
+          </NCard>
+        </div>
+        <div v-if="settingsSection === 'comments'">
+          <NCard size="small" class="scard">
+            <template #header><i class="ms">forum</i> {{ it('任务评论与 @Agent') }}</template>
+            <label class="checkline">
+              <NSwitch v-model:value="draft.comments_enabled" />
+              {{ it('启用评论区 @成员征求只读意见') }}
+              <span class="hint">{{ it('评论里 @项目小组成员会触发一次只读独立运行（不改变任务状态）；关闭后 @ 仅作普通提及。') }}</span>
+            </label>
+            <div class="frow">
+              <div class="f1"><label>{{ it('全局在途 @Agent 运行数上限') }}</label>
+                <NInputNumber v-model:value="draft.comments_max_concurrent" :min="1" :max="16" /></div>
+              <div class="f1"><label>{{ it('单任务并发 @Agent 数上限') }}</label>
+                <NInputNumber v-model:value="draft.comments_max_per_task" :min="1" :max="8" /></div>
+              <div class="f1"><label>{{ it('单任务每日 @Agent 运行上限') }}</label>
+                <NInputNumber v-model:value="draft.comments_max_per_task_daily" :min="0" :max="1000" /></div>
+              <div class="f1"><label>{{ it('单次只读探索轮数上限') }}</label>
+                <NInputNumber v-model:value="draft.comments_max_turns" :min="1" :max="100" /></div>
+            </div>
+            <div class="hint">
+              {{ it('超额自动排队或拒绝，防止评论风暴烧 token；每日上限 0 = 不限制。') }}
+            </div>
+            <div class="sfoot"><NButton type="primary" :loading="commentsSaving" @click="saveComments">{{ it('保存评论 @Agent 设置') }}</NButton></div>
           </NCard>
         </div>
         <div v-if="settingsSection === 'conc'">
@@ -3434,6 +3567,27 @@ const protocolOptions = computed(() => [
         {{ it('与调度/端口/日志保留解耦：此处的保存只提交密码改动。建议外网部署时设置强密码。') }}
       </div>
       <div class="sfoot"><NButton type="primary" @click="saveAuthPwd">{{ it('保存访问密码') }}</NButton></div>
+          </NCard>
+          <NCard size="small" class="scard" style="margin-top:14px">
+            <template #header><i class="ms">lan</i> {{ it('网络与反向代理') }}</template>
+      <div class="frow">
+        <div class="f1"><label>{{ it('CORS 允许来源（逗号分隔，* = 允许全部）') }}</label>
+          <NInput v-model:value="draft.web_cors" size="small" placeholder="*" /></div>
+        <div class="f1"><label>{{ it('信任的反向代理 IP/CIDR（逗号分隔；只有来自这些地址的转发头才被采信）') }}</label>
+          <NInput v-model:value="draft.web_trusted" size="small" placeholder="127.0.0.1, ::1" /></div>
+      </div>
+      <div class="frow">
+        <div class="f2"><label>{{ it('对外公网地址（手机连接向导展示用，如 https://orcsy.example.com）') }}</label>
+          <NInput v-model:value="draft.web_public_url" size="small" placeholder="https://orcsy.example.com" /></div>
+      </div>
+      <label class="checkline">
+        <NSwitch v-model:value="draft.web_open_browser" />
+        {{ it('启动时自动打开浏览器') }}
+      </label>
+      <div class="hint">
+        {{ it('反代/穿透部署时填写：信任代理链用于解析真实客户端 IP（登录限速锚点）；公网地址用于「手机连接」二维码与向导展示。直连部署保持默认即可。') }}
+      </div>
+      <div class="sfoot"><NButton type="primary" :loading="webSaving" @click="saveWebSettings">{{ it('保存网络与反向代理设置') }}</NButton></div>
           </NCard>
         </div>
       </section>

@@ -253,6 +253,9 @@ def save_settings(state: AppState, data: dict) -> dict:
     )
     # 日志保留天数：0 表示关闭自动归档与清理；体积上限同理（0 = 不限制）。
     # 都不能用 `or` 兜底——0 是显式关闭意图，不是「未填」
+    # 日志级别/文件路径：level 立即生效（调整 console handler 级别，文件日志
+    # 恒记 DEBUG 不受影响）；file 路径写入配置，下次启动生效（运行中不换文件，
+    # 避免丢失现有日志流）
     log_cfg = data.get("logging") or {}
     if "logging" in data:
         rd = int(log_cfg.get("retention_days", state.config.logging.retention_days))
@@ -265,6 +268,22 @@ def save_settings(state: AppState, data: dict) -> dict:
         if not (0 <= mb <= 100000):
             raise ValueError("日志总占用上限应为 0~100000 MB（0 表示不限制）")
         state.config.logging.max_total_mb = mb
+        raw_level = str(log_cfg.get("level", state.config.logging.level) or "").strip().upper()
+        if raw_level not in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"):
+            raise ValueError("日志级别应为 DEBUG / INFO / WARNING / ERROR / CRITICAL")
+        if raw_level != state.config.logging.level:
+            state.config.logging.level = raw_level
+            # 立即生效：只调 console 输出级别（file handler 恒 DEBUG，不动）
+            import logging as _logging
+            for h in _logging.getLogger("orcsy").handlers:
+                if isinstance(h, _logging.StreamHandler) and not isinstance(
+                        h, _logging.FileHandler):
+                    h.setLevel(getattr(_logging, raw_level, _logging.INFO))
+        raw_file = log_cfg.get("file")
+        if raw_file is not None:
+            new_file = str(raw_file).strip()
+            if new_file:
+                state.config.logging.file = new_file
 
     # 运行台账（V1-R1）：分块保存；改目录触发后台迁移（迁移中拒绝修改）
     if "runlog" in data:

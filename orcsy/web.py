@@ -1197,6 +1197,9 @@ class AppState:
                 "api_keys_configured": bool(self.config.web.api_keys),
                 "api_keys_masked": [mask_secret(k) for k in self.config.web.api_keys],
                 "cors_origins": list(self.config.web.cors_origins),
+                # 反代部署（移动端远程访问）：信任代理链与对外公网地址
+                "trusted_proxies": list(self.config.web.trusted_proxies),
+                "public_url": self.config.web.public_url,
             },
             "update_cfg": {
                 "repo": self.config.update.repo,
@@ -1319,6 +1322,14 @@ class AppState:
                 "commit_and_merge": self.config.git.commit_and_merge,
                 "author_name": self.config.git.author_name,
                 "author_email": self.config.git.author_email,
+            },
+            # 任务评论区 @Agent 并发与预算上限（设置页「任务评论与 @Agent」）
+            "task_comments_cfg": {
+                "enabled": self.config.task_comments.enabled,
+                "max_concurrent": self.config.task_comments.max_concurrent,
+                "max_per_task": self.config.task_comments.max_per_task,
+                "max_per_task_daily": self.config.task_comments.max_per_task_daily,
+                "max_turns": self.config.task_comments.max_turns,
             },
             # 访问权限：全局配置 + 当前挂起的审批请求（看板 5s 轮询刷新，
             # 顶栏「待审批」徽标与审批面板都读这里）

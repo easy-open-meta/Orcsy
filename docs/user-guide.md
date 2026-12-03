@@ -1306,10 +1306,10 @@ Limits on `@` (to keep token spend in check):
 
 | Limit | Default | Where to change |
 |---|---|---|
-| Members being asked concurrently on one task | 1 | `task_comments.max_per_task` in `config.yaml` |
-| Runs in flight across all tasks | 2 | `task_comments.max_concurrent` |
-| Asks per task per day | 20 | `task_comments.max_per_task_daily` |
-| Tool rounds per ask | 8 | `task_comments.max_turns` |
+| Members being asked concurrently on one task | 1 | Settings → Models & Team → Task comments & @Agent, or `task_comments.max_per_task` in `config.yaml` |
+| Runs in flight across all tasks | 2 | Same place → `task_comments.max_concurrent` |
+| Asks per task per day | 20 | Same place → `task_comments.max_per_task_daily` |
+| Tool rounds per ask | 8 | Same place → `task_comments.max_turns` |
 
 > 💡 Mentioning the same person twice in one comment asks only once. After a restart, mentions still waiting for a reply resume automatically.
 > An unknown name (e.g. `@nobody`) rejects the whole comment and lists the valid members — nothing is silently ignored.
