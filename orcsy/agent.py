@@ -46,6 +46,7 @@ from .task_model import (
     parse_task_file,
     scan_tasks,
     set_task_file_block_reason,
+    set_task_file_block_notes,
     set_task_file_resume,
     set_task_file_review_pending,
     set_task_file_status,
@@ -883,6 +884,8 @@ class ProjectAgent:
         _set_frontmatter_field(task.path, None, "requeue_seq", None)
         # 清掉上次的受阻原因（预算/stale_lease），避免本轮成功后仍显示旧原因
         set_task_file_block_reason(task.path, "")
+        # 同步清掉上次的受阻原因全文，避免本轮成功后卡片仍显示旧受阻说明
+        set_task_file_block_notes(task.path, "")
 
     def _write_back_result(self, task: Task, result: TaskResult) -> None:
         # 受阻原因（预算超限 / stale_lease）落 frontmatter，供看板与重入队判断
@@ -891,6 +894,17 @@ class ProjectAgent:
                 set_task_file_block_reason(task.path, result.block_reason)
             except Exception:  # noqa: BLE001 — 原因写入失败不阻断回写
                 self.log.warning("写入 block_reason 失败（忽略）", exc_info=True)
+        # 受阻原因全文（notes）落 frontmatter block_notes，供看板卡片直接展示。
+        # block_reason 只是分类码（budget_exceeded/stale_lease），协议不完整、
+        # LLM 错误等场景分类码为空但 notes 有完整说明——不持久化到独立字段，
+        # 用户在卡片上只看到「受阻」却看不到为什么受阻（#2026-12-03 反馈）。
+        # 放在所有分支之前，覆盖 llm_error 早返回等所有受阻路径。
+        blocked_notes = (str(getattr(result, "notes", "") or "").strip()
+                         if result.outcome == "blocked" else "")
+        try:
+            set_task_file_block_notes(task.path, blocked_notes)
+        except Exception:  # noqa: BLE001 — 原因写入失败不阻断回写
+            self.log.warning("写入 block_notes 失败（忽略）", exc_info=True)
         # 大模型基础设施错误（HTTP 429/500、网络超时等）：只标状态 + 进度留痕，
         # 不写结果节。结果节固定插在正文最前，把错误文本写进去会把任务原内容
         # 顶到下面——看板描述与文件开头看起来就像被错误信息覆盖了。

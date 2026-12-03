@@ -92,6 +92,11 @@ class Task:
     review_no_tests: bool = False
     # 受阻原因（frontmatter block_reason）：budget_exceeded / stale_lease 等
     block_reason: str = ""
+    # 受阻原因全文（frontmatter block_notes）：block_reason 只是分类码，
+    # 这里存 Agent 给出的完整受阻说明（模型未按协议给结论、预算超限详情、
+    # LLM 错误等），供看板卡片直接展示——避免原因只藏在任务正文结果节里，
+    # 用户在卡片上只看到「受阻」却看不到为什么受阻
+    block_notes: str = ""
     # 项目小组协同与 DAG 依赖字段（均可选，老任务缺省取默认值）
     depends_on: list[str] = field(default_factory=list)  # 前置任务 ID 列表；全部进入 done/ 后才可领取
     parent_id: str = ""      # 所属父需求或触发当前 Bug 的 QA 任务 ID
@@ -187,6 +192,7 @@ def parse_task_file(path: Path) -> Task:
     resume_run = bool(meta.get("resume_run", False))
     review_no_tests = bool(meta.get("review_no_tests", False))
     block_reason = str(meta.get("block_reason") or "").strip()
+    block_notes = str(meta.get("block_notes") or "").strip()
 
     # 前置依赖任务 ID 列表：支持列表或逗号分隔字符串，去重保序
     depends_on: list[str] = []
@@ -256,6 +262,7 @@ def parse_task_file(path: Path) -> Task:
         resume_run=resume_run,
         review_no_tests=review_no_tests,
         block_reason=block_reason,
+        block_notes=block_notes,
         depends_on=depends_on,
         parent_id=parent_id,
         split_depth=split_depth,
@@ -434,6 +441,16 @@ def set_task_file_block_reason(path: Path, reason: str) -> bool:
     """写入/清除 frontmatter 的 block_reason（预算超限、stale_lease 等）。"""
     return _set_frontmatter_field(path, None, "block_reason",
                                   str(reason or "").strip() or None)
+
+
+def set_task_file_block_notes(path: Path, notes: str) -> bool:
+    """写入/清除 frontmatter 的 block_notes（受阻原因全文）。
+
+    与 block_reason（分类码）配对：block_reason 决定统计聚合，block_notes
+    提供看板卡片直接展示的完整说明。空值 = 删除该行。
+    """
+    return _set_frontmatter_field(path, None, "block_notes",
+                                  str(notes or "").strip() or None)
 
 
 def set_task_file_approval_granted(path: Path, decision_id: str | None) -> bool:
@@ -869,6 +886,7 @@ __all__ = [
     "scan_tasks",
     "set_task_file_assignee",
     "set_task_file_block_reason",
+    "set_task_file_block_notes",
     "set_task_file_dependencies",
     "set_task_file_order",
     "set_task_file_resume",

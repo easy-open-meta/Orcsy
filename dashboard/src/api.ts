@@ -109,6 +109,8 @@ export interface TaskT {
   review_round?: number
   /** 受阻原因：budget_exceeded / stale_lease */
   block_reason?: string
+  /** 受阻原因全文：Agent 给出的完整说明，看板卡片直接展示 */
+  block_notes?: string
   /** 看板拖拽排序的手动序号；null = 未手动排过（显示回退 状态→优先级→id） */
   order: number | null
   /** 前置依赖任务 ID 列表 */

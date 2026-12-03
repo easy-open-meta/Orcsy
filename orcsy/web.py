@@ -1571,6 +1571,8 @@ class AppState:
             "review_round": t.review_round,
             # 受阻原因：budget_exceeded / stale_lease
             "block_reason": t.block_reason,
+            # 受阻原因全文：Agent 给出的完整说明，看板卡片直接展示
+            "block_notes": t.block_notes,
             # 项目小组协同与 DAG 依赖字段
             "depends_on": list(t.depends_on),
             "parent_id": t.parent_id,

@@ -609,6 +609,10 @@ async function quickAdd(p: ProjectT): Promise<void> {
                 <i class="ms sm">rule</i> {{ it('需审批') }}
               </NTag>
             </div>
+            <div v-if="tk.status === 'blocked' && tk.block_notes" class="b-reason"
+                 :title="tk.block_notes">
+              <i class="ms sm">warning</i> {{ tk.block_notes }}
+            </div>
             <div class="t-meta">
               {{ tk.id }}<template v-if="tk.labels.length"> · {{ tk.labels.join(', ') }}</template><template v-if="tk.assignee"> · {{ it('角色') }} {{ tk.assignee }}</template><template v-if="tk.depends_on && tk.depends_on.length"> · {{ it('前置') }} {{ tk.depends_on.join(', ') }}</template>
             </div>
@@ -766,6 +770,12 @@ async function quickAdd(p: ProjectT): Promise<void> {
 .t-main.clickable { cursor: pointer; }
 .task .title { flex: 1; font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .t-meta { font-size: 12px; color: var(--dim); margin-top: 3px; word-break: break-all; }
+/* 受阻原因：卡片上直接展示 Agent 给出的完整说明，避免用户只看到「受阻」
+   却不知道为什么受阻（原因此前只藏在任务正文结果节里） */
+.b-reason { display: flex; gap: 4px; align-items: flex-start; margin-top: 3px;
+  font-size: 12px; color: #d97706; line-height: 1.4;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.b-reason .ms { flex: none; margin-top: 2px; }
 .tdesc { margin-top: 4px; font-size: 12px; }
 .tdesc summary { cursor: pointer; color: var(--dim); }
 .tdesc pre { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; font: inherit; opacity: 0.85; }
