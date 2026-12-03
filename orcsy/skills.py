@@ -130,8 +130,12 @@ _BUILTIN_HASH_FILE = ".builtin-sha256"
 # 历史模板哈希（边车机制上线前播种的副本没有边车文件，内容命中这里 = 用户
 # 从未改过，可安全升级）。模板每次修订时把旧哈希追加进来。
 _LEGACY_BUILTIN_HASHES: dict[str, tuple[str, ...]] = {
-    # env-setup 初版（仅包管理器安装，无镜像直下章节）
-    "env-setup": ("7d545b1cecd7c89fc8af0042c3d1a6f19ff7c006693fe661e8e3c295f808d65d",),
+    "env-setup": (
+        # 初版（仅包管理器安装，无镜像直下章节）
+        "7d545b1cecd7c89fc8af0042c3d1a6f19ff7c006693fe661e8e3c295f808d65d",
+        # 中文版（含镜像直下章节）；2026-12-03 模板改为全英文
+        "efd92ab65b4f56c7133083e2978aa043df7fc86858096d544821e025f3bb8027",
+    ),
 }
 
 

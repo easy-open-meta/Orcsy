@@ -107,8 +107,8 @@ def check_builtin_upgrade() -> None:
                        "npmmirror.com/mirrors/node",
                        "mirrors.tuna.tsinghua.edu.cn/Adoptium", "goproxy.cn",
                        "SetEnvironmentVariable", "Expand-Archive", "-TimeoutSec 3",
-                       "LOCALAPPDATA", "ProgressPreference", "审批", "probe-before-install",
-                       "speedtest_mirrors", "镜像源测速优选"):
+                       "LOCALAPPDATA", "ProgressPreference", "approval", "probe-before-install",
+                       "speedtest_mirrors", "Mirror speed test selection"):
             assert needle in real, f"真实模板缺关键内容：{needle}"
         assert S._LEGACY_BUILTIN_HASHES.get("env-setup"), "legacy 迁移表应有旧版哈希"
         print("ok: 内置技能升级（未改动副本随模板刷新/用户改动不覆盖/legacy 迁移/真实模板镜像章节）")
@@ -197,7 +197,7 @@ def check_skill_injection() -> None:
         llm = LLMConfig(api_key="k", base_url="http://localhost:9", model="m")
         # 系统提示词注入技能索引（Agent 据此按需 read_skill）
         prompt = build_system_prompt(proj, "# 指引", False, skills=skills)
-        assert "env-setup" in prompt and "环境引导" in prompt, prompt[:300]
+        assert "env-setup" in prompt and "Environment guidance" in prompt, prompt[:300]
         # 执行器把技能正文预载进 ToolContext：read_skill 可读全文
         ex = TaskExecutor(proj, llm)
         from orcsy.skills import skill_bodies

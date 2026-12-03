@@ -1,179 +1,196 @@
 ---
 name: env-setup
-description: 项目依赖的语言/工具链缺失时的环境引导：预检诊断 → 镜像源测速选源 → 幂等安装（包管理器优先，无代理时国内镜像直下兜底）→ 会话内修复 PATH/变量 → 验证后继续任务。
+description: "Environment guidance when a project's language/toolchain is missing — preflight diagnosis, mirror speed test and source selection, idempotent install (package manager first, direct CN-mirror download fallback when no proxy), in-session PATH/variable repair, then verify and resume the task."
 scope: global
 enabled: true
 origin: created
 ---
 
-# 环境引导：缺失工具链的预检与修复
+# Environment Setup: Preflight and Repair for Missing Toolchains
 
-当 `run_command` 返回「命令 X 不存在（未安装或不在 PATH）」时按本技能处理。
-流程是**预检 → 修复 → 验证**的闭环：每完成一个阶段都要重新验证，根据最新
-结果决定下一步，而不是按预设清单从头跑到尾。
+Use this skill when `run_command` returns "command X not found (not installed or not on PATH)".
+The flow is a closed loop of **preflight → repair → verify**: re-verify after every
+stage and decide the next step from the latest result, rather than blindly running
+a fixed checklist from top to bottom.
 
-## 阶段一：预检（先诊断，再动手）
+## Stage 1: Preflight (diagnose before touching anything)
 
-按顺序收集事实，**别跳过预检直接安装**——很多「找不到命令」其实装了：
+Collect facts in order. **Do not skip preflight and install directly** — many
+"command not found" cases are actually installed already:
 
 ```powershell
-# Windows（按需替换 <命令>）
-where <命令>
-Get-Command <命令> -ErrorAction SilentlyContinue
+# Windows (replace <cmd> as needed)
+where <cmd>
+Get-Command <cmd> -ErrorAction SilentlyContinue
 ```
 ```bash
 # macOS / Linux
-command -v <命令> || true
+command -v <cmd> || true
 ```
 
-预检判定表：
+Preflight decision table:
 
-| 结果 | 结论 | 动作 |
+| Result | Conclusion | Action |
 |---|---|---|
-| 能找到 | 已安装 | 直接用；找不到说明是调用方式问题，检查拼写/版本后缀 |
-| 找不到，但常见安装目录里有（用 dir/ls 查 Program Files、%LOCALAPPDATA%\Programs、~\scoop\shims、/usr/local/bin 等） | 装了不在 PATH | **不要重装**：用绝对路径调用（白名单按文件名匹配，`go.exe` ≡ `go`），或按阶段三注册用户级 PATH |
-| 确实没装 | 需安装 | 进入阶段二 |
+| Found | Already installed | Use it directly; if the bare name still fails, it's an invocation issue — check spelling/version suffix |
+| Not found, but present in common install dirs (check Program Files, %LOCALAPPDATA%\Programs, ~\scoop\shims, /usr/local/bin etc. with dir/ls) | Installed but not on PATH | **Do NOT reinstall**: call it by absolute path (the allowlist matches by file name, `go.exe` ≡ `go`), or register the user-level PATH per Stage 3 |
+| Genuinely not installed | Install needed | Go to Stage 2 |
 
-**probe-before-install**：二进制已在磁盘上时只需做「注册 PATH」一步，
-重新下载几百 MB 是纯浪费。
+**probe-before-install**: when the binary is already on disk, only PATH
+registration is needed — re-downloading hundreds of MB is pure waste.
 
-## 阶段二A：用系统包管理器安装（网络通畅时首选，幂等）
+## Stage 2A: Install via the system package manager (preferred when the network is fine, idempotent)
 
-按平台优先级选择**已可用**的包管理器（先 `where` 确认哪个存在）：
+Pick the first **already available** package manager by platform priority
+(confirm which exists with `where` first):
 
-| 平台 | 包管理器 | 示例 |
+| Platform | Package manager | Example |
 |---|---|---|
-| Windows | winget（首选）| `winget install --id GoLang.Go -e --accept-source-agreements --accept-package-agreements` |
+| Windows | winget (preferred) | `winget install --id GoLang.Go -e --accept-source-agreements --accept-package-agreements` |
 | Windows | scoop | `scoop install go` |
 | Windows | choco | `choco install golang -y` |
 | macOS | brew | `brew list go >/dev/null 2>&1 \|\| brew install go` |
 | Linux (deb) | apt | `apt-get install -y golang` |
 | Linux (rpm) | dnf | `dnf install -y golang` |
-| 通用 | 官方渠道 | Node 用 nvm、Python 用 uv，参考官方文档 |
+| General | Official channel | nvm for Node, uv for Python — refer to official docs |
 
-**winget 与官方源多为境外 CDN，国内无代理网络常超时**。安装输出里出现
-网络类报错（`timeout`、`connection reset`、`0x80072ee2` 等）时不要重试，
-直接转阶段二B 镜像直下。
+**winget and official sources are mostly overseas CDNs and often time out on
+networks without a proxy in mainland China.** When the install output shows
+network errors (`timeout`, `connection reset`, `0x80072ee2`, etc.), do not retry —
+switch straight to Stage 2B mirror download.
 
-## 阶段二B：无代理时的国内镜像直下（包管理器失败/不可用时自动切换）
+## Stage 2B: Direct download from CN mirrors when there is no proxy (auto-switch when the package manager fails or is unavailable)
 
-国内镜像均为**无需任何代理即可直连**的境内 CDN。先用 3 秒探测决定走哪条路
-（PowerShell 一律用 `powershell -NoProfile -Command` 执行）：
+CN mirrors below are **domestic CDNs reachable with no proxy at all**. First run a
+3-second probe to choose the route (always execute PowerShell via
+`powershell -NoProfile -Command`):
 
 ```powershell
-try { Invoke-WebRequest -Uri "https://go.dev" -TimeoutSec 3 -UseBasicParsing | Out-Null; "官方源可达" }
-catch { "官方源不可达 → 用镜像直下" }
+try { Invoke-WebRequest -Uri "https://go.dev" -TimeoutSec 3 -UseBasicParsing | Out-Null; "official source reachable" }
+catch { "official source unreachable -> use mirror download" }
 ```
 
-**选源优先级**：正文末尾若有**「镜像源测速优选」动态段**（系统实测延迟后
-追加），按它的顺序用第一个源；没有该段时可先调用 `speedtest_mirrors` 工具
-（可只测单类别，如 `{"category": "go_dist"}`）拿到最快排序——结果会同步到
-看板；两者都没有再按下表默认顺序。
+**Source priority**: if the body ends with a **"Mirror speed test selection" dynamic
+section** (appended after the system measures latency), use its first source. If the
+section is absent, you may call the `speedtest_mirrors` tool (optionally for a single
+category, e.g. `{"category": "go_dist"}`) to get the fastest ordering — the result is
+synced to the dashboard. If neither exists, fall back to the default order below.
 
-本节的下载/安装命令**同样受访问权限审批约束**：变更前询问/自主模式下会
-挂起等用户批准（审批框里能看到完整命令，用户据此知道下载源与落盘位置），
-批准后才开始下载；被拒绝则 finish（action=blocked）说明缺环境。
+Download/install commands in this section are **also subject to the access-permission
+approval gate**: in ask-before-change / autonomous modes they hang until the user
+approves (the approval dialog shows the full command, so the user can see the download
+source and target path). If rejected, finish with action=blocked explaining the missing
+environment.
 
-### 通用流程（zip 解压式：零管理员、零代理、幂等）
+### General flow (zip-extract style: no admin, no proxy, idempotent)
 
-1. 从镜像下载 zip：`Invoke-WebRequest -OutFile`，run_command 给足
-   `timeout_seconds: 600`；先设 `$ProgressPreference='SilentlyContinue'`，
-   否则下载会明显变慢；
-2. 解压到**用户可写目录** `%LOCALAPPDATA%\Programs`
-   （`Expand-Archive -Force`，无需管理员权限；不要解压到 Program Files）；
-3. **装完立即注册用户级 PATH，别拖到收尾**：
-   `[Environment]::SetEnvironmentVariable("PATH", "$userPath;$bin", "User")`
-   （避免 `setx`——它有 1024 字符截断陷阱）；
-4. PATH 注册只影响新启动的进程；当前会话用**绝对路径**验证。
-   run_command 每次会现读最新用户 PATH，下一条命令起裸名即可用；
-5. 遇必须管理员权限的安装器（msi/exe）不要自作主张，finish
-   （action=blocked）在 notes 里请用户手动完成后重跑任务。
+1. Download the zip from a mirror: `Invoke-WebRequest -OutFile`, give run_command a
+   generous `timeout_seconds: 600`; set `$ProgressPreference='SilentlyContinue'` first,
+   otherwise the download is noticeably slower;
+2. Extract to a **user-writable directory** `%LOCALAPPDATA%\Programs`
+   (`Expand-Archive -Force`, no admin rights needed; do not extract into Program Files);
+3. **Register the user-level PATH immediately after install, don't defer it to the
+   end**: `[Environment]::SetEnvironmentVariable("PATH", "$userPath;$bin", "User")`
+   (avoid `setx` — it has a 1024-character truncation trap);
+4. PATH registration only affects newly started processes; verify in the current
+   session by **absolute path**. run_command re-reads the latest user PATH each time,
+   so from the next command the bare name works;
+5. For installers that require administrator rights (msi/exe), do not act on your own —
+   finish with action=blocked and ask the user in notes to install manually, then rerun the task.
 
-### 示例：安装 Go（完整流程，可直接执行）
+### Example: install Go (complete flow, directly executable)
 
 ```powershell
 $ProgressPreference = 'SilentlyContinue'
 $Arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "amd64" }
-# golang.google.cn 是 Go 官方中国镜像，无需代理直连
+# golang.google.cn is Go's official China mirror, reachable without a proxy
 $Ver = ((Invoke-WebRequest "https://golang.google.cn/VERSION?m=text" -UseBasicParsing -TimeoutSec 15).Content -split "`n")[0].Trim()
 $Zip = "$env:TEMP\$Ver.windows-$Arch.zip"
 Invoke-WebRequest "https://golang.google.cn/dl/$Ver.windows-$Arch.zip" -OutFile $Zip -UseBasicParsing
-Expand-Archive $Zip "$env:LOCALAPPDATA\Programs" -Force          # 得到 ...\Programs\go
+Expand-Archive $Zip "$env:LOCALAPPDATA\Programs" -Force          # yields ...\Programs\go
 $GoBin = "$env:LOCALAPPDATA\Programs\go\bin"
 $UserPath = [Environment]::GetEnvironmentVariable("PATH", "User")
 if ($UserPath -notlike "*$GoBin*") { [Environment]::SetEnvironmentVariable("PATH", "$UserPath;$GoBin", "User") }
 if (-not [Environment]::GetEnvironmentVariable("GOPROXY", "User")) {
-  [Environment]::SetEnvironmentVariable("GOPROXY", "https://goproxy.cn,direct", "User")  # 模块拉取也走国内
+  [Environment]::SetEnvironmentVariable("GOPROXY", "https://goproxy.cn,direct", "User")  # module pulls also go domestic
 }
-& "$GoBin\go.exe" version                                        # 当前会话验证
+& "$GoBin\go.exe" version                                        # verify in current session
 ```
 
-下载失败换备用镜像（文件名相同）：`https://mirrors.aliyun.com/golang/`。
-（USTC/华为云镜像有防盗链或校园网限制，实测不稳定，不要用。）
-macOS/Linux 等价做法：从镜像下 `*.darwin-arm64.tar.gz` / `*.linux-amd64.tar.gz`
-解压到 `~/.local/go`，把 `~/.local/go/bin` 加进 PATH（修改 `~/.profile` /
-`~/.zshrc` 前先征得用户同意）。
+If the download fails, switch to the backup mirror (same file names):
+`https://mirrors.aliyun.com/golang/`.
+(USTC / Huawei Cloud mirrors have hotlink protection or campus-network restrictions
+and proved unstable in practice — do not use them.)
+macOS/Linux equivalents: download `*.darwin-arm64.tar.gz` / `*.linux-amd64.tar.gz`
+from a mirror, extract to `~/.local/go`, add `~/.local/go/bin` to PATH (ask the user
+for consent before modifying `~/.profile` / `~/.zshrc`).
 
-### 常见运行时的镜像直下源（无需代理）
+### Direct CN mirror sources for common runtimes (no proxy needed)
 
-| 软件 | 镜像直下 | 备注 |
+| Software | Mirror download | Notes |
 |---|---|---|
-| Go | https://golang.google.cn/dl/ | 官方中国镜像；备选 mirrors.aliyun.com/golang/ |
-| Node.js | https://npmmirror.com/mirrors/node/ | 按版本/架构选 zip，解压即用 |
-| Python | https://mirrors.huaweicloud.com/python/ | 备选 npmmirror.com/mirrors/python/ |
-| JDK（Temurin）| https://mirrors.tuna.tsinghua.edu.cn/Adoptium/ | zip 解压后把 `JAVA_HOME` 写进 env.vars |
-| Go 模块 | `GOPROXY=https://goproxy.cn,direct` | 一次配置永久生效 |
-| npm 包 | `npm config set registry https://registry.npmmirror.com` | 或每次带 `--registry` |
-| pip 包 | `-i https://pypi.tuna.tsinghua.edu.cn/simple` | 或 env.vars 的 `PIP_INDEX_URL` |
+| Go | https://golang.google.cn/dl/ | Official China mirror; backup mirrors.aliyun.com/golang/ |
+| Node.js | https://npmmirror.com/mirrors/node/ | Pick zip by version/arch, extract and use |
+| Python | https://mirrors.huaweicloud.com/python/ | Backup npmmirror.com/mirrors/python/ |
+| JDK (Temurin) | https://mirrors.tuna.tsinghua.edu.cn/Adoptium/ | After unzip, put `JAVA_HOME` into env.vars |
+| Go modules | `GOPROXY=https://goproxy.cn,direct` | Configure once, effective permanently |
+| npm packages | `npm config set registry https://registry.npmmirror.com` | Or pass `--registry` each time |
+| pip packages | `-i https://pypi.tuna.tsinghua.edu.cn/simple` | Or `PIP_INDEX_URL` in env.vars |
 
-安装约束（二A/二B 都必须遵守）：
+Install constraints (both 2A and 2B must follow):
 
-- **幂等**：先检测再安装（如 `brew list X || brew install X`），已装不重装；
-- **只装任务明确需要的工具链**，不顺手升级/安装无关软件；只用官方包名与
-  上表镜像源，不从其它站点下载可执行文件；
-- 安装耗时可能 10~30 分钟；大文件下载超时时用**更长超时重试同一条命令**，
-  不要同时并发跑第二个安装进程；
-- 全部下载路径都失败（镜像也不可达）→ finish（action=blocked），notes 写明
-  试过的镜像与软件版本，请用户配置代理（env.vars 的 `HTTP_PROXY`）或手动
-  安装后重跑。
+- **Idempotent**: detect before installing (e.g. `brew list X || brew install X`),
+  never reinstall what exists;
+- **Install only the toolchain the task explicitly needs**; do not opportunistically
+  upgrade/install unrelated software; use only official package names and the mirror
+  sources in the table above, never download executables from other sites;
+- Installation may take 10–30 minutes; when a large download times out, retry the
+  **same command with a longer timeout** — do not run a second installer concurrently;
+- If all download paths fail (mirrors unreachable too) → finish with action=blocked,
+  write the tried mirrors and software versions in notes, and ask the user to configure
+  a proxy (`HTTP_PROXY` in env.vars) or install manually, then rerun.
 
-## 阶段三：会话内修复（装完仍找不到时）
+## Stage 3: In-session repair (still not found after install)
 
-安装成功但裸名命令仍不可用，按顺序尝试：
+If installation succeeded but the bare-name command is still unavailable, try in order:
 
-1. **直接重试裸名**——run_command 每次现读注册表最新用户 PATH，并到常见
-   安装目录解析（Program Files / WinGet Links / scoop shims /
-   %LOCALAPPDATA%\Programs 等），装完通常立即可用，无需重启看板；
-2. **绝对路径调用**：如 `"%LOCALAPPDATA%\Programs\go\bin\go.exe" build ./...`
-   （白名单按文件名匹配，绝对路径放行）；
-3. **工具链约定变量**：sdkmanager/gradle 等按 `JAVA_HOME`/`ANDROID_HOME`
-   找依赖工具链时，把这些变量加进看板设置页「Agent 子进程环境变量」
-   （即 config.yaml 的 `env.vars`，例如
-   `JAVA_HOME=C:\Program Files\Eclipse Adoptium\jdk-17`），保存后重试；
-4. 都不行：finish（action=blocked），在 notes 写清**已完成的安装**、
-   **建议用户做的动作**（加 PATH / 配 env.vars 的具体键值）、
-   **重跑本任务即可继续**。
+1. **Retry the bare name directly** — run_command re-reads the latest user PATH from
+   the registry each time and resolves common install dirs (Program Files / WinGet
+   Links / scoop shims / %LOCALAPPDATA%\Programs etc.); after install it usually works
+   immediately, no dashboard restart needed;
+2. **Call by absolute path**: e.g. `"%LOCALAPPDATA%\Programs\go\bin\go.exe" build ./...`
+   (the allowlist matches by file name, absolute paths are permitted);
+3. **Toolchain convention variables**: when sdkmanager/gradle etc. locate dependent
+   toolchains via `JAVA_HOME`/`ANDROID_HOME`, add these variables in the dashboard
+   Settings → "Agent subprocess environment variables" (i.e. `env.vars` in
+   config.yaml, e.g. `JAVA_HOME=C:\Program Files\Eclipse Adoptium\jdk-17`), save and retry;
+4. If nothing works: finish with action=blocked, and in notes state clearly the
+   **installations already completed**, the **actions suggested for the user**
+   (specific PATH / env.vars key-values to add), and that **rerunning this task resumes**.
 
-## 验证与收尾
+## Verify and wrap up
 
-修复动作完成后必须验证再回任务：
+After any repair action, verify before returning to the task:
 
-1. `<命令> version` 或项目自身的最小验证命令（如 `go build ./...`）通过；
-2. 通过 → 继续原任务；未通过 → 回到阶段一重新预检（最多一轮，别死循环）；
-3. 全程在任务「执行进度」里留痕（装了什么、版本、验证结果），任务中断重跑
-   时不用重新诊断。
+1. `<cmd> version` or the project's own minimal verification command (e.g. `go build ./...`) passes;
+2. Pass → resume the original task; fail → back to Stage 1 and re-preflight (at most
+   one more round, do not loop forever);
+3. Leave a trail in the task's "execution progress" throughout (what was installed,
+   version, verification result), so a rerun after interruption does not re-diagnose.
 
-## 依赖拉取失败（网络问题）
+## Dependency fetch failures (network problems)
 
-`go mod download` / `npm install` / `pip install` 出现 `unexpected EOF`、
-`i/o timeout`、`TLS handshake timeout`、`connection reset` 等，通常是访问
-境外源不稳，**不是代码问题**：
+When `go mod download` / `npm install` / `pip install` shows `unexpected EOF`,
+`i/o timeout`, `TLS handshake timeout`, `connection reset`, etc., it is usually an
+unstable overseas source — **not a code problem**:
 
-- 先按阶段二B 的 3 秒探测确认官方源不可达，再**配置镜像后重试一次**
-  （看板设置页「Agent 子进程环境变量」或 config.yaml 的 `env.vars`）：
-  - Go：`GOPROXY=https://goproxy.cn,direct`
-  - Node：`HTTP_PROXY` 指向本机代理，或 `npm config set registry https://registry.npmmirror.com`
-  - Python：`PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple`
-- 配置属全局设置，你无法自改时 finish（action=blocked）并明确写出建议的
-  `env.vars` 键值，让用户改完重跑；
-- 不要连续重试同一条下载命令超过 2 次——重试只会重复消耗轮次与时间。
+- First confirm the official source is unreachable with the Stage 2B 3-second probe,
+  then **configure a mirror and retry once** (dashboard Settings → "Agent subprocess
+  environment variables" or `env.vars` in config.yaml):
+  - Go: `GOPROXY=https://goproxy.cn,direct`
+  - Node: `HTTP_PROXY` pointing at the local proxy, or `npm config set registry https://registry.npmmirror.com`
+  - Python: `PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple`
+- These are global settings; when you cannot change them yourself, finish with
+  action=blocked and spell out the suggested `env.vars` key-values so the user can
+  adjust and rerun;
+- Do not retry the same download command more than twice — retries only burn turns and time.
