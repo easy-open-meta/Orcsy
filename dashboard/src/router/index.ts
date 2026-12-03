@@ -5,6 +5,7 @@ import SettingsView from '../views/SettingsView.vue'
 import SkillsView from '../views/SkillsView.vue'
 import UsageView from '../views/UsageView.vue'
 import CommitView from '../views/CommitView.vue'
+import GroupView from '../views/GroupView.vue'
 import { setNavigateHandler, settingsSection, store } from '../store'
 
 const routes: RouteRecordRaw[] = [
@@ -30,6 +31,13 @@ const routes: RouteRecordRaw[] = [
     name: 'commit',
     component: CommitView,
     meta: { title: '人工把关提交' },
+  },
+  {
+    // 项目群聊子页（项目页的子路由语义）：聊天流 + @ 成员定向指派建任务
+    path: '/group',
+    name: 'group',
+    component: GroupView,
+    meta: { title: '项目群聊' },
   },
   {
     path: '/settings',
@@ -62,8 +70,8 @@ export const router = createRouter({
 
 // 路由与 store.view 及设置页分区状态保持双向同步
 router.afterEach((to) => {
-  if (to.name === 'commit') {
-    // 提交页是「项目」页的子页面：保持顶部「项目」Tab 高亮，不引入第六个 Tab
+  if (to.name === 'commit' || to.name === 'group') {
+    // 提交页 / 群聊页是「项目」页的子页面：保持顶部「项目」Tab 高亮，不引入新 Tab
     store.view = 'projects'
   } else if (to.name && typeof to.name === 'string') {
     store.view = to.name as typeof store.view

@@ -1015,10 +1015,13 @@ watch(() => store.state, (s) => {
   const _st: Record<string, any> = (s as any).storage_targets || {}
   targetsDraft.value = Object.entries(_st).map(([name, t]: [string, any]) => ({
     name, type: t.type || 'local', dir: t.dir || '', url: t.url || '',
-    username: t.username || '', password: t.password_masked || '',
+    username: t.username || '',
+    // 密钥只回掩码：输入框留空 = 保持不变；掩码仅作「已配置」提示（与 api_key 同规则）
+    password: '', password_masked: t.password_masked || '',
     endpoint: t.endpoint || '', bucket: t.bucket || '', region: t.region || '',
-    access_key: t.access_key_masked || '', secret_key: t.secret_key_masked || '',
-    session_token: t.session_token_masked || '',
+    access_key: '', access_key_masked: t.access_key_masked || '',
+    secret_key: '', secret_key_masked: t.secret_key_masked || '',
+    session_token: '', session_token_masked: t.session_token_masked || '',
   }))
   syncProfilesDraft(s.agent_profiles)
 })
@@ -1415,9 +1418,14 @@ async function saveAuthPwd(): Promise<void> {
     return
   }
   try {
-    await api.config({ web: { auth_password: authPwdClear.value ? '' : authPwd.value } })
-    if (authPwdClear.value) message()?.(it('已保存：看板密码保护已关闭'), 'success')
-    else message()?.(it('已保存：登录密码已更新，旧会话已失效，请重新登录'), 'success')
+    const r = await api.config({ web: { auth_password: authPwdClear.value ? '' : authPwd.value } })
+    // 后端可能在清除密码时自动收回非回环绑定（关闭手机远程连接），返回消息里带说明
+    const note = (r as { message?: string })?.message || ''
+    if (authPwdClear.value) {
+      message()?.(note || it('已保存：看板密码保护已关闭'), 'success')
+    } else {
+      message()?.(note || it('已保存：登录密码已更新，旧会话已失效，请重新登录'), 'success')
+    }
     authPwd.value = ''
     authPwdTouched.value = false
     authPwdClear.value = false
@@ -3233,7 +3241,8 @@ const protocolOptions = computed(() => [
                 <div class="f1"><label>{{ it('用户名（留空 = 匿名）') }}</label>
                   <NInput v-model:value="t.username" /></div>
                 <div class="f1"><label>{{ it('密码（留空 = 保持不变）') }}</label>
-                  <NInput v-model:value="t.password" type="password" show-password-on="click" /></div>
+                  <NInput v-model:value="t.password" type="password" show-password-on="click"
+                          :placeholder="t.password_masked ? tFmt('已配置：{p0}（留空保持不变）', { p0: t.password_masked }) : ''" /></div>
               </div>
               <template v-else>
                 <div class="frow">
@@ -3246,11 +3255,14 @@ const protocolOptions = computed(() => [
                 </div>
                 <div class="frow">
                   <div class="f1"><label>{{ it('Access Key（留空 = 保持不变）') }}</label>
-                    <NInput v-model:value="t.access_key" /></div>
+                    <NInput v-model:value="t.access_key"
+                            :placeholder="t.access_key_masked ? tFmt('已配置：{p0}（留空保持不变）', { p0: t.access_key_masked }) : ''" /></div>
                   <div class="f1"><label>{{ it('Secret Key（留空 = 保持不变）') }}</label>
-                    <NInput v-model:value="t.secret_key" type="password" show-password-on="click" /></div>
+                    <NInput v-model:value="t.secret_key" type="password" show-password-on="click"
+                            :placeholder="t.secret_key_masked ? tFmt('已配置：{p0}（留空保持不变）', { p0: t.secret_key_masked }) : ''" /></div>
                   <div class="f1"><label>{{ it('Session Token（可选）') }}</label>
-                    <NInput v-model:value="t.session_token" /></div>
+                    <NInput v-model:value="t.session_token"
+                            :placeholder="t.session_token_masked ? tFmt('已配置：{p0}（留空保持不变）', { p0: t.session_token_masked }) : ''" /></div>
                 </div>
               </template>
             </div>

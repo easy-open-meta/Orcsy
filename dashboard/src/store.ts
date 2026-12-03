@@ -170,6 +170,10 @@ export function openCommitDlg(project: string): void {
   // 独立「人工把关提交」页：左侧改动文件清单 + 右侧 diff 对比（非弹窗）
   navigateToRoute('commit', { project })
 }
+export function openGroupChat(project: string): void {
+  // 项目群聊子页（非 Tab）：顶部「项目」Tab 保持高亮，同 /commit
+  navigateToRoute('group', { project })
+}
 export function openSkillNew(): void {
   navigateTo('skills')
   ui.skillDlg = { original: null }

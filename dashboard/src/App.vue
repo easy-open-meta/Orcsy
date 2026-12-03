@@ -314,7 +314,7 @@ onUnmounted(() => { window.clearInterval(timer); pendingWatch?.() })
         <NTag v-if="updPhase === 'available'" size="small" type="error" :bordered="false"
               @click="checkUpdate"><i class="ms sm">update</i> {{ t('可更新') }}</NTag>
         <button v-if="pendingApprovals > 0" class="mbtn bell" :title="t('待人工审批')"
-                @click="ui.approvalDlg = true"><i class="ms">notifications</i><i>{{ pendingApprovals }}</i></button>
+                @click="ui.approvalDlg = true"><i class="ms">notifications</i><i class="bell-count">{{ pendingApprovals }}</i></button>
         <button class="mbtn" :title="t('刷新')" @click="refresh(true)"><i class="ms">refresh</i></button>
       </header>
       <RouterView v-slot="{ Component }">
@@ -551,10 +551,16 @@ body {
   position: relative;
 }
 .mbtn:active { background: rgba(128, 128, 160, 0.18); }
-.mbtn.bell i {
-  position: absolute; top: 0; right: 0; font-style: normal;
+/* 默认 focus 环是粗黑框，贴在角标旁像画错的边框——改用主题强调色 */
+.mbtn:focus-visible { outline: 2px solid var(--acc, #5b8cff); outline-offset: 1px; }
+/* 待审批角标：只作用于数字徽标（.bell-count）。
+   早期写成 `.mbtn.bell i`，把铃铛图标也一起绝对定位了——按钮内容全部脱离
+   文档流、塌成空壳，红药丸盖住图标，聚焦时焦点环还从右侧露出一圈黑弧。 */
+.mbtn.bell .bell-count {
+  position: absolute; top: -2px; right: -4px; font-style: normal;
   font-size: 10px; background: #e88080; color: #fff; border-radius: 999px;
-  padding: 0 4px; line-height: 14px;
+  padding: 0 4px; line-height: 14px; font-family: inherit;
+  box-shadow: 0 0 0 2px var(--panel);
 }
 .mbottom {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;

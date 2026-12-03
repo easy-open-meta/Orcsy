@@ -166,12 +166,23 @@ class ConcurrencyBudget:
             self._cooldown_until = max(self._cooldown_until, now + cooldown)
             self._cond.notify_all()
 
+    def on_transport_error(self, cooldown: float = 5.0) -> None:
+        """连接层故障（RST/超时）：全池短暂静默，与重试请求同步退避。
+
+        实测（2026-12-03）：本机网关在 LLM 流量高峰期阵发 RST（串行 25%、
+        并发 4 时 75%）——风暴期只有撞墙的请求在退避，同池其他请求继续
+        满速撞墙放大 RST 率。让整个池随退避窗口一起静默，风暴期少接墙。
+        只静默不收缩：连接层故障 ≠ 厂商限流，风暴过后容量应立即恢复。
+        """
+        with self._cond:
+            self._cooldown_until = max(self._cooldown_until,
+                                       time.monotonic() + max(0.0, cooldown))
+            self._cond.notify_all()
+
     def cooldown_remaining(self) -> float:
         """当前静默期剩余秒数（重试退避据此对齐，避免醒来又撞墙）。"""
         with self._cond:
             return max(0.0, self._cooldown_until - time.monotonic())
-
-
 # ---- 进程级池注册表 ----
 
 _POOLS: dict[str, ConcurrencyBudget] = {}

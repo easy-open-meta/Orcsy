@@ -109,6 +109,8 @@ export interface TaskT {
   review_round?: number
   /** 受阻原因：budget_exceeded / stale_lease */
   block_reason?: string
+  /** 受阻原因全文：Agent 给出的完整说明，看板卡片直接展示 */
+  block_notes?: string
   /** 看板拖拽排序的手动序号；null = 未手动排过（显示回退 状态→优先级→id） */
   order: number | null
   /** 前置依赖任务 ID 列表 */
@@ -186,6 +188,8 @@ export interface ProjectT {
     max_turns: number
   }[]
   active_roles?: Record<string, string>
+  /** 项目群聊摘要（最后一条消息预览，卡片群组化用） */
+  chat?: { count: number; last_at: string; last_body: string }
   worktree_isolation_effective?: boolean
   pending_git_changes?: ProjectPendingChangesT
   /** 项目级审查开关；null/缺省 = 跟随全局 review_cfg.enabled */
@@ -389,6 +393,27 @@ export interface TaskCommentsRespT {
   task_approval_cfg: TaskApprovalCfgT
 }
 
+/** 一条项目群聊消息（tasks/.chat/project.jsonl 的一行） */
+export interface ProjectChatMessageT {
+  id: string
+  project: string
+  author: { type: 'human' | 'agent' | 'system'; id: string; name: string }
+  body: string
+  mentions: string[]
+  /** message = 人类消息；task_created = 系统建任务确认；progress = 进度回答；system = 一般说明 */
+  kind: 'message' | 'task_created' | 'progress' | 'system'
+  task_id: string
+  created_at: string
+}
+
+/** GET /api/project/chat 的响应 */
+export interface ProjectChatRespT {
+  ok: boolean
+  messages: ProjectChatMessageT[]
+  members: MentionMemberT[]
+  last: { count: number; last_at: string; last_body: string }
+}
+
 /** 一个外部审批 Provider（/api/state.approval_providers；secret 只回掩码） */
 export interface ApprovalProviderT {
   type: 'gitlab' | 'github' | 'feishu' | 'dingtalk' | 'fake'
@@ -430,6 +455,19 @@ export interface UsageAggT {
   turns: number
   prompt_tokens: number
   completion_tokens: number
+}
+/** 角色明细一条（「按 Agent 角色用量」展开行；与聚合行同源台账） */
+export interface UsageRoleEntryT {
+  at: string
+  project: string
+  task_id: string
+  outcome: string
+  kind: string
+  turns: number
+  prompt_tokens: number
+  completion_tokens: number
+  model: string
+  agent_name: string
 }
 /** 模型用量聚合：总体 + 各项目 + 按角色 + 近 14 天逐日 + 最近记录 */
 export interface UsageT {
@@ -902,6 +940,8 @@ export const api = {
   /** 全量状态；summary=true 移动端轻量摘要（省略日志尾部与归档，省流量省电） */
   state: (summary = false): Promise<AppStateT> =>
     get(summary ? '/api/state?summary=true' : '/api/state'),
+  /** 轻量日志尾部（移动端日志区展开期间的实时刷新用，只回 60KB 日志） */
+  logs: (): Promise<{ ok: boolean; log_tail: string }> => get('/api/logs'),
   /** 鉴权状态：enabled=是否配置了登录密码；authed=当前会话是否有效 */
   authStatus: () => get('/api/auth') as Promise<{
     ok: boolean; enabled: boolean; authed: boolean
@@ -941,6 +981,11 @@ export const api = {
     if (p.limit) qs.set('limit', String(p.limit))
     return get(`/api/runs?${qs.toString()}`) as Promise<{ ok: boolean; runs: RunSummaryT[] }>
   },
+  /** 某角色的用量明细（与「按 Agent 角色用量」聚合行同源同口径） */
+  usageRoleEntries: (role: string, limit = 30) =>
+    get(`/api/usage/role?role=${encodeURIComponent(role)}&limit=${limit}`) as Promise<{
+      ok: boolean; role: string; entries: UsageRoleEntryT[]
+    }>,
   runDetail: (project: string, runId: string, offset = 0, limit = 2000) =>
     get(`/api/runs/detail?project=${encodeURIComponent(project)}`
       + `&run_id=${encodeURIComponent(runId)}&offset=${offset}&limit=${limit}`) as Promise<RunDetailT>,
@@ -1117,6 +1162,15 @@ export const api = {
   /** 把评论采纳进任务正文「补充需求」节（open/awaiting/blocked 可用；awaiting 采纳即编辑，重新触发审批） */
   taskAdoptComments: (p: { project: string; id: string; comment_ids: string[] }) =>
     post('/api/task/adopt-comments', p) as Promise<{ ok: boolean; adopted: string[]; status: string }>,
+  /** 项目群聊消息列表 + 可 @ 成员 + 最后一条摘要 */
+  projectChat: (project: string) =>
+    get(`/api/project/chat?project=${encodeURIComponent(project)}`) as Promise<ProjectChatRespT>,
+  /** 群聊发消息：解析 @ → 建任务 + 指派（0/1/多个 @ 语义见后端）；/进度 命令返回 kind=progress */
+  projectChatSend: (p: { project: string; body: string }) =>
+    post('/api/project/chat', p) as Promise<{
+      ok: boolean; kind?: 'progress'; id?: string; title?: string; assignee?: string
+      mentions: string[]; message: ProjectChatMessageT
+    }>,
   /** 镜像源测速（category 缺省测全部）：HTTP 直连探测（绕过系统代理），结果存服务端边车 */
   mirrorTest: (category?: string) => post('/api/mirror/test', { category: category ?? '' }) as Promise<{
     ok: boolean; message: string

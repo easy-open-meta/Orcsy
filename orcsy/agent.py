@@ -46,6 +46,7 @@ from .task_model import (
     parse_task_file,
     scan_tasks,
     set_task_file_block_reason,
+    set_task_file_block_notes,
     set_task_file_resume,
     set_task_file_review_pending,
     set_task_file_status,
@@ -883,6 +884,8 @@ class ProjectAgent:
         _set_frontmatter_field(task.path, None, "requeue_seq", None)
         # 清掉上次的受阻原因（预算/stale_lease），避免本轮成功后仍显示旧原因
         set_task_file_block_reason(task.path, "")
+        # 同步清掉上次的受阻原因全文，避免本轮成功后卡片仍显示旧受阻说明
+        set_task_file_block_notes(task.path, "")
 
     def _write_back_result(self, task: Task, result: TaskResult) -> None:
         # 受阻原因（预算超限 / stale_lease）落 frontmatter，供看板与重入队判断
@@ -891,6 +894,17 @@ class ProjectAgent:
                 set_task_file_block_reason(task.path, result.block_reason)
             except Exception:  # noqa: BLE001 — 原因写入失败不阻断回写
                 self.log.warning("写入 block_reason 失败（忽略）", exc_info=True)
+        # 受阻原因全文（notes）落 frontmatter block_notes，供看板卡片直接展示。
+        # block_reason 只是分类码（budget_exceeded/stale_lease），协议不完整、
+        # LLM 错误等场景分类码为空但 notes 有完整说明——不持久化到独立字段，
+        # 用户在卡片上只看到「受阻」却看不到为什么受阻（#2026-12-03 反馈）。
+        # 放在所有分支之前，覆盖 llm_error 早返回等所有受阻路径。
+        blocked_notes = (str(getattr(result, "notes", "") or "").strip()
+                         if result.outcome == "blocked" else "")
+        try:
+            set_task_file_block_notes(task.path, blocked_notes)
+        except Exception:  # noqa: BLE001 — 原因写入失败不阻断回写
+            self.log.warning("写入 block_notes 失败（忽略）", exc_info=True)
         # 大模型基础设施错误（HTTP 429/500、网络超时等）：只标状态 + 进度留痕，
         # 不写结果节。结果节固定插在正文最前，把错误文本写进去会把任务原内容
         # 顶到下面——看板描述与文件开头看起来就像被错误信息覆盖了。
@@ -898,9 +912,14 @@ class ProjectAgent:
         if result.llm_error and not result.summary:
             detail = (result.llm_error if len(result.llm_error) <= 300
                       else result.llm_error[:300] + "…")
+            # 不写结果节（正文原内容不被顶下去），但必须写明是谁把任务标为
+            # 受阻：写在进度行里，任务内容「## 执行进度」末条即见
+            who = (f"{result.agent_name}（{result.role}）"
+                   if result.agent_name and result.role
+                   else (result.agent_name or result.role or "Agent（单兵模式）"))
             append_progress(
                 task.path,
-                f"⚠ 调用大模型失败：{detail}"
+                f"⚠ {who} 调用大模型失败：{detail}"
                 f"（{result.turns} 轮，输入 {result.prompt_tokens} / "
                 f"输出 {result.completion_tokens} tokens）；任务已标为受阻，可重新入队")
             self._set_status(task.path, result.outcome)
@@ -1071,7 +1090,18 @@ class ProjectAgent:
         append_progress(task.path,
                         f"⛔ 连续 {new_round} 次审查不通过，转受阻等人工裁决；"
                         f"成果保留在 arranger/{self.project.name} 分支")
-        self._set_status(task.path, "blocked")
+        # 写明是谁把任务标为受阻：执行 Agent 的角色/成员名（TaskResult 已带）
+        who = (f"{result.agent_name}（{result.role}）"
+               if result.agent_name and result.role
+               else (result.agent_name or result.role or "Agent（单兵模式）"))
+        self._set_status(
+            task.path, "blocked",
+            result_section=("\n".join([
+                f"- 时间：{_now_str()}",
+                "- 结果：blocked",
+                f"- 负责角色：{who}",
+                f"- 原因：连续 {new_round} 次独立审查不通过，转人工裁决",
+            ])).strip())
         self.log.warning("任务 %s 连续 %d 次审查不通过，转 blocked", task.id, new_round)
 
     def _handle_review_error(self, task: Task, result: TaskResult, review) -> None:
@@ -1096,7 +1126,18 @@ class ProjectAgent:
                              task.id, round_str, review.error[:80])
             return
         set_task_file_review_pending(task.path, False)
-        set_task_file_status(task.path, "blocked")
+        # 写明是谁把任务标为受阻：执行 Agent 的角色/成员名（TaskResult 已带）
+        who = (f"{result.agent_name}（{result.role}）"
+               if result.agent_name and result.role
+               else (result.agent_name or result.role or "Agent（单兵模式）"))
+        self._set_status(
+            task.path, "blocked",
+            result_section=("\n".join([
+                f"- 时间：{_now_str()}",
+                "- 结果：blocked",
+                f"- 负责角色：{who}",
+                f"- 原因：审查连续失败 {new_round} 次，转人工裁决",
+            ])).strip())
         append_progress(task.path,
                         f"⛔ 审查连续失败 {new_round} 次，转受阻等人工；"
                         f"成果保留在 arranger/{self.project.name} 分支")

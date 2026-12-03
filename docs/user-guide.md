@@ -4,7 +4,7 @@ English | [简体中文](用户指南.md)
 
 > For first-time, non-technical users: install Orcsy, connect a project, create tasks, and understand every part of the dashboard — without needing to write code.
 >
-> Version: **0.36.0**　|　Default dashboard: **http://127.0.0.1:5116**
+> Version: **0.37.0**　|　Default dashboard: **http://127.0.0.1:5116**
 >
 
 ---
@@ -155,7 +155,7 @@ When it works, it:
 
 #### Steps
 
-1. Download the installer for your architecture: `orcsy-setup-0.36.0-windows-amd64.exe`, or the native `orcsy-setup-0.36.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
+1. Download the installer for your architecture: `orcsy-setup-0.37.0-windows-amd64.exe`, or the native `orcsy-setup-0.37.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
    - Gitee: <https://gitee.com/java-and-net/Orcsy/releases>
    - GitHub: <https://github.com/easy-open-meta/Orcsy/releases>
 2. Double-click it. If Windows SmartScreen appears, click **More info** → **Run anyway**.
@@ -657,6 +657,9 @@ The **Run log (newest first, click to collapse)** section at the bottom of the d
 
 The page refreshes every 5 seconds. Logs are also written to `logs/orcsy.log`.
 
+> 💡 On phones: once the **Run log** section is expanded it refreshes automatically with the poll
+> (collapsing it stops the traffic); the manual **Refresh** button fetches immediately.
+
 ### 8.5 After a task ends
 
 - Success: the task becomes **Done** and moves to the archive; the project gets a Git commit;
@@ -919,6 +922,13 @@ Where to set and reset it:
   orcsy reset-password <new_password>     # Specify new password directly
   orcsy reset-password --clear            # Clear password to return to local passwordless mode
   ```
+- **Windows installer note**: there is no `orcsy` command on PATH; the installed executable is **`orcsy-web.exe`** in the install directory. Quit Orcsy from the tray first, then open CMD / PowerShell, `cd` into the install directory (default `C:\Program Files\Orcsy`) and run:
+  ```bat
+  orcsy-web.exe reset-password --clear    # Clear password to return to local passwordless mode
+  orcsy-web.exe reset-password            # Or reset interactively
+  ```
+  The config file lives in `%APPDATA%\Orcsy\config.yaml` by default and is writable without administrator rights; the CLI only edits the config file, so **you must restart Orcsy afterwards for the change to take effect**.
+- `--clear` is only allowed on a loopback address (`127.0.0.1`): if the dashboard listens on a LAN/public address, the command refuses to clear the password — reset it to a new one instead.
 
 After it is set, opening the dashboard shows a login page: enter the password and click **Log in**. A **Log out** button appears at the top right.
 
@@ -1081,6 +1091,13 @@ Manual alternative: set `web.host` to `0.0.0.0` and `web.auth_password` in `conf
 The wizard lists every reachable URL, renders the QR code, and copies the address; after a restart the
 terminal also prints the LAN addresses plus a **scan-to-connect QR code**.
 
+> ⚠️ **Security coupling**: clearing the **dashboard login password** in Settings (auth off) while no
+> `api_keys` are configured **automatically closes phone remote access** — the listen address is pulled
+> back to `127.0.0.1` (local only) and the save message tells you so (effective after restart). An
+> unauthenticated dashboard on the LAN is equivalent to handing the machine to anyone on the network;
+> to re-enable phone access, set a login password again (with `api_keys` present the binding is kept —
+> still protected by API keys).
+
 **Step 2: connect from the phone**
 
 - Phone on the **same Wi-Fi**: scan the code (or type the address), enter the login password;
@@ -1095,7 +1112,7 @@ terminal also prints the LAN addresses plus a **scan-to-connect QR code**.
 - **Touch reorder**: ▲▼ buttons on each task card move it within its priority group (desktop keeps drag-and-drop);
 - **Draft protection**: edits are auto-stashed locally every 0.3 s; if the browser is killed (incoming call, backgrounded), reopening shows "unsaved draft found" with one-tap restore;
 - **No clobbering**: saving runs an **optimistic-lock check** — if the Agent just modified the task, the server returns 409 and you choose "keep my changes" or "take the latest"; Agent write-backs are never silently overwritten;
-- **Weak-network friendly**: polling pauses when the screen is off and self-heals with an instant refresh on return; mobile polling uses a lightweight summary (log tail and archives omitted, ~80 KB → a few KB per poll); the run log loads on demand;
+- **Weak-network friendly**: polling pauses when the screen is off and self-heals with an instant refresh on return; mobile polling uses a lightweight summary (log tail and archives omitted, ~80 KB → a few KB per poll); the run log refreshes automatically while expanded (lightweight log endpoint; collapsing stops the traffic);
 - **Add to home screen (PWA)**: "Install / Add to home screen" in the phone browser menu opens Orcsy like a standalone app (icon + splash).
 
 **Reverse proxy deployments (optional)**: when the peer address is always the proxy, login throttling resolves the real client IP from `X-Forwarded-For` only if the proxy is listed in `web.trusted_proxies` — loopback is trusted by default (same-host Nginx/Caddy/FRP works out of the box), so a lockout can never pin `127.0.0.1` and lock the local machine out too.
@@ -1337,6 +1354,24 @@ Limits on `@` (to keep token spend in check):
 | Remind once | Posts one reminder in the comments; the task keeps waiting |
 
 The timeout defaults to 0 = wait forever. One restriction applies to API access only: **an API Key cannot approve** — use a logged-in dashboard session.
+
+### 10.29 Project group chat and `@`-directed assignment
+
+Each project is also a **group chat**. On the Projects page, switch between the card grid and the chat-app layout (project groups on the left, the selected group's chat on the right) with the **卡片 / 聊天** toggle; a card's **群聊** button opens the same chat on its own page.
+
+Send a message to dispatch a task:
+
+| Message | Result |
+|---|---|
+| `帮我完成任务编辑框的高度优化。@frontend` | Creates the task and assigns it to `frontend` — **only that member can claim it** |
+| `帮我完成任务编辑框的高度优化。` (no `@`) | Creates the task with no assignee → the PM breaks it down, as usual |
+| `帮我做一个联调页面。@frontend @backend` | Creates the task (no single assignee) and asks **each** mentioned member for a read-only opinion |
+| `/进度 @frontend` | Reports frontend's open/in-progress tasks (reads task files only, no LLM) |
+
+- Type `@` to open the member picker (keyboard ↑/↓ + Enter, or click; multiple members allowed). Chinese lets `@` follow text directly with no space: `帮我做登录页@frontend`.
+- An unknown member rejects the whole message. `@PM` (or no `@`) routes to the PM; in single-Agent mode the only candidate is the project Agent, and the task stays unassigned.
+- The task title is extracted from the message (the `帮我完成` / `帮我` / `完成` lead-ins are stripped; the description stays empty — open the task to add detail).
+- The message and the "task created" confirmation are kept in a persistent per-project chat log (`.chat/project.jsonl`); the project card shows the last message as a preview.
 
 ## 11. Data, backup, and migration
 

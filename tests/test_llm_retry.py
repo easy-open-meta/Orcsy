@@ -93,7 +93,7 @@ def check_retry_status_codes() -> None:
             c._post("http://localhost:9/x", {}, {})
             raise AssertionError("应抛 LLMError")
         except LLMError as e:
-            assert "HTTP 500" in str(e) and "已自动重试 3 次" in str(e), str(e)
+            assert "HTTP 500" in str(e) and "已自动重试 5 次" in str(e), str(e)
     finally:
         httpx.post = orig
     print("ok: 429/503 重试后成功；500 耗尽重试 → 注明已重试 3 次")
@@ -136,11 +136,11 @@ def check_exhausted_timeout_guidance() -> None:
         except LLMError as e:
             msg = str(e)
             assert "请求大模型超时" in msg and "300 秒" in msg, msg
-            assert "含自动重试共 4 次尝试" in msg, msg
+            assert "含自动重试共 6 次尝试" in msg, msg
             assert "超时秒数" in msg and "-1" in msg, msg
     finally:
         httpx.post = orig
-    print("ok: 一直超时 → 4 次尝试后失败，指引文案完整")
+    print("ok: 一直超时 → 6 次尝试后失败，指引文案完整")
 
 
 def check_stop_during_backoff() -> None:
@@ -185,7 +185,7 @@ def check_stop_during_backoff() -> None:
 
 
 def check_backoff_sequence() -> None:
-    """退避按 2/4/8s 递增（用极小粒度断言实际 sleep 总量）。"""
+    """退避按 2/4/8/15/30/30s 递增（用极小粒度断言实际 sleep 总量）。"""
     import orcsy.llm as llm_mod
 
     sleeps: list[float] = []
@@ -196,16 +196,16 @@ def check_backoff_sequence() -> None:
     try:
         c = _client()
         c._stop_event = None  # 走直连路径，退避用 time.sleep
-        c.retry_backoff = (2, 4, 8)  # 覆盖 _client 的归零默认，验证真实序列
+        c.retry_backoff = (2, 4, 8, 15, 30, 30)  # 覆盖 _client 的归零默认，验证真实序列
         try:
             c._post("http://localhost:9/x", {}, {})
         except LLMError:
             pass
-        assert sleeps == [2.0, 4.0, 8.0], sleeps
+        assert sleeps == [2.0, 4.0, 8.0, 15.0, 30.0], sleeps
     finally:
         llm_mod.time.sleep = orig_sleep
         httpx.post = orig
-    print("ok: 退避序列 2/4/8s 递增")
+    print("ok: 退避序列 2/4/8/15/30/30s 递增")
 
 
 def main() -> int:

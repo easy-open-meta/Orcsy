@@ -131,6 +131,11 @@ from .task_comments import (
     parse_mentions,
     read_comments,
 )
+from .project_chat import (
+    chat_summary,
+    post_message,
+    read_chat,
+)
 from .agent import ProjectAgent
 from .approvals import MUTATING_TOOLS, RISKY_TOOLS, get_manager
 from .quorum_approval import get_manager as get_quorum_manager
@@ -259,6 +264,7 @@ _POST_AUDIT_ACTIONS = {
     "/api/project/discard": "project.discard",
     "/api/project/git-init": "project.git_init",
     "/api/project/issues-sync": "project.issues_sync",
+    "/api/project/chat": "project.chat",
     "/api/project/resume": "project.resume",
     "/api/approval": "approval.respond",
     "/api/task/comments": "task.comment",
@@ -901,6 +907,28 @@ class AppState:
                 runner.submit(project, task_id)
         return {"ok": True, "comment": rec, "queued": mentions}
 
+    def project_chat(self, params: dict) -> dict:
+        """项目群聊消息列表 + 可 @ 成员 + 最后一条摘要（群聊页拉取）。"""
+        project = str(params.get("project") or "").strip()
+        agent = self.agents.get(project)
+        if agent is None:
+            raise ValueError(f"未知项目：{project}")
+        return {
+            "ok": True,
+            "messages": read_chat(agent.tasks_dir),
+            "members": mention_candidates(agent),
+            "last": chat_summary(agent.tasks_dir),
+        }
+
+    def project_chat_send(self, data: dict, *, actor: str = "",
+                          actor_name: str = "") -> dict:
+        """群聊发消息：解析 @ → 建任务 + 指派（业务实现在 project_chat）。"""
+        return post_message(
+            self.agents,
+            str(data.get("project") or "").strip(),
+            str(data.get("body") or "").strip(),
+            author=self._human_author(actor, actor_name))
+
     def adopt_comments(self, data: dict) -> dict:
         """把评论采纳进任务正文「补充需求」节（task_service.adopt_comments）。
 
@@ -989,8 +1017,19 @@ class AppState:
                 return False
             day = budget_today.get(name) or {}
             return int(day.get("total_tokens") or 0) >= b_limit
+        # 分段计时：轮询慢时能直接定位是哪段（任务文件解析/git 探测/日志尾部…）
+        _t_all = time.monotonic()
+        _seg: dict[str, float] = {}
+        _seg_last = _t_all
+
+        def _mark(seg: str) -> None:
+            nonlocal _seg_last
+            now = time.monotonic()
+            _seg[seg] = _seg.get(seg, 0.0) + (now - _seg_last)
+            _seg_last = now
+
         for name, agent in self.agents.items():
-            p = agent.project
+            _mark("其他")
             open_tasks, errors = scan_tasks(agent.tasks_dir)
             all_statuses, done_ids = collect_task_statuses(agent.tasks_dir)
             archive_dir = agent.tasks_dir / "done"
@@ -1004,6 +1043,8 @@ class AppState:
                         "id": t.id, "title": t.title,
                         "priority": t.priority, "status": t.status,
                     })
+            _mark(f"任务解析({name})")
+            p = agent.project
             # 所有文件（含 in_progress/blocked/cancelled），不只是 open
             all_tasks = []
             pending_task_approvals: list[dict] = []
@@ -1021,9 +1062,11 @@ class AppState:
                         entry = task_approval_mod.describe(agent.tasks_dir, t)
                         entry["project"] = name
                         pending_task_approvals.append(entry)
+            _mark(f"评论/依赖({name})")
             is_git = agent.executor.probe_git_repo()
             pending_git = (git_service.pending_changes(agent) if is_git
                            else {"is_git": False, "count": 0, "files": [], "repos": []})
+            _mark(f"git探测({name})")
             projects.append({
                 "name": name,
                 "path": str(p.path),
@@ -1058,6 +1101,8 @@ class AppState:
                 "git_author_email": p.git_author_email,
                 "worktree_isolation_effective": resolve_worktree_isolation(self.config.git, p),
                 "pending_git_changes": pending_git,
+                # 项目群聊摘要（最后一条消息预览，看板卡片「群组化」用；轻量只读）
+                "chat": chat_summary(agent.tasks_dir),
                 "team": self._team_public(p.team),
                 "team_enabled": bool(p.team and p.team.enabled),
                 "team_members_effective": self._team_members_effective(p),
@@ -1088,6 +1133,13 @@ class AppState:
                 "archived": archived[-30:],
             })
             pending_task_approvals_all.extend(pending_task_approvals)
+        _mark("其他")
+        # 总耗时 ≥2s：输出分段明细（慢请求 WARNING 只有总时长，这里给分解）
+        total = time.monotonic() - _t_all
+        if total >= 2.0:
+            breakdown = "、".join(f"{k}={v * 1000:.0f}ms" for k, v in _seg.items()
+                                  if v >= 0.05)
+            log.warning("full_state 慢：%.0f ms（%s）", total * 1000, breakdown)
         return {
             "version": __version__,
             "config_path": str(self.config.source_path) if self.config.source_path else "",
@@ -1519,6 +1571,8 @@ class AppState:
             "review_round": t.review_round,
             # 受阻原因：budget_exceeded / stale_lease
             "block_reason": t.block_reason,
+            # 受阻原因全文：Agent 给出的完整说明，看板卡片直接展示
+            "block_notes": t.block_notes,
             # 项目小组协同与 DAG 依赖字段
             "depends_on": list(t.depends_on),
             "parent_id": t.parent_id,
@@ -1599,6 +1653,22 @@ class AppState:
             limit = 50
         runs = get_run_store().list_runs(project or None, task_id, limit)
         return {"ok": True, "runs": runs}
+
+    def usage_role_entries(self, params: dict) -> dict:
+        """某角色的用量明细（看板角色行展开用）：与 summary 的角色聚合同源同口径。
+
+        不能复用 /api/runs：runlog 台账的 role 只有 ''/pm/backend/...，没有
+        review 这个值，按 review 过滤必然为空（历史 bug）。
+        """
+        role = str(params.get("role") or "").strip()
+        if not role:
+            raise ValueError("role 不能为空")
+        try:
+            limit = int(params.get("limit") or 30)
+        except (TypeError, ValueError):
+            limit = 30
+        return {"ok": True, "role": role,
+                "entries": get_usage_store().role_entries(role, limit)}
 
     def get_run(self, params: dict) -> dict:
         """单个 run 的 meta + 事件分页 + 工件清单。"""
@@ -2781,6 +2851,9 @@ class WebHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # noqa: A002 — 静默默认访问日志
         pass
 
+    # 慢请求计时在 _timed_dispatch（do_GET/do_POST 入口）：只计真正的处理段，
+    # keep-alive 空闲等待不算（否则轮询间隔 5s 会让每条请求都被记成"慢 5s"）
+
     def _cors_headers(self) -> list[tuple[str, str]]:
         """为支持第三方系统/跨域单页调用生成标准 CORS 响应头。"""
         origins = getattr(self.state.config.web, "cors_origins", None) or ["*"]
@@ -2927,6 +3000,9 @@ class WebHandler(BaseHTTPRequestHandler):
             # 只记元数据，不记评论正文（同审计日志「不记任务正文」约定）；
             # mentions 是服务端解析结果，请求 body 里没有，不记录假数据
             detail["chars"] = len(str(body.get("body") or ""))
+        elif path == "/api/project/chat":
+            # 群聊消息：只记元数据，不记正文（同评论口径）
+            detail["chars"] = len(str(body.get("body") or ""))
         elif path == "/api/task/approval":
             detail["decision"] = "approved" if body.get("approved") else "rejected"
             detail["count"] = (len(body["ids"]) if isinstance(body.get("ids"), list)
@@ -3003,7 +3079,32 @@ class WebHandler(BaseHTTPRequestHandler):
 
     # ---- 路由 ----
 
+    # 超过该耗时的请求记一条慢请求日志：长任务期间如果某处理路径变慢
+    # （锁竞争/大文件读/正则回溯），这里是唯一能留下证据的地方。
+    # 顺带记录活跃线程数——线程泄漏（每轮执行留挂线程）会推高它。
+    SLOW_REQUEST_MS = 2000
+
+    def _timed_dispatch(self, handler) -> None:  # noqa: ANN001
+        """只给真正的处理段计时。
+
+        不能包 handle_one_request：HTTP/1.1 keep-alive 下它会在 readline 上
+        阻塞等待同连接的下一条请求（轮询间隔 5s → 每条都被记成"慢 5s"，
+        空闲连接则等到 75s 超时——全部是等待不是处理，日志全是噪音）。"""
+        started = time.monotonic()
+        try:
+            handler()
+        finally:
+            dur_ms = round((time.monotonic() - started) * 1000)
+            if dur_ms >= self.SLOW_REQUEST_MS:
+                log.warning("慢请求 %s %s：%d ms（活跃线程 %d）",
+                            getattr(self, "command", "?"),
+                            getattr(self, "path", "?"),
+                            dur_ms, threading.active_count())
+
     def do_GET(self) -> None:  # noqa: N802
+        self._timed_dispatch(self._do_get)
+
+    def _do_get(self) -> None:
         path = urlparse(self.path).path
         # 鉴权守卫：SPA 壳（/、/index.html）、PWA 资源、连接向导与 /api/auth 放行，
         # 登录界面由页内接管
@@ -3058,6 +3159,11 @@ class WebHandler(BaseHTTPRequestHandler):
         elif path == "/api/state":
             self._json(self.state.full_state(
                 summary=self._query_params().get("summary") in ("1", "true")))
+        elif path == "/api/logs":
+            # 轻量日志尾部：移动端摘要轮询省略 log_tail（省流量），日志区展开期间
+            # 用本端点单独拉取（只回 60KB 日志，不带全量 state），实时性不打折
+            self._json({"ok": True, "log_tail": read_log_tail(
+                self.state.log_path or self.state.config.logging.file)})
         elif path == "/api/guide":
             try:
                 self._json(self.state.get_guide(self._query_params()))
@@ -3071,6 +3177,11 @@ class WebHandler(BaseHTTPRequestHandler):
         elif path == "/api/task/comments":
             try:
                 self._json(self.state.task_comments(self._query_params()))
+            except (ValueError, OSError) as e:
+                self._json({"ok": False, "message": str(e)}, 400)
+        elif path == "/api/project/chat":
+            try:
+                self._json(self.state.project_chat(self._query_params()))
             except (ValueError, OSError) as e:
                 self._json({"ok": False, "message": str(e)}, 400)
         elif path == "/api/skill":
@@ -3094,6 +3205,11 @@ class WebHandler(BaseHTTPRequestHandler):
         elif path == "/api/runs":
             try:
                 self._json(self.state.list_runs(self._query_params()))
+            except (ValueError, OSError) as e:
+                self._json({"ok": False, "message": str(e)}, 400)
+        elif path == "/api/usage/role":
+            try:
+                self._json(self.state.usage_role_entries(self._query_params()))
             except (ValueError, OSError) as e:
                 self._json({"ok": False, "message": str(e)}, 400)
         elif path == "/api/runs/detail":
@@ -3205,6 +3321,9 @@ class WebHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self) -> None:  # noqa: N802
+        self._timed_dispatch(self._do_post)
+
+    def _do_post(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
         body: dict = {}
         self._last_json_status = 200
@@ -3258,6 +3377,9 @@ class WebHandler(BaseHTTPRequestHandler):
                     body, actor=getattr(self, "_audit_actor", "")))
             elif path == "/api/task/adopt-comments":
                 self._json(self.state.adopt_comments(body))
+            elif path == "/api/project/chat":
+                self._json(self.state.project_chat_send(
+                    body, actor=getattr(self, "_audit_actor", "")))
             elif path == "/api/models":
                 try:
                     self._json(self.state.fetch_models(body))
@@ -3411,10 +3533,17 @@ class OrcsyHTTPServer(ThreadingHTTPServer):
             self._active_sockets.add(request)
         try:
             super().process_request(request, client_address)
-        except BaseException:
+        except Exception:
+            # 线程创建失败等资源性异常（长任务后期线程/句柄紧张时高发）：
+            # 放任上抛会让基类 serve_forever 的 accept 循环整个死亡——监听
+            # socket 还开着、TCP 握手照常完成，但永远没人取连接处理，浏览器
+            # 表现为 ERR_CONNECTION_TIMED_OUT（进程与托盘看着都"活着"）。
+            # 这里丢弃该连接、留证据、继续监听；BaseException 仍照常穿透。
             with self._active_lock:
                 self._active_sockets.discard(request)
-            raise
+            log.exception("为 %s 创建处理线程失败（资源紧张），已丢弃该连接",
+                          client_address)
+            self.shutdown_request(request)
 
     def shutdown_request(self, request):  # type: ignore[no-untyped-def]
         try:
@@ -3438,6 +3567,27 @@ class OrcsyHTTPServer(ThreadingHTTPServer):
             except OSError:
                 pass
         return len(sockets)
+
+    def serve_forever(self, poll_interval: float = 0.5) -> None:  # type: ignore[override]
+        """带自愈的 accept 循环。
+
+        基类 serve_forever 循环里任何一处异常（线程创建失败、selector 瞬时
+        抖动、service_actions 抛错）都会让 accept 循环整体退出：监听 socket
+        仍在，TCP 握手照常完成，但永远没人取连接——浏览器全部表现为
+        ERR_CONNECTION_TIMED_OUT，进程/托盘看着都"活着"，极难排查。长任务
+        跑几十上百轮命令后线程/句柄资源紧张，正是这类异常的高发期。
+        这里逐次吞掉 Exception 并短歇重试，让监听循环不因单条连接的意外
+        而死亡；shutdown()（托盘退出/收尾）仍正常返回，Ctrl+C 照常穿透。
+        """
+        while True:
+            try:
+                super().serve_forever(poll_interval)
+                return  # shutdown() 被调用 → 正常退出
+            except KeyboardInterrupt:
+                raise
+            except Exception:
+                log.exception("web accept 循环异常退出，1s 后自愈重启监听循环")
+                time.sleep(1.0)
 
     def server_close(self) -> None:
         try:

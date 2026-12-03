@@ -116,6 +116,8 @@ def main() -> int:
             # frontmatter 之后紧跟的就是原内容（不再被结果节顶下去）
             body_after_fm = text.split("---", 2)[2].lstrip("\n")
             assert body_after_fm.startswith("## 现象"), body_after_fm[:40]
+            # 进度行必须写明是谁把任务标为受阻（单兵模式 root → fallback 标签可见）
+            assert "Agent（单兵模式）" in prog, prog
             print(f"ok: {code} → 状态 blocked、正文原样、错误仅入执行进度")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -145,7 +147,7 @@ def main() -> int:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-    print("\n大模型错误回写自检全部通过 ✅")
+    print("\n大模型错误回写自检全部通过")
     return 0
 
 
