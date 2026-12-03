@@ -444,12 +444,13 @@ async function quickAdd(p: ProjectT): Promise<void> {
                   :title="it('已启用项目小组：') + (p.team_members_effective?.map(m => m.name).join('、') || '')">
               <i class="ms sm">group</i> {{ it('小组') }} ({{ p.team_members_effective?.length || 0 }})
             </NTag>
-            <NButton v-if="p.pending_git_changes && p.pending_git_changes.count > 0"
-                     size="tiny" type="warning" secondary
-                     :title="it('主工作区有已通过测试但未提交的变更，点此人工把关确认提交')"
-                     @click="openCommitDlg(p.name)">
+            <NTag v-if="p.pending_git_changes && p.pending_git_changes.count > 0"
+                  size="small" type="warning" :bordered="false"
+                  class="clickable-tag"
+                  :title="it('主工作区有已通过测试但未提交的变更，点此人工把关确认提交')"
+                  @click="openCommitDlg(p.name)">
               {{ it('待人工提交') }} ({{ p.pending_git_changes.count }})
-            </NButton>
+            </NTag>
             <NTag v-if="p.review?.warning" size="small" type="error" :bordered="false"
                   :title="p.review.warning">{{ it('审查模型冲突') }}</NTag>
             <NTag v-else-if="p.review?.model_configured && p.review?.enabled_effective"
@@ -704,6 +705,9 @@ async function quickAdd(p: ProjectT): Promise<void> {
   .quickadd .qpri { width: 76px; }
 }
 .git-refresh { padding: 0 6px; font-size: 13px; }
+/* 可点击的 NTag 徽章（待人工提交）：与其他状态徽章统一为 NTag 圆角，指针提示可点 */
+.clickable-tag { cursor: pointer; }
+.clickable-tag:hover { background: rgba(255, 136, 0, 0.14); }
 /* 路径与任务统计同行两端对齐：路径过长自行折行，统计钉在右上角不随路径折行漂移 */
 .pathline { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
 .path { font-size: 12px; color: var(--dim); word-break: break-all; min-width: 0; }
