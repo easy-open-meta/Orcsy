@@ -30,6 +30,21 @@ def _resolve_in_root(ctx: ToolContext, rel_path: str) -> Path:
     return resolved
 
 
+def _is_binary(path: Path) -> bool:
+    """二进制文件启发式：头部 8KB 含 NUL 字节即视为二进制（GNU grep 同款）。
+
+    背景（2026-12-03）：grep/read_file 直读 bin/Debug 下的 .dll，
+    ``errors="replace"`` 把二进制字节全变 U+FFFD 乱码——既污染运行日志，
+    又把数千字节无意义字符灌进模型上下文。二进制文件不适用任何文本工具，
+    统一在入口处拦截。
+    """
+    try:
+        with open(path, "rb") as f:
+            return b"\x00" in f.read(8192)
+    except OSError:
+        return False
+
+
 def _closest_snippet(content: str, old: str, max_lines: int = 10) -> str:
     """文件中与 old_string 最接近的片段（edit 失败时的自纠提示）。
 
@@ -77,6 +92,8 @@ def tool_read_file(ctx: ToolContext, args: dict) -> str:
     path = _resolve_in_root(ctx, str(args["path"]))
     if not path.is_file():
         return f"错误：文件不存在 {args['path']}"
+    if _is_binary(path):
+        return f"错误：{args['path']} 是二进制文件，不适用文本读取（多为构建产物/资源文件）"
     text = path.read_text(encoding="utf-8", errors="replace")
     lines = text.splitlines()
     total = len(lines)
@@ -112,6 +129,8 @@ def tool_edit_file(ctx: ToolContext, args: dict) -> str:
     path = _resolve_in_root(ctx, str(args["path"]))
     if not path.is_file():
         return f"错误：文件不存在 {args['path']}"
+    if _is_binary(path):
+        return f"错误：{args['path']} 是二进制文件，禁止文本编辑（避免写坏文件）"
     text = path.read_text(encoding="utf-8", errors="replace")
     old, new = str(args["old_string"]), str(args["new_string"])
     count = text.count(old)
@@ -134,6 +153,8 @@ def tool_multi_edit(ctx: ToolContext, args: dict) -> str:
     path = _resolve_in_root(ctx, str(args["path"]))
     if not path.is_file():
         return f"错误：文件不存在 {args['path']}"
+    if _is_binary(path):
+        return f"错误：{args['path']} 是二进制文件，禁止文本编辑（避免写坏文件）"
     edits = args.get("edits")
     if not isinstance(edits, list) or not edits:
         return "错误：edits 必须是非空数组 [{old_string, new_string}, ...]"
@@ -243,12 +264,17 @@ def tool_grep(ctx: ToolContext, args: dict) -> str:
     base = _resolve_in_root(ctx, rel)
     if not base.is_dir():
         return f"错误：目录不存在 {rel}"
-    ignores = {".git", ".worktree-arranger", "__pycache__", "node_modules", ".venv"}
+    # 构建产物/依赖目录不参与搜索：bin/obj 是 dotnet 产物（.dll/.pdb 读出来
+    # 全是二进制乱码），dist/build 与 list_dir/glob 的忽略清单保持一致
+    ignores = {".git", ".worktree-arranger", "__pycache__", "node_modules",
+               ".venv", "dist", "build", "bin", "obj"}
     glob = str(args.get("glob", "*"))
     hits: list[str] = []
     for p in sorted(base.rglob(glob)):
         if not p.is_file() or any(part in ignores for part in p.relative_to(ctx.root).parts):
             continue
+        if _is_binary(p):
+            continue  # 二进制文件不参与文本搜索，避免乱码进日志与上下文
         try:
             text = p.read_text(encoding="utf-8", errors="replace")
         except OSError:
