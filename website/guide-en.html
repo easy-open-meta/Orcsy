@@ -2854,7 +2854,25 @@ orcsy archive-project demo
 # Archive to a named target and include the runs/&lt;project&gt; ledger
 orcsy archive-project demo --target my-s3 --include-runs</code></pre>
 <p>Contents: <code>tasks/*.md</code> (including the <code>done/</code> archive) + <code>AGENT.md</code> + project memory documents (<code>ARCHITECTURE.md</code> / <code>PROJECT_NOTES.md</code> / <code>LONG_TERM_MEMORY.md</code>); <code>--include-runs</code> also includes the run ledger. The archive target and retention count are configured in the <code>archive</code> section of <code>config.yaml</code> (<code>enabled</code> / <code>target</code> / <code>include_runs</code> / <code>keep_last</code>), or under <strong>Settings → Data &amp; compliance → Backup &amp; archive</strong>. Archiving is one-way; to restore, download and copy the files back into <code>tasks/</code> and the project root memory documents (automatic re-import to be designed later).</p>
-<h3 id="114-move-to-another-computer">11.4 Move to another computer</h3>
+<h3 id="114-manual-rollback-after-a-failed-upgrade">11.4 Manual rollback after a failed upgrade</h3>
+<p>Windows release packages are currently <strong>unsigned</strong>. SHA256 checks download integrity, not publisher identity; a personal self-signed certificate does not remove public SmartScreen warnings. Download only from a release source you trust.</p>
+<ol type="1">
+<li>Stop Orcsy. Copy the <strong>entire data directory and every project directory</strong> to another safe location before changing the installation. <code>backup-config</code> contains only <code>config.yaml</code> and <code>sessions.json</code>, not tasks, skills, run logs or project repositories; automatic pre-upgrade backup is best-effort, so confirm the archive exists.</li>
+<li>Obtain the previous application package from the trusted release source and verify its checksum. Keep the newer installation and data snapshot separately; do not launch the old version against the only copy of newer data&mdash;an old version may reject the new <code>config_version</code>.</li>
+<li>Restore the matching pre-upgrade data/project snapshots, or use <code>orcsy restore-config &lt;archive&gt;</code> for configuration and sessions only after saving a full snapshot. Install the previous package, run <code>orcsy validate</code>, and confirm projects and tasks in the dashboard. If validation fails, stop and restore the saved snapshot rather than editing the only copy.</li>
+</ol>
+<h3 id="115-release-verification-and-support-policy">11.5 Release verification and support policy</h3>
+<p>The release workflow prepares artifacts and runs a prepublish smoke check. It validates every artifact's SHA256 sidecar, checks the CHANGELOG entry, extracts the Linux amd64 tarball, runs <code>python3 -m compileall</code>, and runs the packaged CLI with <code>--version</code>. It also checks the required files inside the Windows update and ARM64 archives.</p>
+<p>Before installing a package:</p>
+<ol type="1">
+<li>Download the package and its matching <code>.sha256</code> file from a release source you trust.</li>
+<li>Verify the SHA256 digest with the platform tool (<code>sha256sum</code> on Linux, <code>certutil -hashfile &lt;file&gt; SHA256</code> on Windows).</li>
+<li>Keep the package and digest together while testing installation and rollback.</li>
+<li>Record the Orcsy version, platform, package name, digest result, install result, and rollback result in the release checklist.</li>
+</ol>
+<p>Support follows the policy in <code>CHANGELOG.md</code>: only the newest 1.x minor release receives support, including its patch fixes. Older 1.x minors do not receive backports after a newer minor is released. 0.x releases have no backport commitment; upgrade to the current release line for fixes.</p>
+<p>The S4 production observation is a separate 4&ndash;8 week evidence period. A release checklist or smoke result is not evidence that S4 is complete.</p>
+<h3 id="116-move-to-another-computer">11.6 Move to another computer</h3>
 <ol type="1">
 <li>Install Orcsy on the new computer;</li>
 <li>Close the program;</li>

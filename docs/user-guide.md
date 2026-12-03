@@ -687,7 +687,7 @@ Chinese-label reference for the main UI (English name → label shown in the das
 | Restart | 重启 |
 | New project | 新建项目 |
 | Refresh | ↻ |
-| Theme | ☀ / ☾ |
+| Theme | ☀ / ☾ / ◐ |
 | Pending approvals | 🔔 待审批 |
 | Log out | 退出 |
 | Open / In progress / Done / Blocked / Cancelled | 待办 / 执行中 / 已完成 / 受阻 / 已取消 |

@@ -2379,7 +2379,25 @@ orcsy archive-project demo
 # 归档到指定存储目标，并附带 runs/&lt;项目&gt; 运行台账
 orcsy archive-project demo --target my-s3 --include-runs</code></pre>
 <p>归档内容：<code>tasks/*.md</code>（含 <code>done/</code> 归档）+ <code>AGENT.md</code> + 项目记忆文档（<code>ARCHITECTURE.md</code> / <code>PROJECT_NOTES.md</code> / <code>LONG_TERM_MEMORY.md</code>）；<code>--include-runs</code> 附带运行台账。归档目标与保留份数在 <code>config.yaml</code> 的 <code>archive</code> 节配置（<code>enabled</code> / <code>target</code> / <code>include_runs</code> / <code>keep_last</code>），也可在看板「设置 → 数据与合规 → 备份与归档」配置。归档是单向快照；恢复 = 手动下载后回灌 <code>tasks/</code> 与记忆文档（自动回灌后续再设计）。</p>
-<h3 id="114-迁移到另一台电脑">11.4 迁移到另一台电脑</h3>
+<h3 id="114-升级失败后的手动回退">11.4 升级失败后的手动回退</h3>
+<p>当前 Windows 发布包<strong>未签名</strong>。SHA256 只能检验下载文件是否完整，不能认证发布者；个人自签证书也不能消除公开下载时的 SmartScreen 提示。请只从你信任的发布源获取旧版本。</p>
+<ol type="1">
+<li>关闭 Orcsy，先把<strong>完整数据目录和每个项目目录</strong>复制到另一个安全位置。<code>backup-config</code> 只包含 <code>config.yaml</code> 与 <code>sessions.json</code>，不包含任务、技能库、运行台账和项目仓库；升级前自动备份为尽力而为，回退前请确认归档实际存在。</li>
+<li>从可信发布源获取上一版安装包并核对摘要。保留新版本的安装目录和数据快照，不要让旧版本直接读取唯一一份新数据；旧版可能拒绝新版 <code>config_version</code>。</li>
+<li>恢复对应的升级前数据/项目快照；若只恢复配置和会话，须先留好完整快照再运行 <code>orcsy restore-config &lt;归档&gt;</code>。安装上一版后运行 <code>orcsy validate</code>，再在看板确认项目和任务。验证失败时停止并恢复已保存的快照，不要直接修改唯一数据副本。</li>
+</ol>
+<h3 id="115-发布验证与支持政策">11.5 发布验证与支持政策</h3>
+<p>发布工作流会准备安装包并执行发布前 smoke 检查：验证每个附件的 SHA256 校验文件、检查 CHANGELOG 条目、解压 Linux amd64 tar.gz、运行 <code>python3 -m compileall</code>，再用打包内容执行 <code>--version</code>。它还会检查 Windows 更新包和 ARM64 压缩包中的必需文件。</p>
+<p>安装软件包前：</p>
+<ol type="1">
+<li>从你信任的发布源下载安装包及对应的 <code>.sha256</code> 文件。</li>
+<li>用平台工具核对摘要（Linux 使用 <code>sha256sum</code>，Windows 使用 <code>certutil -hashfile &lt;文件&gt; SHA256</code>）。</li>
+<li>测试安装与回退期间保留安装包和摘要文件的对应关系。</li>
+<li>在发布检查清单中记录 Orcsy 版本、平台、包名、摘要结果、安装结果和回退结果。</li>
+</ol>
+<p>支持政策以 <code>CHANGELOG.md</code> 为准：1.x 只支持最新的 minor 版本，包括该 minor 的 patch 修复。新的 minor 发布后，旧 minor 不再接收 backport。0.x 不承诺 backport；需要修复时请升级到当前发布线。</p>
+<p>S4 生产观察是独立的 4–8 周证据周期。发布检查清单或 smoke 结果不能证明 S4 已完成。</p>
+<h3 id="116-迁移到另一台电脑">11.6 迁移到另一台电脑</h3>
 <ol type="1">
 <li>在新电脑安装 Orcsy；</li>
 <li>关闭程序；</li>
