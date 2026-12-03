@@ -2105,6 +2105,19 @@ const profileModelOptions = computed(() => {
   }
   return Array.from(set).map(id => ({ label: id, value: id }))
 })
+// 预算单价表的模型名选项：聚合同样来源（当前配置用到的模型 + 在线拉取列表）；
+// 选择器另配 filterable + tag，不在列表里的模型名仍可直接手填
+const budgetPriceModelOptions = computed(() => {
+  const set = new Set<string>()
+  if (store.state?.llm?.model) set.add(store.state.llm.model)
+  for (const m of modelSpecs.value) if (m.id) set.add(m.id)
+  if (reviewDraft.model?.trim()) set.add(reviewDraft.model.trim())
+  for (const p of Object.values(profilesDraft.value || {})) {
+    if (p.llm?.model?.trim()) set.add(p.llm.model.trim())
+  }
+  for (const row of draft.budget_prices) if (row.model?.trim()) set.add(row.model.trim())
+  return Array.from(set).map(id => ({ label: id, value: id }))
+})
 // 选中模型的规格摘要（厂商风格单位显示，如「上下文 1M · 最大输出 32K」）
 const selectedSpec = computed(() =>
   modelSpecs.value.find(m => m.id.toLowerCase() === draft.model.trim().toLowerCase()))
@@ -2523,8 +2536,9 @@ const protocolOptions = computed(() => [
             <label style="margin-top:10px">{{ it('模型单价表（元/百万 tokens，配置后成本上限才生效）') }}</label>
             <div class="price-table">
               <div v-for="(row, i) in draft.budget_prices" :key="i" class="price-row">
-                <NInput v-model:value="row.model" size="small"
-                        :placeholder="it('模型名（如 deepseek-chat）')" />
+                <NSelect v-model:value="row.model" size="small" filterable tag clearable
+                         :options="budgetPriceModelOptions"
+                         :placeholder="it('模型名（可选择或手填）')" />
                 <NInputNumber v-model:value="row.prompt" size="small" :min="0" :max="1000000"
                               :placeholder="it('prompt')" />
                 <NInputNumber v-model:value="row.completion" size="small" :min="0" :max="1000000"

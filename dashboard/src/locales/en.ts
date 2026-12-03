@@ -410,7 +410,7 @@ export default {
   '解析失败': 'Parse failed',
   '成本只对配置了单价的模型计算（单价单位：元/百万 tokens，prompt 与 completion 分别填）。': 'Cost is only computed for models with a configured price (unit: CNY per million tokens; fill prompt and completion separately).',
   '模型单价表（元/百万 tokens，配置后成本上限才生效）': 'Model price table (CNY per million tokens; the cost cap only applies once prices are configured)',
-  '模型名（如 deepseek-chat）': 'Model name (e.g. deepseek-chat)',
+  '模型名（可选择或手填）': 'Model name (pick from the list or type your own)',
   '尚未配置单价：未配单价的模型只按 token 限额，不计算成本': 'No prices configured yet: models without a price are limited by tokens only; no cost is computed',
   '添加模型单价': 'Add model price',
   '单价表模型名重复：{p0}': 'Duplicate model name in the price table: {p0}',
