@@ -139,6 +139,8 @@ class ToolContext:
     team_roles: dict[str, dict] | None = None
     # 当前执行者的角色 ID（如 "pm" / "backend" / "frontend" / "qa"）
     current_role: str = ""
+    # 项目名（create_tasks/reassign_task 拆分/指派后回写项目群聊用；executor 注入）
+    project_name: str = ""
     # 本任务执行者是否产出代码（单兵/后端/前端/自定义=True；PM/QA=False）。
     # 由执行器显式传入（默认 True）——不能靠 current_role 推断：单兵模式
     # current_role 为空串，会被误判为 False 导致「连续只读熔断」失效。

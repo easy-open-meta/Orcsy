@@ -121,6 +121,21 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
 from . import __version__, git_service, masking, notify, settings_service, updater
 from . import skills as skills_lib
+from . import task_approval as task_approval_mod
+from .task_comments import (
+    MAX_BODY_CHARS,
+    append_comment,
+    comment_summary,
+    get_mention_runner,
+    mention_candidates,
+    parse_mentions,
+    read_comments,
+)
+from .project_chat import (
+    chat_summary,
+    post_message,
+    read_chat,
+)
 from .agent import ProjectAgent
 from .approvals import MUTATING_TOOLS, RISKY_TOOLS, get_manager
 from .quorum_approval import get_manager as get_quorum_manager
@@ -169,6 +184,9 @@ from .task_model import (
 )
 from .task_service import (
     TaskConflictError,
+)
+from .task_service import (
+    adopt_comments as _svc_adopt_comments,
 )
 from .task_service import (
     auto_task_id as _svc_auto_task_id,
@@ -246,8 +264,13 @@ _POST_AUDIT_ACTIONS = {
     "/api/project/discard": "project.discard",
     "/api/project/git-init": "project.git_init",
     "/api/project/issues-sync": "project.issues_sync",
+    "/api/project/chat": "project.chat",
     "/api/project/resume": "project.resume",
     "/api/approval": "approval.respond",
+    "/api/task/comments": "task.comment",
+    "/api/task/approval/request": "task.approval_request",
+    "/api/task/approval": "task.approval",
+    "/api/task/adopt-comments": "task.adopt_comments",
     "/api/skill": "skill.save",
     "/api/skill/remove": "skill.remove",
     "/api/skill/enabled": "skill.toggle",
@@ -801,6 +824,145 @@ class AppState:
         return {"ok": True,
                 "message": "已发送停止信号，任务将在当前工具调用边界中止并标记为已取消"}
 
+    # ---- 任务评论区（#11）与任务级人类审批门（#12） ----
+
+    @staticmethod
+    def _human_author(actor: str, actor_name: str = "") -> dict:
+        """评论/审批里的人类作者：会话用户记「用户」，API Key 记哈希前缀。"""
+        actor = str(actor or "")
+        if actor.startswith("api_key:"):
+            return {"type": "human", "id": actor, "name": f"API Key({actor[8:]})"}
+        return {"type": "human", "id": actor or "user", "name": actor_name or "用户"}
+
+    def _comment_target(self, project: str, task_id: str):
+        """评论/审批端点的公共定位：返回 (agent, task_id, task_path, Task)。
+
+        沿用 task_path 的 ID 合法性与路径越界校验；归档任务仍可 GET 回看评论，
+        发表评论由调用方按状态拒绝（add_task_comment）。
+        """
+        agent = self.agents.get(project)
+        if agent is None:
+            raise ValueError(f"未知项目：{project}")
+        _svc_task_path(self.agents, project, task_id)  # 仅做校验
+        found = task_approval_mod.find_task(self.agents, project, task_id)
+        if found is None:
+            raise ValueError(f"任务不存在：{task_id}")
+        path, task = found
+        return agent, task_id, path, task
+
+    def task_comments(self, params: dict) -> dict:
+        """任务评论列表 + 可 @ 成员 + 在途 @ 状态（任务弹窗打开/轮询时拉取）。"""
+        project = str(params.get("project") or "").strip()
+        task_id = str(params.get("id") or "").strip()
+        agent, task_id, _path, task = self._comment_target(project, task_id)
+        comments = read_comments(agent.tasks_dir, task_id)
+        runner = get_mention_runner()
+        inflight = runner.inflight_for(project, task_id) if runner is not None else []
+        approval = None
+        if not task.error and task.status == task_approval_mod.STATUS_AWAITING_APPROVAL:
+            approval = task_approval_mod.describe(agent.tasks_dir, task)
+            approval["project"] = project
+        return {
+            "ok": True, "comments": comments,
+            "members": mention_candidates(agent),
+            "inflight": inflight,
+            "approval": approval,
+            "status": task.status,
+            "requires_human_approval": task.requires_human_approval,
+            "task_approval_cfg": {
+                "enabled": self.config.task_approval.enabled,
+                "timeout_minutes": self.config.task_approval.timeout_minutes,
+                "timeout_action": self.config.task_approval.timeout_action,
+            },
+        }
+
+    def add_task_comment(self, data: dict, *, actor: str = "",
+                         actor_name: str = "") -> dict:
+        """发表一条人类评论；含 @成员 时入队征求只读意见。
+
+        未知成员整条拒绝（ValueError → 400），不静默丢弃。
+        """
+        project = str(data.get("project") or "").strip()
+        task_id = str(data.get("id") or "").strip()
+        body = str(data.get("body") or "").strip()
+        if not body:
+            raise ValueError("评论内容不能为空")
+        if len(body) > MAX_BODY_CHARS:
+            raise ValueError(f"评论过长（最多 {MAX_BODY_CHARS} 字符）")
+        reply_to = str(data.get("reply_to") or "").strip()
+        agent, task_id, path, task = self._comment_target(project, task_id)
+        if path.parent.name == "done" or task.status in ("done", "cancelled"):
+            # 与看板只读态一致：归档/终态任务只能回看，不能新发言（否则
+            # append_comment 会把新评论写到活跃 sidecar，与归档文件脑裂）
+            raise ValueError("已归档或已终态（done/cancelled）的任务只读回看，不能发表评论")
+        mentions = parse_mentions(body, mention_candidates(agent))
+        rec = append_comment(
+            agent.tasks_dir, task_id,
+            author=self._human_author(actor, actor_name), body=body,
+            mentions=mentions, reply_to=reply_to)
+        log.info("Web 评论 %s/%s（%d 字，@%d 人）", project, task_id, len(body), len(mentions))
+        if mentions:
+            runner = get_mention_runner()
+            if runner is not None:
+                runner.submit(project, task_id)
+        return {"ok": True, "comment": rec, "queued": mentions}
+
+    def project_chat(self, params: dict) -> dict:
+        """项目群聊消息列表 + 可 @ 成员 + 最后一条摘要（群聊页拉取）。"""
+        project = str(params.get("project") or "").strip()
+        agent = self.agents.get(project)
+        if agent is None:
+            raise ValueError(f"未知项目：{project}")
+        return {
+            "ok": True,
+            "messages": read_chat(agent.tasks_dir),
+            "members": mention_candidates(agent),
+            "last": chat_summary(agent.tasks_dir),
+        }
+
+    def project_chat_send(self, data: dict, *, actor: str = "",
+                          actor_name: str = "") -> dict:
+        """群聊发消息：解析 @ → 建任务 + 指派（业务实现在 project_chat）。"""
+        return post_message(
+            self.agents,
+            str(data.get("project") or "").strip(),
+            str(data.get("body") or "").strip(),
+            author=self._human_author(actor, actor_name))
+
+    def adopt_comments(self, data: dict) -> dict:
+        """把评论采纳进任务正文「补充需求」节（task_service.adopt_comments）。
+
+        评论区是讨论与依据、对执行器不可见；正文才是唯一真值。awaiting 任务
+        采纳即编辑（凭证作废、写回 open、重新触发审批），状态在返回体里回传。"""
+        return _svc_adopt_comments(self.agents, data)
+
+    def task_approval_request(self, data: dict, *, actor: str = "",
+                              actor_name: str = "") -> dict:
+        """人工对 open 任务发起审批（挂起等人决定）。"""
+        project = str(data.get("project") or "").strip()
+        task_id = str(data.get("id") or "").strip()
+        return task_approval_mod.request(
+            self.agents, project, task_id, actor=actor, actor_name=actor_name)
+
+    def task_approval_respond(self, data: dict, *, actor: str = "",
+                              actor_name: str = "") -> dict:
+        """同意/拒绝任务审批；意见必填；API Key 不允许代批（同风险审批规则）。"""
+        if str(actor or "").startswith("api_key:"):
+            raise ValueError("任务审批仅允许看板登录会话，API Key 不可代批")
+        approved = data.get("approved")
+        if not isinstance(approved, bool):
+            raise ValueError("approved 必须是布尔值")
+        project = str(data.get("project") or "").strip()
+        ids_raw = data.get("ids")
+        if ids_raw is None:
+            ids_raw = [data.get("id")]
+        if not isinstance(ids_raw, list) or not ids_raw:
+            raise ValueError("缺少任务 id")
+        ids = [str(x).strip() for x in ids_raw if str(x).strip()][:100]
+        return task_approval_mod.respond(
+            self.agents, project, ids, approved=approved,
+            comment=str(data.get("comment") or ""), actor=actor, actor_name=actor_name)
+
     # ---- 镜像源测速与应用 ----
 
     def mirror_test(self, data: dict) -> dict:
@@ -844,6 +1006,7 @@ class AppState:
             budget_today = {}
         bcfg = self.config.budget
         b_limit = int(bcfg.max_tokens_per_project_per_day or 0)
+        pending_task_approvals_all: list[dict] = []
         try:
             health = get_resilience_store().snapshot()
         except Exception:  # noqa: BLE001 — 熔断状态异常不影响看板
@@ -854,8 +1017,19 @@ class AppState:
                 return False
             day = budget_today.get(name) or {}
             return int(day.get("total_tokens") or 0) >= b_limit
+        # 分段计时：轮询慢时能直接定位是哪段（任务文件解析/git 探测/日志尾部…）
+        _t_all = time.monotonic()
+        _seg: dict[str, float] = {}
+        _seg_last = _t_all
+
+        def _mark(seg: str) -> None:
+            nonlocal _seg_last
+            now = time.monotonic()
+            _seg[seg] = _seg.get(seg, 0.0) + (now - _seg_last)
+            _seg_last = now
+
         for name, agent in self.agents.items():
-            p = agent.project
+            _mark("其他")
             open_tasks, errors = scan_tasks(agent.tasks_dir)
             all_statuses, done_ids = collect_task_statuses(agent.tasks_dir)
             archive_dir = agent.tasks_dir / "done"
@@ -869,16 +1043,30 @@ class AppState:
                         "id": t.id, "title": t.title,
                         "priority": t.priority, "status": t.status,
                     })
+            _mark(f"任务解析({name})")
+            p = agent.project
             # 所有文件（含 in_progress/blocked/cancelled），不只是 open
             all_tasks = []
+            pending_task_approvals: list[dict] = []
             if agent.tasks_dir.is_dir():
                 for f in sorted(agent.tasks_dir.glob("*.md")):
                     t = parse_task_file(f)
                     dep_info = None if t.error else evaluate_task_dependencies(t, all_statuses, done_ids)
-                    all_tasks.append(self._task_dict(t, dep_info))
+                    item = self._task_dict(t, dep_info)
+                    # 评论数徽标（轻量：只数行数，不解析正文）
+                    item["comment_count"] = comment_summary(agent.tasks_dir, t.id)["count"]
+                    all_tasks.append(item)
+                    # 任务级人工审批：挂起中的任务进顶栏「待审批」分区
+                    if (not t.error
+                            and t.status == task_approval_mod.STATUS_AWAITING_APPROVAL):
+                        entry = task_approval_mod.describe(agent.tasks_dir, t)
+                        entry["project"] = name
+                        pending_task_approvals.append(entry)
+            _mark(f"评论/依赖({name})")
             is_git = agent.executor.probe_git_repo()
             pending_git = (git_service.pending_changes(agent) if is_git
                            else {"is_git": False, "count": 0, "files": [], "repos": []})
+            _mark(f"git探测({name})")
             projects.append({
                 "name": name,
                 "path": str(p.path),
@@ -913,6 +1101,8 @@ class AppState:
                 "git_author_email": p.git_author_email,
                 "worktree_isolation_effective": resolve_worktree_isolation(self.config.git, p),
                 "pending_git_changes": pending_git,
+                # 项目群聊摘要（最后一条消息预览，看板卡片「群组化」用；轻量只读）
+                "chat": chat_summary(agent.tasks_dir),
                 "team": self._team_public(p.team),
                 "team_enabled": bool(p.team and p.team.enabled),
                 "team_members_effective": self._team_members_effective(p),
@@ -942,6 +1132,14 @@ class AppState:
                                  for t in errors],
                 "archived": archived[-30:],
             })
+            pending_task_approvals_all.extend(pending_task_approvals)
+        _mark("其他")
+        # 总耗时 ≥2s：输出分段明细（慢请求 WARNING 只有总时长，这里给分解）
+        total = time.monotonic() - _t_all
+        if total >= 2.0:
+            breakdown = "、".join(f"{k}={v * 1000:.0f}ms" for k, v in _seg.items()
+                                  if v >= 0.05)
+            log.warning("full_state 慢：%.0f ms（%s）", total * 1000, breakdown)
         return {
             "version": __version__,
             "config_path": str(self.config.source_path) if self.config.source_path else "",
@@ -1163,6 +1361,17 @@ class AppState:
                 for item in get_quorum_manager(
                     claims_state_dir(self.config)).pending()
             ],
+            # 任务级人类审批门（执行前）：配置 + 挂起中的任务
+            "task_approval_cfg": {
+                "enabled": self.config.task_approval.enabled,
+                "timeout_minutes": self.config.task_approval.timeout_minutes,
+                "timeout_action": self.config.task_approval.timeout_action,
+            },
+            "task_approvals": pending_task_approvals_all,
+            "task_comments_cfg": {
+                "enabled": self.config.task_comments.enabled,
+                "max_per_task_daily": self.config.task_comments.max_per_task_daily,
+            },
             # 命令白名单开关：全局生效 map + 默认白名单目录（逐命令 NSwitch 用）
             "commands_cfg": dict(self.config.commands.enabled),
             "commands_catalog": list(DEFAULT_ALLOWED_COMMANDS),
@@ -1362,12 +1571,16 @@ class AppState:
             "review_round": t.review_round,
             # 受阻原因：budget_exceeded / stale_lease
             "block_reason": t.block_reason,
+            # 受阻原因全文：Agent 给出的完整说明，看板卡片直接展示
+            "block_notes": t.block_notes,
             # 项目小组协同与 DAG 依赖字段
             "depends_on": list(t.depends_on),
             "parent_id": t.parent_id,
             "split_depth": t.split_depth,
             "qa_round": t.qa_round,
             "created_by": t.created_by,
+            # 执行前人工审批标注：true 必等 / false 必不等 / null 跟随全局开关
+            "requires_human_approval": t.requires_human_approval,
         }
         if dep_info is not None:
             out["dep_state"] = dep_info["dep_state"]
@@ -1440,6 +1653,22 @@ class AppState:
             limit = 50
         runs = get_run_store().list_runs(project or None, task_id, limit)
         return {"ok": True, "runs": runs}
+
+    def usage_role_entries(self, params: dict) -> dict:
+        """某角色的用量明细（看板角色行展开用）：与 summary 的角色聚合同源同口径。
+
+        不能复用 /api/runs：runlog 台账的 role 只有 ''/pm/backend/...，没有
+        review 这个值，按 review 过滤必然为空（历史 bug）。
+        """
+        role = str(params.get("role") or "").strip()
+        if not role:
+            raise ValueError("role 不能为空")
+        try:
+            limit = int(params.get("limit") or 30)
+        except (TypeError, ValueError):
+            limit = 30
+        return {"ok": True, "role": role,
+                "entries": get_usage_store().role_entries(role, limit)}
 
     def get_run(self, params: dict) -> dict:
         """单个 run 的 meta + 事件分页 + 工件清单。"""
@@ -1898,6 +2127,8 @@ class AppState:
         # 熔断阈值热生效；状态文件位置不变
         configure_resilience(new_cfg.resilience)
         init_resilience_store(new_cfg, force=True)
+        # 任务审批门：全局开关/超时策略热生效（与调度器 reload_config 同源配置）
+        task_approval_mod.configure(new_cfg.task_approval)
         # agents 覆盖全部项目（含停用的，便于看板展示与编辑）；
         # 调度器只留启用的（reload_config 已按 enabled 过滤）
         self.agents = self._build_agents(new_cfg)
@@ -2183,9 +2414,9 @@ class AppState:
         if not updater.can_apply():
             return  # 源码/Docker 运行不参与换名安装，不消费标记
         res = updater.read_update_result()
+        updater.clear_update_result()  # 新鲜与否都消费掉：过期残留不弹窗也不再残留
         if res is None:
             return
-        updater.clear_update_result()
         if res.get("ok"):
             updater.append_install_log(self.install_log, "上次升级成功，新版本已启动")
             return
@@ -2620,6 +2851,9 @@ class WebHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # noqa: A002 — 静默默认访问日志
         pass
 
+    # 慢请求计时在 _timed_dispatch（do_GET/do_POST 入口）：只计真正的处理段，
+    # keep-alive 空闲等待不算（否则轮询间隔 5s 会让每条请求都被记成"慢 5s"）
+
     def _cors_headers(self) -> list[tuple[str, str]]:
         """为支持第三方系统/跨域单页调用生成标准 CORS 响应头。"""
         origins = getattr(self.state.config.web, "cors_origins", None) or ["*"]
@@ -2762,6 +2996,17 @@ class WebHandler(BaseHTTPRequestHandler):
         detail: dict = {"status": status}
         if path in ("/api/config", "/api/task", "/api/project"):
             detail["keys"] = sorted(str(k) for k in body.keys())
+        elif path == "/api/task/comments":
+            # 只记元数据，不记评论正文（同审计日志「不记任务正文」约定）；
+            # mentions 是服务端解析结果，请求 body 里没有，不记录假数据
+            detail["chars"] = len(str(body.get("body") or ""))
+        elif path == "/api/project/chat":
+            # 群聊消息：只记元数据，不记正文（同评论口径）
+            detail["chars"] = len(str(body.get("body") or ""))
+        elif path == "/api/task/approval":
+            detail["decision"] = "approved" if body.get("approved") else "rejected"
+            detail["count"] = (len(body["ids"]) if isinstance(body.get("ids"), list)
+                               else 1)
         self._audit(action, target=self._audit_target(body),
                     result=result, detail=detail,
                     actor=getattr(self, "_audit_actor", None))
@@ -2834,7 +3079,32 @@ class WebHandler(BaseHTTPRequestHandler):
 
     # ---- 路由 ----
 
+    # 超过该耗时的请求记一条慢请求日志：长任务期间如果某处理路径变慢
+    # （锁竞争/大文件读/正则回溯），这里是唯一能留下证据的地方。
+    # 顺带记录活跃线程数——线程泄漏（每轮执行留挂线程）会推高它。
+    SLOW_REQUEST_MS = 2000
+
+    def _timed_dispatch(self, handler) -> None:  # noqa: ANN001
+        """只给真正的处理段计时。
+
+        不能包 handle_one_request：HTTP/1.1 keep-alive 下它会在 readline 上
+        阻塞等待同连接的下一条请求（轮询间隔 5s → 每条都被记成"慢 5s"，
+        空闲连接则等到 75s 超时——全部是等待不是处理，日志全是噪音）。"""
+        started = time.monotonic()
+        try:
+            handler()
+        finally:
+            dur_ms = round((time.monotonic() - started) * 1000)
+            if dur_ms >= self.SLOW_REQUEST_MS:
+                log.warning("慢请求 %s %s：%d ms（活跃线程 %d）",
+                            getattr(self, "command", "?"),
+                            getattr(self, "path", "?"),
+                            dur_ms, threading.active_count())
+
     def do_GET(self) -> None:  # noqa: N802
+        self._timed_dispatch(self._do_get)
+
+    def _do_get(self) -> None:
         path = urlparse(self.path).path
         # 鉴权守卫：SPA 壳（/、/index.html）、PWA 资源、连接向导与 /api/auth 放行，
         # 登录界面由页内接管
@@ -2889,6 +3159,11 @@ class WebHandler(BaseHTTPRequestHandler):
         elif path == "/api/state":
             self._json(self.state.full_state(
                 summary=self._query_params().get("summary") in ("1", "true")))
+        elif path == "/api/logs":
+            # 轻量日志尾部：移动端摘要轮询省略 log_tail（省流量），日志区展开期间
+            # 用本端点单独拉取（只回 60KB 日志，不带全量 state），实时性不打折
+            self._json({"ok": True, "log_tail": read_log_tail(
+                self.state.log_path or self.state.config.logging.file)})
         elif path == "/api/guide":
             try:
                 self._json(self.state.get_guide(self._query_params()))
@@ -2897,6 +3172,16 @@ class WebHandler(BaseHTTPRequestHandler):
         elif path == "/api/task":
             try:
                 self._json(self.state.get_task(self._query_params()))
+            except (ValueError, OSError) as e:
+                self._json({"ok": False, "message": str(e)}, 400)
+        elif path == "/api/task/comments":
+            try:
+                self._json(self.state.task_comments(self._query_params()))
+            except (ValueError, OSError) as e:
+                self._json({"ok": False, "message": str(e)}, 400)
+        elif path == "/api/project/chat":
+            try:
+                self._json(self.state.project_chat(self._query_params()))
             except (ValueError, OSError) as e:
                 self._json({"ok": False, "message": str(e)}, 400)
         elif path == "/api/skill":
@@ -2920,6 +3205,11 @@ class WebHandler(BaseHTTPRequestHandler):
         elif path == "/api/runs":
             try:
                 self._json(self.state.list_runs(self._query_params()))
+            except (ValueError, OSError) as e:
+                self._json({"ok": False, "message": str(e)}, 400)
+        elif path == "/api/usage/role":
+            try:
+                self._json(self.state.usage_role_entries(self._query_params()))
             except (ValueError, OSError) as e:
                 self._json({"ok": False, "message": str(e)}, 400)
         elif path == "/api/runs/detail":
@@ -3031,6 +3321,9 @@ class WebHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self) -> None:  # noqa: N802
+        self._timed_dispatch(self._do_post)
+
+    def _do_post(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
         body: dict = {}
         self._last_json_status = 200
@@ -3073,6 +3366,20 @@ class WebHandler(BaseHTTPRequestHandler):
                 self._json(self.state.clear_tasks(body))
             elif path == "/api/task/delete":
                 self._json(self.state.delete_task(body))
+            elif path == "/api/task/comments":
+                self._json(self.state.add_task_comment(
+                    body, actor=getattr(self, "_audit_actor", "")))
+            elif path == "/api/task/approval/request":
+                self._json(self.state.task_approval_request(
+                    body, actor=getattr(self, "_audit_actor", "")))
+            elif path == "/api/task/approval":
+                self._json(self.state.task_approval_respond(
+                    body, actor=getattr(self, "_audit_actor", "")))
+            elif path == "/api/task/adopt-comments":
+                self._json(self.state.adopt_comments(body))
+            elif path == "/api/project/chat":
+                self._json(self.state.project_chat_send(
+                    body, actor=getattr(self, "_audit_actor", "")))
             elif path == "/api/models":
                 try:
                     self._json(self.state.fetch_models(body))
@@ -3226,10 +3533,17 @@ class OrcsyHTTPServer(ThreadingHTTPServer):
             self._active_sockets.add(request)
         try:
             super().process_request(request, client_address)
-        except BaseException:
+        except Exception:
+            # 线程创建失败等资源性异常（长任务后期线程/句柄紧张时高发）：
+            # 放任上抛会让基类 serve_forever 的 accept 循环整个死亡——监听
+            # socket 还开着、TCP 握手照常完成，但永远没人取连接处理，浏览器
+            # 表现为 ERR_CONNECTION_TIMED_OUT（进程与托盘看着都"活着"）。
+            # 这里丢弃该连接、留证据、继续监听；BaseException 仍照常穿透。
             with self._active_lock:
                 self._active_sockets.discard(request)
-            raise
+            log.exception("为 %s 创建处理线程失败（资源紧张），已丢弃该连接",
+                          client_address)
+            self.shutdown_request(request)
 
     def shutdown_request(self, request):  # type: ignore[no-untyped-def]
         try:
@@ -3253,6 +3567,27 @@ class OrcsyHTTPServer(ThreadingHTTPServer):
             except OSError:
                 pass
         return len(sockets)
+
+    def serve_forever(self, poll_interval: float = 0.5) -> None:  # type: ignore[override]
+        """带自愈的 accept 循环。
+
+        基类 serve_forever 循环里任何一处异常（线程创建失败、selector 瞬时
+        抖动、service_actions 抛错）都会让 accept 循环整体退出：监听 socket
+        仍在，TCP 握手照常完成，但永远没人取连接——浏览器全部表现为
+        ERR_CONNECTION_TIMED_OUT，进程/托盘看着都"活着"，极难排查。长任务
+        跑几十上百轮命令后线程/句柄资源紧张，正是这类异常的高发期。
+        这里逐次吞掉 Exception 并短歇重试，让监听循环不因单条连接的意外
+        而死亡；shutdown()（托盘退出/收尾）仍正常返回，Ctrl+C 照常穿透。
+        """
+        while True:
+            try:
+                super().serve_forever(poll_interval)
+                return  # shutdown() 被调用 → 正常退出
+            except KeyboardInterrupt:
+                raise
+            except Exception:
+                log.exception("web accept 循环异常退出，1s 后自愈重启监听循环")
+                time.sleep(1.0)
 
     def server_close(self) -> None:
         try:

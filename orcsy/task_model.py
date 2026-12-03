@@ -37,7 +37,19 @@ _PRIORITY_RE = re.compile(r"^P(\d+)$", re.IGNORECASE)
 
 # 任务正文里的执行进度节：执行中每轮追加，进程意外退出后由启动恢复流程接力
 PROGRESS_HEADING = "## 执行进度"
+# 评论区采纳进正文的需求节：正文是执行器唯一输入，这里是「讨论 → 需求」的受控落点
+ADOPT_HEADING = "## 补充需求（评论区采纳）"
 _FRONTMATTER_SPLIT_RE = re.compile(r"\A---\n.*?\n---\n", re.DOTALL)
+
+# 任务状态域：awaiting_approval 是任务级人类审批门的挂起态（只由 task_approval
+# 模块写入；调度器不领取，等待期不建 worktree、不消耗 token）
+STATUS_AWAITING_APPROVAL = "awaiting_approval"
+VALID_STATUSES = ("open", "in_progress", "done", "blocked", "cancelled",
+                  STATUS_AWAITING_APPROVAL)
+
+# 任务 ID 合法形态：ID 直接拼进任务/评论文件路径，畸形 ID（../ 等）会逃出任务
+# 目录。task_service.task_path 与 task_approval 的审批端点共用这一份
+TASK_ID_RE = re.compile(r"[\w][\w\-. ]{0,80}")
 
 
 def priority_rank(priority: str) -> int:
@@ -80,12 +92,26 @@ class Task:
     review_no_tests: bool = False
     # 受阻原因（frontmatter block_reason）：budget_exceeded / stale_lease 等
     block_reason: str = ""
+    # 受阻原因全文（frontmatter block_notes）：block_reason 只是分类码，
+    # 这里存 Agent 给出的完整受阻说明（模型未按协议给结论、预算超限详情、
+    # LLM 错误等），供看板卡片直接展示——避免原因只藏在任务正文结果节里，
+    # 用户在卡片上只看到「受阻」却看不到为什么受阻
+    block_notes: str = ""
     # 项目小组协同与 DAG 依赖字段（均可选，老任务缺省取默认值）
     depends_on: list[str] = field(default_factory=list)  # 前置任务 ID 列表；全部进入 done/ 后才可领取
     parent_id: str = ""      # 所属父需求或触发当前 Bug 的 QA 任务 ID
     split_depth: int = 0     # 拆分深度（用户下发=0，PM 拆出=1），防 PM 递归无限拆分
     qa_round: int = 0        # QA 回归测试已执行轮数（防 Bug 修复死循环）
     created_by: str = ""     # 创建者标识（user / issue / pm / qa）
+    # 执行前是否需要人类审批（frontmatter requires_human_approval，三态）：
+    # True 必等、False 必不等、None 未标注 → 继承全局开关 task_approval.enabled。
+    # 判定逻辑在 task_approval.needs_approval，这里只承载原始标注
+    requires_human_approval: bool | None = None
+    # 审批批准凭证（frontmatter approval_granted）：值是审批决定评论的 ID。
+    # 人类同意后写入，让标注了 requires_human_approval 的任务被放行**一次**——
+    # 调度器领取时（标 in_progress）立即清除，下次再入队仍会重新触发审批。
+    # 没有它，「同意 → 回 open → 再次挂起」会变成永远放行不了的死循环
+    approval_granted: str = ""
 
     @property
     def rank(self) -> int:
@@ -166,6 +192,7 @@ def parse_task_file(path: Path) -> Task:
     resume_run = bool(meta.get("resume_run", False))
     review_no_tests = bool(meta.get("review_no_tests", False))
     block_reason = str(meta.get("block_reason") or "").strip()
+    block_notes = str(meta.get("block_notes") or "").strip()
 
     # 前置依赖任务 ID 列表：支持列表或逗号分隔字符串，去重保序
     depends_on: list[str] = []
@@ -200,11 +227,21 @@ def parse_task_file(path: Path) -> Task:
 
     created_by = str(meta.get("created_by") or "").strip()
 
+    # 三态审批标注：只认布尔（含 true/false 字符串），其余一律按未标注
+    rha_raw = meta.get("requires_human_approval")
+    if isinstance(rha_raw, bool):
+        requires_human_approval: bool | None = rha_raw
+    elif isinstance(rha_raw, str) and rha_raw.strip().lower() in ("true", "false"):
+        requires_human_approval = rha_raw.strip().lower() == "true"
+    else:
+        requires_human_approval = None
+    approval_granted = str(meta.get("approval_granted") or "").strip()
+
     if not title:
         return Task(id=task_id, path=path, error="缺少 frontmatter 中的 title 字段")
     if priority_rank(priority) > 4:
         return Task(id=task_id, path=path, title=title, error=f"priority 不合法：{priority}（应为 P0~P4）")
-    if status not in ("open", "in_progress", "done", "blocked", "cancelled"):
+    if status not in VALID_STATUSES:
         return Task(id=task_id, path=path, title=title, error=f"status 不合法：{status}")
     if not body.strip():
         return Task(id=task_id, path=path, title=title, error="任务正文为空，缺少描述")
@@ -225,11 +262,14 @@ def parse_task_file(path: Path) -> Task:
         resume_run=resume_run,
         review_no_tests=review_no_tests,
         block_reason=block_reason,
+        block_notes=block_notes,
         depends_on=depends_on,
         parent_id=parent_id,
         split_depth=split_depth,
         qa_round=qa_round,
         created_by=created_by,
+        requires_human_approval=requires_human_approval,
+        approval_granted=approval_granted,
     )
 
 
@@ -303,6 +343,43 @@ def append_progress(path: Path, entry: str, keep_last: int = 40) -> None:
         pass
 
 
+def append_body_section(path: Path, entry: str) -> bool:
+    """向任务正文追加一条「补充需求（评论区采纳）」条目（评论 → 执行输入的
+    受控通道，正文仍是唯一真值）。
+
+    正文已有该节则条目追加到节内（节结束于下一个 ## 标题）；否则在「## 执行进度」
+    系统节之前新建该节（无系统节则追加到正文末尾）——需求始终归在描述区，不混进
+    进度节。I/O 失败返回 False 不抛异常，由调用方转用户提示。
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    m = _FRONTMATTER_SPLIT_RE.match(text)
+    head, body = (m.group(0), text[m.end():]) if m else ("", text)
+    heading = ADOPT_HEADING
+    marker = f"\n{heading}\n"
+    idx = body.find(marker)
+    if idx >= 0:
+        start = idx + 1                              # 指向标题行首
+        rest_at = start + len(heading) + 1
+        nxt = re.search(r"\n## ", body[rest_at:])
+        end = rest_at + nxt.start() if nxt else len(body)
+        body = body[:end].rstrip("\n") + "\n\n" + entry + "\n" + body[end:]
+    else:
+        prog = body.find(f"\n{PROGRESS_HEADING}\n")
+        block = f"\n{heading}\n\n{entry}\n"
+        if prog >= 0:
+            body = body[:prog] + block + body[prog:]
+        else:
+            body = body.rstrip("\n") + "\n" + block
+    try:
+        path.write_text(head + body, encoding="utf-8")
+    except OSError:
+        return False
+    return True
+
+
 def _insert_frontmatter_field(text: str, head: str, rest_start: int,
                               line: str) -> str:
     """把一行字段插进已有 frontmatter 的收尾 --- 之前。
@@ -366,6 +443,22 @@ def set_task_file_block_reason(path: Path, reason: str) -> bool:
                                   str(reason or "").strip() or None)
 
 
+def set_task_file_block_notes(path: Path, notes: str) -> bool:
+    """写入/清除 frontmatter 的 block_notes（受阻原因全文）。
+
+    与 block_reason（分类码）配对：block_reason 决定统计聚合，block_notes
+    提供看板卡片直接展示的完整说明。空值 = 删除该行。
+    """
+    return _set_frontmatter_field(path, None, "block_notes",
+                                  str(notes or "").strip() or None)
+
+
+def set_task_file_approval_granted(path: Path, decision_id: str | None) -> bool:
+    """写入/清除 frontmatter 的审批批准凭证（None/空 = 删除该行）。"""
+    clean = str(decision_id or "").strip()
+    return _set_frontmatter_field(path, None, "approval_granted", clean or None)
+
+
 def increment_task_file_review_round(path: Path) -> int:
     """任务文件 frontmatter 的 review_round 加一并返回新值（审查 fail 落盘用）。
 
@@ -421,6 +514,9 @@ def archive_task_file(path: Path, tasks_dir: Path) -> Path | None:
         if target.exists():
             return None
         path.replace(target)
+        # 评论 sidecar 随任务归档（.comments/ → .comments/done/）
+        from .task_comments import move_comments
+        move_comments(tasks_dir, path.stem, archived=True)
         return target
     except OSError:
         return None
@@ -790,6 +886,7 @@ __all__ = [
     "scan_tasks",
     "set_task_file_assignee",
     "set_task_file_block_reason",
+    "set_task_file_block_notes",
     "set_task_file_dependencies",
     "set_task_file_order",
     "set_task_file_resume",

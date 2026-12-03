@@ -6,7 +6,7 @@ English | [简体中文](README.zh-CN.md)
 
 > Orcsy is an Agent task-orchestration system that plugs into any LLM API. Write tasks as Markdown, and a scheduler scans each managed project's `tasks/` directory, dispatching them by priority (P0 → P4) to that project's dedicated Agent. The Agent reads and writes real code and runs tests inside an isolated git worktree; on completion an **independent review gate** audits the work, changes land incrementally in the main working tree, and the **final commit is confirmed by a human** — a trusted unattended loop with idempotent dispatch, lease-based resume, budget/circuit-breaker guards and per-task run ledgers, all visible on the web dashboard.
 
-![version](https://img.shields.io/badge/version-0.36.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
+![version](https://img.shields.io/badge/version-0.37.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
 
 
 ```
@@ -240,9 +240,10 @@ One Markdown file per task, placed in the project's `tasks/` directory; the file
 ---
 title: Fix login page crash
 priority: P1        # P0 highest, P4 lowest; lower number runs first
-status: open        # open / in_progress / done / blocked / cancelled
+status: open        # open / in_progress / done / blocked / cancelled / awaiting_approval
 labels: [bug, login]
 assignee:           # empty = any Agent may claim it; a name restricts to that Agent
+requires_human_approval: true   # optional: a human must approve before this task runs
 ---
 
 ## Symptom
@@ -253,6 +254,8 @@ assignee:           # empty = any Agent may claim it; a name restricts to that A
 ```
 
 - Each round the system scans tasks with `status: open`, sorts them **by priority P0 → P4** and executes in order;
+- A task marked `requires_human_approval: true` (or any task, when the global *task approval gate* is on) is first parked as `awaiting_approval` — no worktree, no tokens — until you approve or reject it in the dashboard. Approval lets **one** execution through; requeueing asks again. Every task also has a comment thread where `@member` asks a team member for a read-only second opinion;
+- Every project is also a **group chat**: send a message to dispatch a task — `@one member` assigns it exclusively to that member, no `@` lets the PM break it down, `@several` asks each member for a read-only opinion, and `/进度 @member` reports that member's progress. The Projects page offers a chat-app layout (group list on the left, chat on the right) alongside the card grid;
 - Status is set to `in_progress` before execution; afterwards it is written back as `done` / `blocked` with an "Agent result" section (summary, commit, changed files, blocking reason); `done` tasks are archived to `tasks/done/`;
 - Format errors (missing title, invalid priority, etc.) are annotated as HTML comments at the top of the file, waiting for manual fixes.
 

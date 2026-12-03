@@ -45,6 +45,41 @@ def tool_finish(ctx: ToolContext, args: dict) -> str:
     raise FinishSignal(args)
 
 
+def _chat_author(ctx: ToolContext) -> dict:
+    """拆分/指派回写项目群聊时的作者：优先用当前成员显示名（如「项目经理 PM」）。"""
+    role_name = ""
+    if ctx.team_roles and ctx.current_role:
+        role_name = str(ctx.team_roles.get(ctx.current_role, {}).get("name") or ctx.current_role)
+    return {"type": "agent", "id": ctx.current_role or "agent",
+            "name": role_name or "项目 Agent"}
+
+
+def _notify_split_to_chat(ctx: ToolContext, task, prepared: list[dict]) -> None:
+    """PM 拆分后把子任务逐条回显到项目群聊（用户不只看到「已创建任务」）。"""
+    try:
+        from .project_chat import append_chat
+        lines = [f"已将任务「{task.title}」拆分为 {len(prepared)} 个子任务："]
+        for p in prepared:
+            a = f"（@{p.get('assignee')}）" if p.get("assignee") else ""
+            lines.append(f"- {p['stem']} {p['title']}{a}")
+        append_chat(Path(task.path).parent, ctx.project_name or "",
+                    author=_chat_author(ctx), body="\n".join(lines),
+                    mentions=[], kind="message")
+    except Exception as e:  # noqa: BLE001 — 群聊回显是旁路，失败不影响拆分
+        log.warning("拆分结果回写项目群聊失败（忽略）：%s", e)
+
+
+def _notify_reassign_to_chat(ctx: ToolContext, task, assignee: str, note: str) -> None:
+    """PM 直接指派（无需拆分）时回显到项目群聊。"""
+    try:
+        from .project_chat import append_chat
+        body = f"已将任务「{task.title}」直接指派给 @{assignee}" + (f"：{note}" if note else "")
+        append_chat(Path(task.path).parent, ctx.project_name or "",
+                    author=_chat_author(ctx), body=body, mentions=[assignee], kind="message")
+    except Exception as e:  # noqa: BLE001 — 群聊回显是旁路
+        log.warning("指派结果回写项目群聊失败（忽略）：%s", e)
+
+
 def tool_create_tasks(ctx: ToolContext, args: dict) -> str:
     """把当前任务拆分为若干子任务（写入本项目任务队列），并可选关闭当前任务。
 
@@ -127,6 +162,13 @@ def tool_create_tasks(ctx: ToolContext, args: dict) -> str:
         if isinstance(labels_raw, list):
             labels = [str(x).strip() for x in labels_raw if str(x).strip()]
 
+        # 执行前人工审批标注（三态）：True 必等、False 必不等、缺省继承全局开关
+        rha_raw = it.get("requires_human_approval")
+        if rha_raw is not None and not isinstance(rha_raw, bool):
+            return (f"错误：第 {idx + 1} 个子任务的 requires_human_approval "
+                    "必须是布尔值（true/false）或省略")
+        requires_human_approval: bool | None = rha_raw
+
         ext_deps_raw = it.get("depends_on")
         ext_deps: list[str] = []
         if isinstance(ext_deps_raw, list):
@@ -160,6 +202,7 @@ def tool_create_tasks(ctx: ToolContext, args: dict) -> str:
             "description": description,
             "assignee": assignee,
             "labels": labels,
+            "requires_human_approval": requires_human_approval,
             "ext_deps": ext_deps,
             "refs": refs,
         })
@@ -213,6 +256,9 @@ def tool_create_tasks(ctx: ToolContext, args: dict) -> str:
             fm.append("labels: [" + ", ".join(p["labels"]) + "]")
         if p["depends_on"]:
             fm.append("depends_on: [" + ", ".join(p["depends_on"]) + "]")
+        if p["requires_human_approval"] is not None:
+            fm.append(f"requires_human_approval: "
+                      f"{'true' if p['requires_human_approval'] else 'false'}")
         if ctx.team_roles is not None or parent_depth > 0:
             fm.append(f"parent_id: {task.id}")
             fm.append(f"split_depth: {parent_depth + 1}")
@@ -224,6 +270,8 @@ def tool_create_tasks(ctx: ToolContext, args: dict) -> str:
         (tasks_dir / f"{p['stem']}.md").write_text(
             "\n".join(fm) + "\n\n" + body + "\n", encoding="utf-8")
         created.append(p["stem"])
+
+    _notify_split_to_chat(ctx, task, prepared)
 
     lines = [f"已创建 {len(created)} 个子任务（status=open，按优先级与手动序领取）："
              + "、".join(created)]
@@ -408,6 +456,7 @@ def tool_reassign_task(ctx: ToolContext, args: dict) -> str:
         return "错误：写入任务指派字段失败"
 
     ctx.reassigned_to = assignee
+    _notify_reassign_to_chat(ctx, task, assignee, note)
     msg = f"👑 项目经理直接指派给 [{assignee}]" + (f"：{note}" if note else "")
     append_progress(Path(task.path), msg)
     log.info("reassign_task：%s -> %s", task.id, assignee)
@@ -510,6 +559,8 @@ TASK_TOOLS: dict[str, tuple[str, dict, object]] = {
                                                 "description": "依赖本批 tasks 数组内其他子任务的 0-based 下标（如 [0, 1] 表示依赖第 1、2 项）"},
                             "labels": {"type": "array", "items": {"type": "string"},
                                        "description": "任务标签列表（如 [\"backend\", \"api\"]）"},
+                            "requires_human_approval": {"type": "boolean",
+                                                        "description": "执行前是否需要人类审批：true 必等、false 不等、省略则跟随全局开关（高风险/不可逆或需求尚有争议的子任务建议填 true）"},
                         },
                         "required": ["title"],
                     },

@@ -33,6 +33,30 @@ def usage_store_path(config: object = None) -> Path:
     return Path(tempfile.gettempdir()) / "orcsy-usage.jsonl"
 
 
+# 审查记录的 outcome 只认这套结论词表（历史脏数据按「审查通过」归位）
+_REVIEW_VERDICTS = {"pass", "fail", "error", "skipped"}
+
+
+def entry_role_key(entry: dict) -> str:
+    """一条台账记录归属的角色桶：team_role 优先；无角色时审查进 review、执行进 solo。
+
+    「按 Agent 角色用量」的聚合行与展开明细都必须用这一个函数判桶，
+    否则会出现「行有数、展开为空」（runlog 台账里根本没有 review 这个 role 值）。
+    """
+    role_raw = str(entry.get("role") or "").strip()
+    if role_raw:
+        return role_raw
+    return "review" if entry.get("kind") == "review" else "solo"
+
+
+def entry_outcome(entry: dict) -> str:
+    """规范化后的 outcome：审查记录越界值归位为 pass，任务记录原样返回。"""
+    outcome = str(entry.get("outcome") or "")
+    if entry.get("kind") == "review" and outcome not in _REVIEW_VERDICTS:
+        return "pass"
+    return outcome
+
+
 class UsageStore:
     """一个进程一份；record 线程安全（调度线程写、Web 线程读）。"""
 
@@ -123,14 +147,7 @@ class UsageStore:
         # 历史脏数据兼容：某开发态曾把审查记录的 outcome 写成任务结果（done）。
         # 审查记录的 outcome 只认审查结论词表，越界的按「审查通过」归位，
         # 保证「最近任务记录」的 outcome 列永远是干净的两套词汇之一
-        _REVIEW_VERDICTS = {"pass", "fail", "error", "skipped"}
-        normalized: list[dict] = []
-        for e in entries:
-            if e.get("kind") == "review" and str(e.get("outcome") or "") \
-                    not in _REVIEW_VERDICTS:
-                e = {**e, "outcome": "pass"}
-            normalized.append(e)
-        entries = normalized
+        entries = [{**e, "outcome": entry_outcome(e)} for e in entries]
 
         def blank() -> dict:
             return {"tasks": 0, "turns": 0, "prompt_tokens": 0, "completion_tokens": 0}
@@ -153,10 +170,10 @@ class UsageStore:
             at = e.get("at") or ""
             if at > p.get("last_at", ""):
                 p["last_at"] = at
-            # 按角色聚合同步统计（review 记为 review，无角色记为 solo）
-            role_raw = str(e.get("role") or "").strip()
-            is_review = e.get("kind") == "review"
-            role_key = role_raw or ("review" if is_review else "solo")
+            # 按角色聚合：判桶统一走 entry_role_key（与展开明细同口径）——
+            # 有 team_role 的归该角色（含其触发的审查，review 记录的角色/成员
+            # 记的是被审查任务的执行者）；无角色时审查进 review、执行进 solo
+            role_key = entry_role_key(e)
             r = roles.setdefault(role_key, blank())
             r["tasks"] += 1
             r["turns"] += int(e.get("turns") or 0)
@@ -213,6 +230,39 @@ class UsageStore:
             # 不再把审查记录一刀切隐藏（审查结论解释了任务为何受阻/待审）
             "recent": list(reversed(entries[-20:])),
         }
+
+    def role_entries(self, role: str, limit: int = 30) -> list[dict]:
+        """按角色取明细记录（时间倒序），口径与 summary 的角色聚合完全一致。
+
+        看板「按 Agent 角色用量」展开行用它：角色行是聚合桶，明细必须来自
+        同一台账、同一 role_key 规则，否则会出现「行有数、展开为空」——
+        runlog 台账的 role 只有 ''/pm/backend/...，压根没有 review 这个值，
+        用 /api/runs 按 review 过滤必然为空（历史 bug）。
+        """
+        want = str(role or "").strip()
+        if not want:
+            return []
+        with self._lock:
+            entries = list(self._entries)
+        out: list[dict] = []
+        for e in reversed(entries):  # 新→旧
+            if entry_role_key(e) != want:
+                continue
+            out.append({
+                "at": e.get("at") or "",
+                "project": e.get("project") or "",
+                "task_id": e.get("task_id") or "",
+                "outcome": entry_outcome(e),
+                "kind": str(e.get("kind") or "task"),
+                "turns": int(e.get("turns") or 0),
+                "prompt_tokens": int(e.get("prompt_tokens") or 0),
+                "completion_tokens": int(e.get("completion_tokens") or 0),
+                "model": e.get("model") or "",
+                "agent_name": e.get("agent_name") or "",
+            })
+            if len(out) >= max(1, min(int(limit or 30), 500)):
+                break
+        return out
 
 
 # 进程级单例：executor（记录方）与 AppState（展示方）共用，

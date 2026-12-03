@@ -12,6 +12,7 @@ agent_profiles 各节的校验规则、api_key 三态语义、模型上限钳制
 
 from __future__ import annotations
 
+import ipaddress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -63,6 +64,8 @@ from .config import (
     parse_approval_providers,
     parse_approvers,
     parse_risk_approval_config,
+    parse_task_approval_config,
+    parse_task_comments_config,
     resolve_storage_target,
 )
 from .egress import validate_extra_hosts
@@ -169,11 +172,13 @@ def save_settings(state: AppState, data: dict) -> dict:
     # host/port 变更需重启生效，其余立即生效
     # auth_password 三态：键缺失=保持原值；空字符串=清除（关闭鉴权）；非空=设置新密码（密文存储）
     auth_password = state.config.web.auth_password
+    pwd_cleared = False  # 本次请求是否主动清空了密码（关鉴权）
     if "auth_password" in web:
         new_pwd = str(web.get("auth_password") or "").strip()
         if not new_pwd:
             if auth_password:
                 auth_password = ""
+                pwd_cleared = True
                 state._invalidate_sessions()
         elif not auth_password or not verify_password(new_pwd, auth_password):
             # 原本无密码：任何非空新值都是「首次设置」——verify_password 对空密文
@@ -220,6 +225,19 @@ def save_settings(state: AppState, data: dict) -> dict:
         public_url = str(web.get("public_url") or "").strip()
 
     cfg_host = str(web.get("host") or state.config.web.host)
+    # 用户主动清除页面密码（关鉴权）时自动关掉手机远程连接：非回环绑定
+    # （0.0.0.0 / 局域网 IP）下看板暴露在无鉴权状态，等同把机器交给同网段
+    # 任何人。有 api_keys 兜底（仍受 API Key 鉴权）时保留远程绑定；无凭据
+    # 则把 host 收回本机回环，并在返回消息里明确告知用户。
+    host_reset_note = ""
+    h = cfg_host.strip().lower()
+    try:
+        _is_loopback = h == "localhost" or ipaddress.ip_address(h).is_loopback
+    except ValueError:
+        _is_loopback = False  # 解析不了的主机名按非回环从严处理
+    if pwd_cleared and not auth_password and not api_keys and not _is_loopback:
+        host_reset_note = f"（已关闭手机远程连接：host 由 {h} 收回 127.0.0.1）"
+        cfg_host = "127.0.0.1"
     # 非回环绑定必须带登录密码或 API Key（M1）：host 与密码都已定案后校验，
     # 不合规抛 ValueError → 400 透传看板，配置不落盘
     validate_web_security(cfg_host, auth_password, context="看板保存的 web 配置", api_keys=api_keys)
@@ -420,6 +438,30 @@ def save_settings(state: AppState, data: dict) -> dict:
             system=bool(not_cfg.get("system", state.config.notify.system)),
         )
         notify.configure(state.config.notify)
+
+    # 任务审批门 / 评论区 @Agent：分块保存，缺省字段保持现值（非法值 400 透传看板）
+    if "task_approval" in data:
+        ta_raw = data.get("task_approval") or {}
+        if not isinstance(ta_raw, dict):
+            raise ValueError("task_approval 配置必须是字典（键值对）。")
+        cur = state.config.task_approval
+        state.config.task_approval = parse_task_approval_config({
+            "enabled": ta_raw.get("enabled", cur.enabled),
+            "timeout_minutes": ta_raw.get("timeout_minutes", cur.timeout_minutes),
+            "timeout_action": ta_raw.get("timeout_action", cur.timeout_action),
+        })
+    if "task_comments" in data:
+        tc_raw = data.get("task_comments") or {}
+        if not isinstance(tc_raw, dict):
+            raise ValueError("task_comments 配置必须是字典（键值对）。")
+        cur = state.config.task_comments
+        state.config.task_comments = parse_task_comments_config({
+            "enabled": tc_raw.get("enabled", cur.enabled),
+            "max_concurrent": tc_raw.get("max_concurrent", cur.max_concurrent),
+            "max_per_task": tc_raw.get("max_per_task", cur.max_per_task),
+            "max_per_task_daily": tc_raw.get("max_per_task_daily", cur.max_per_task_daily),
+            "max_turns": tc_raw.get("max_turns", cur.max_turns),
+        })
 
     # 数据脱敏：分块保存，只带 masking 的请求不触碰其它配置；自定义正则
     # 校验（条数/长度/可编译）400 透传看板
@@ -776,7 +818,7 @@ def save_settings(state: AppState, data: dict) -> dict:
     log.info("Web 保存配置：model=%s interval=%ss", state.config.llm.model, interval)
     note = f"（{'；'.join(clamped)}）" if clamped else ""
     return {"ok": True,
-            "message": f"配置已保存并生效（看板 host/port 变更下次启动生效）{note}"}
+            "message": f"配置已保存并生效（看板 host/port 变更下次启动生效）{host_reset_note}{note}"}
 
 
 __all__ = [

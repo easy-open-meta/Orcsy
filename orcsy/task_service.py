@@ -17,25 +17,42 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 
 from .logging_setup import get_logger
 from .session_bus import cleanup_if_finished
+from .task_comments import (
+    append_comment,
+    comment_summary,
+    delete_comments,
+    move_comments,
+    read_comments,
+)
 from .task_model import (
+    ADOPT_HEADING,
+    STATUS_AWAITING_APPROVAL,
+    TASK_ID_RE,
+    VALID_STATUSES,
     _next_requeue_seq,
     _set_frontmatter_field,
+    append_body_section,
     archive_task_file,
     detect_dependency_cycle,
     parse_task_file,
     priority_rank,
     read_dependency_overview,
+    set_task_file_approval_granted,
     set_task_file_order,
+    set_task_file_status,
 )
 
 log = get_logger("web")
 
-# 任务状态机（与 task_model.TaskStatus 同域：open → in_progress → done/blocked/cancelled）
-VALID_STATUS = ("open", "in_progress", "done", "blocked", "cancelled")
+# 任务状态机（与 task_model 同域：open → in_progress → done/blocked/cancelled，
+# 外加审批挂起态 awaiting_approval）。挂起态只能经 /api/task/approval 进入，
+# 通用状态接口不接受——保证每次挂起都有审批请求留痕
+VALID_STATUS = tuple(s for s in VALID_STATUSES if s != STATUS_AWAITING_APPROVAL)
 
 # 任务文件 frontmatter 识别（status 重写用）
 FRONTMATTER_RE = re.compile(r"^---\n(.*?)\n---\n", re.DOTALL)
@@ -68,11 +85,87 @@ def task_version_token(path: Path, status: str = "") -> str:
     return hashlib.md5(raw.encode("utf-8")).hexdigest()[:12]  # noqa: S324 — 非安全用途，仅快照比对
 
 
+# 评论区可采纳进正文的状态：都是「未在执行」的态。in_progress 拒绝——执行中
+# 改正文会撞租约指纹（stale_lease），执行器也读不到
+ADOPTABLE_STATUSES = ("open", STATUS_AWAITING_APPROVAL, "blocked")
+MAX_ADOPT_COMMENTS = 10
+
+
+def _adopt_now() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
+def adopt_comments(agents: dict, data: dict) -> dict:
+    """把评论采纳进任务正文「补充需求」节——「评论 → 执行输入」的唯一受控通道。
+
+    评论区对执行器不可见（讨论与依据），正文才是唯一真值；采纳后 Agent 下轮
+    执行即见。仅限未在执行的任务：awaiting_approval 采纳视为编辑——批准凭证
+    作废、写回 open，下一轮重新触发审批（改了就得再审）；in_progress / 终态 /
+    归档拒绝。采纳后在评论线程回一条系统说明，正文与线程互为对照。
+    """
+    project = str(data.get("project", ""))
+    task_id = str(data.get("id", "")).strip()
+    if not TASK_ID_RE.fullmatch(task_id):
+        raise ValueError(f"任务 ID 不合法：{task_id!r}（只允许字母数字_-. 和空格）")
+    agent = agents.get(project)
+    if agent is None:
+        raise ValueError(f"未知项目：{project}")
+    ids_raw = data.get("comment_ids")
+    if not isinstance(ids_raw, list) or not [x for x in ids_raw if str(x).strip()]:
+        raise ValueError("缺少 comment_ids")
+    ids = [str(x).strip() for x in ids_raw if str(x).strip()][:MAX_ADOPT_COMMENTS]
+    path = task_path(agents, project, task_id)
+    if not path.is_file():
+        raise ValueError(f"任务不存在：{task_id}")
+    task = parse_task_file(path)
+    if task.error:
+        raise ValueError(f"任务文件无法解析：{task.error}")
+    if task.status not in ADOPTABLE_STATUSES:
+        raise ValueError(f"任务当前状态（{task.status}）不可采纳：执行中请先强制停止，"
+                         "已归档/终态任务只读回看")
+    comments = {str(c["id"]): c for c in read_comments(agent.tasks_dir, task_id)}
+    missing = [i for i in ids if i not in comments]
+    if missing:
+        raise ValueError(f"评论不存在：{', '.join(missing[:3])}")
+    adopted: list[str] = []
+    blocks: list[str] = []
+    for cid in ids:
+        c = comments[cid]
+        body = str(c.get("body") or "").strip()
+        if not body:
+            continue
+        a = c.get("author") or {}
+        who = str(a.get("name") or a.get("id") or "用户")
+        quoted = "\n".join("> " + ln for ln in body.splitlines())
+        blocks.append(f"- {_adopt_now()} 采纳自评论 {cid}（{who}）：\n\n{quoted}")
+        adopted.append(cid)
+    if not adopted:
+        raise ValueError("所选评论没有可采纳的正文")
+    if not append_body_section(path, "\n\n".join(blocks)):
+        raise ValueError("任务文件写入失败，未采纳")
+    was_awaiting = task.status == STATUS_AWAITING_APPROVAL
+    if was_awaiting:
+        # 采纳即编辑：批准凭证作废、写回 open——下一轮按标注重新触发审批
+        set_task_file_approval_granted(path, None)
+        set_task_file_status(path, "open")
+    append_comment(
+        agent.tasks_dir, task_id,
+        author={"type": "system", "id": "system", "name": "系统"},
+        body=(f"已采纳 {len(adopted)} 条评论进任务正文「{ADOPT_HEADING.lstrip('# ')}」节"
+              f"（{'、'.join(adopted)}）。"
+              + (" 任务回到待办，将重新触发审批。" if was_awaiting else "")),
+        reply_to=adopted[0], kind="mention_status")
+    log.info("Web 采纳评论 %s/%s（%d 条，原状态 %s）",
+             project, task_id, len(adopted), task.status)
+    return {"ok": True, "adopted": adopted,
+            "status": "open" if was_awaiting else task.status}
+
+
 def task_path(agents: dict, project: str, task_id: str) -> Path:
     agent = agents.get(project)
     if agent is None:
         raise ValueError(f"未知项目：{project}")
-    if not re.fullmatch(r"[\w][\w\-. ]{0,80}", task_id):
+    if not TASK_ID_RE.fullmatch(task_id):
         raise ValueError(f"任务 ID 不合法：{task_id!r}（只允许字母数字_-. 和空格）")
     path = (agent.tasks_dir / f"{task_id}.md").resolve()
     if agent.tasks_dir.resolve() not in path.parents:
@@ -129,6 +222,25 @@ def create_or_update_task(agents: dict, data: dict) -> dict:
     review_no_tests = bool(
         data.get("review_no_tests",
                  old.review_no_tests if old is not None else False))
+    # 执行前人工审批（三态）：请求带 requires_human_approval 键则以请求为准
+    # （null/缺省形态 = 清除标注，继承全局开关），否则沿用原值
+    if "requires_human_approval" in data:
+        rha_raw = data.get("requires_human_approval")
+        if rha_raw is None or rha_raw == "":
+            requires_human_approval = None
+        elif isinstance(rha_raw, bool):
+            requires_human_approval = rha_raw
+        else:
+            raise ValueError("requires_human_approval 必须是布尔值或 null（跟随全局）")
+    else:
+        requires_human_approval = (old.requires_human_approval
+                                   if old is not None else None)
+    # 等待审批（awaiting_approval）的任务若被编辑保存会写回 open：下一轮扫描按
+    # 标注重新触发审批，不会绕过审批门
+    #
+    # 批准凭证（approval_granted）刻意不在这里保留：看板编辑会改写任务内容，
+    # 人类的同意针对的是改之前的内容——编辑后凭证随整体重写 frontmatter 消失，
+    # 任务回到 open 后重新触发审批。改了就得再审，这是有意的安全行为
 
     # 前置依赖：请求带 depends_on 键则以请求为准（空列表=清除），否则沿用原值
     if "depends_on" in data:
@@ -184,6 +296,9 @@ def create_or_update_task(agents: dict, data: dict) -> dict:
         fm.append("depends_on: [" + ", ".join(depends_on) + "]")
     if review_no_tests:
         fm.append("review_no_tests: true")
+    if requires_human_approval is not None:
+        fm.append(f"requires_human_approval: "
+                  f"{'true' if requires_human_approval else 'false'}")
     if old is not None:
         if old.parent_id:
             fm.append(f"parent_id: {old.parent_id}")
@@ -278,6 +393,8 @@ def set_task_status(agents: dict, data: dict) -> dict:
     project = str(data.get("project", ""))
     task_id = str(data.get("id", ""))
     status = str(data.get("status", "")).strip().lower()
+    if status == STATUS_AWAITING_APPROVAL:
+        raise ValueError("awaiting_approval 只能经审批接口（/api/task/approval/request）进入")
     if status not in VALID_STATUS:
         raise ValueError(f"状态不合法：{status}")
     agent = agents.get(project)
@@ -307,12 +424,13 @@ def set_task_status(agents: dict, data: dict) -> dict:
                                str(_next_requeue_seq(path.parent)))
     else:
         _set_frontmatter_field(path, None, "requeue_seq", None)
-    # 手工重开已归档任务：回迁到 tasks/ 根目录重新参与调度
+    # 手工重开已归档任务：回迁到 tasks/ 根目录重新参与调度（评论一并回迁）
     if status == "open" and path.parent.name == "done":
         restored = path.parent.parent / path.name
         try:
             path.replace(restored)
             path = restored
+            move_comments(agent.tasks_dir, task_id, archived=False)
             log.info("Web 重新入队已归档任务 %s/%s，回迁到 %s", project, task_id, restored)
         except OSError as e:
             log.warning("回迁任务 %s/%s 失败（留在 done/）：%s", project, task_id, e)
@@ -343,6 +461,7 @@ def delete_task(agents: dict, data: dict) -> dict:
         raise ValueError(f"任务不存在：{task_id}")
     t = parse_task_file(path)
     path.unlink()
+    delete_comments(path.parent, task_id)
     try:  # 删除后批次可能已无未完成任务：回收共享剪贴板
         agent = agents.get(project)
         if agent is not None and getattr(agent, "claims", None) is not None:
@@ -373,6 +492,7 @@ def delete_tasks_batch(agents: dict, data: dict) -> dict:
                 failed.append(task_id)
                 continue
             path.unlink()
+            delete_comments(agent.tasks_dir, task_id)
             deleted += 1
         except (ValueError, OSError) as e:
             failed.append(f"{task_id}（{e}）")
@@ -396,6 +516,7 @@ def clear_tasks(agents: dict, data: dict) -> dict:
     for path in files:
         try:
             path.unlink()
+            delete_comments(tasks_dir, path.stem)
             cleared += 1
         except OSError as e:
             log.warning("清空任务：删除 %s 失败（%s）", path, e)
@@ -437,6 +558,9 @@ def get_task(agents: dict, params: dict) -> dict:
             "dep_tasks": read_dependency_overview(agent.tasks_dir, t.depends_on),
             "parent_id": t.parent_id,
             "qa_round": t.qa_round,
+            # 执行前人工审批标注（null = 未标注，跟随全局开关）
+            "requires_human_approval": t.requires_human_approval,
+            "comments": comment_summary(agent.tasks_dir, t.id),
             "description": t.description, "archived": archived,
             # 版本快照：编辑保存时回传 base_version 触发乐观锁比对
             "version_token": task_version_token(path, t.status)}

@@ -238,9 +238,10 @@ Agent 干活时会读工作区文件、执行命令——里面的 API 密钥、
 ---
 title: 修复登录页崩溃
 priority: P1        # P0 最高，P4 最低；数字越小越先做
-status: open        # open / in_progress / done / blocked / cancelled
+status: open        # open / in_progress / done / blocked / cancelled / awaiting_approval
 labels: [bug, login]
 assignee:           # 留空任意 Agent 可领；填写 Agent 名则只有该 Agent 处理
+requires_human_approval: true   # 可选：执行前必须人工同意
 ---
 
 ## 现象
@@ -251,6 +252,8 @@ assignee:           # 留空任意 Agent 可领；填写 Agent 名则只有该 A
 ```
 
 - 系统每轮扫描 `status: open` 的任务，**按 P0 → P4 优先级排序**后依次执行；
+- 标注了 `requires_human_approval: true` 的任务（或全局「任务审批门」打开时的所有未标注任务）会先挂起为 `awaiting_approval`——不建 worktree、不花 token——等你在看板同意或拒绝；同意只放行**一次**执行，重新入队会再次审批。每个任务还有评论区，`@成员` 可让其只读查看后给出意见；
+- 每个项目还是一个**群组聊天**：发消息就能派发任务——`@单个成员` 定向指派（只有它能接取），不 `@` 走 PM 拆单，`@多个成员` 逐个征求只读意见，`/进度 @成员` 查询该成员进度。项目页支持「卡片 / 聊天」两种展示方式（聊天式 = 左群组列表 + 右聊天窗，像聊天软件）；
 - 执行前状态置为 `in_progress`，结束后回写 `done` / `blocked` 并附「Agent 处理结果」小节（摘要、提交号、变更文件、受阻原因）；`done` 的任务自动归档到 `tasks/done/`；
 - 文件格式错误（缺 title、priority 非法等）会以 HTML 注释形式标注在文件头，等人工修复。
 

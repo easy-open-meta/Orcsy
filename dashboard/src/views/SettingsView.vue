@@ -835,6 +835,28 @@ const gitAuthorEmail = shallowRef('')
 // ---- 任务结束提醒草稿（完成/受阻时提示音 + 系统通知；cancelled 不提醒） ----
 const notifyDraft = reactive({ sound: true, system: true })
 const notifySaving = shallowRef(false)
+// ---- 任务审批门草稿（执行前人工审批，roadmap #12）：全局开关 + 超时策略 ----
+// 分块保存：只带 task_approval 的请求不触碰其它配置
+const approvalDraft = reactive({ enabled: false, timeout_minutes: 0, timeout_action: 'block' as 'block' | 'reject' | 'remind' })
+const approvalSaving = shallowRef(false)
+const timeoutActionOptions = computed(() => [
+  { label: it('转受阻（等人工重新入队）'), value: 'block' },
+  { label: it('视为拒绝'), value: 'reject' },
+  { label: it('仅提醒一次，继续等待'), value: 'remind' },
+])
+async function saveTaskApproval(): Promise<void> {
+  approvalSaving.value = true
+  try {
+    await api.config({ task_approval: {
+      enabled: approvalDraft.enabled,
+      timeout_minutes: approvalDraft.timeout_minutes,
+      timeout_action: approvalDraft.timeout_action,
+    } })
+    message()?.(it('已保存并生效（下个调度周期起按新设置挂起待审批任务）'))
+  } catch (e: any) { message()?.(e.message, 'error') }
+  finally { approvalSaving.value = false }
+  void import('../store').then(m => m.refresh(true))
+}
 // ---- 数据脱敏草稿：开关两枚 + 自定义正则（每行一条） ----
 const maskingDraft = reactive({ enabled: true, enhanced_rules: false, patternsText: '' })
 const maskingSaving = shallowRef(false)
@@ -918,6 +940,9 @@ watch(() => store.state, (s) => {
   subagentDraft.adaptive = s.subagent_cfg?.adaptive ?? true
   notifyDraft.sound = s.notify_cfg?.sound ?? true
   notifyDraft.system = s.notify_cfg?.system ?? true
+  approvalDraft.enabled = s.task_approval_cfg?.enabled ?? false
+  approvalDraft.timeout_minutes = s.task_approval_cfg?.timeout_minutes ?? 0
+  approvalDraft.timeout_action = s.task_approval_cfg?.timeout_action ?? 'block'
   maskingDraft.enabled = s.masking_cfg?.enabled ?? true
   maskingDraft.enhanced_rules = s.masking_cfg?.enhanced_rules ?? false
   maskingDraft.patternsText = (s.masking_cfg?.custom_patterns ?? []).join('\n')
@@ -990,10 +1015,13 @@ watch(() => store.state, (s) => {
   const _st: Record<string, any> = (s as any).storage_targets || {}
   targetsDraft.value = Object.entries(_st).map(([name, t]: [string, any]) => ({
     name, type: t.type || 'local', dir: t.dir || '', url: t.url || '',
-    username: t.username || '', password: t.password_masked || '',
+    username: t.username || '',
+    // 密钥只回掩码：输入框留空 = 保持不变；掩码仅作「已配置」提示（与 api_key 同规则）
+    password: '', password_masked: t.password_masked || '',
     endpoint: t.endpoint || '', bucket: t.bucket || '', region: t.region || '',
-    access_key: t.access_key_masked || '', secret_key: t.secret_key_masked || '',
-    session_token: t.session_token_masked || '',
+    access_key: '', access_key_masked: t.access_key_masked || '',
+    secret_key: '', secret_key_masked: t.secret_key_masked || '',
+    session_token: '', session_token_masked: t.session_token_masked || '',
   }))
   syncProfilesDraft(s.agent_profiles)
 })
@@ -1390,9 +1418,14 @@ async function saveAuthPwd(): Promise<void> {
     return
   }
   try {
-    await api.config({ web: { auth_password: authPwdClear.value ? '' : authPwd.value } })
-    if (authPwdClear.value) message()?.(it('已保存：看板密码保护已关闭'), 'success')
-    else message()?.(it('已保存：登录密码已更新，旧会话已失效，请重新登录'), 'success')
+    const r = await api.config({ web: { auth_password: authPwdClear.value ? '' : authPwd.value } })
+    // 后端可能在清除密码时自动收回非回环绑定（关闭手机远程连接），返回消息里带说明
+    const note = (r as { message?: string })?.message || ''
+    if (authPwdClear.value) {
+      message()?.(note || it('已保存：看板密码保护已关闭'), 'success')
+    } else {
+      message()?.(note || it('已保存：登录密码已更新，旧会话已失效，请重新登录'), 'success')
+    }
     authPwd.value = ''
     authPwdTouched.value = false
     authPwdClear.value = false
@@ -2247,6 +2280,25 @@ const protocolOptions = computed(() => [
           <NInputNumber v-model:value="draft.max_total_mb" :min="0" :max="100000" /></div>
       </div>
       <div class="sfoot"><NButton type="primary" @click="saveSched">{{ it('保存调度配置') }}</NButton></div>
+          </NCard>
+          <!-- 任务级人类审批门：任务执行前挂起等人同意。默认关闭，行为与从前完全一致 -->
+          <NCard size="small" class="scard">
+            <template #header><i class="ms">rule</i> {{ it('任务审批门') }}</template>
+      <label class="checkline">
+        <NSwitch v-model:value="approvalDraft.enabled" />
+        {{ it('未标注的任务执行前也需要人工审批') }}
+        <span class="hint">{{ it('任务文件里标注了 requires_human_approval 的以任务为准：true 必等、false 不等；只有未标注的任务才跟随这个开关。') }}</span>
+      </label>
+      <div class="frow">
+        <div class="f1"><label>{{ it('审批超时（分钟，0 为一直等待）') }}</label>
+          <NInputNumber v-model:value="approvalDraft.timeout_minutes" :min="0" :max="10080" /></div>
+        <div class="f1"><label>{{ it('超时后') }}</label>
+          <NSelect v-model:value="approvalDraft.timeout_action" :options="timeoutActionOptions" /></div>
+      </div>
+      <div class="hint">
+        {{ it('等待审批的任务不建 worktree、不消耗 token；同意后放行一次执行，拒绝转受阻。重新入队（返工/受阻重开）会再次触发审批。与合入前风险审批相互独立。') }}
+      </div>
+      <div class="sfoot"><NButton type="primary" :loading="approvalSaving" @click="saveTaskApproval">{{ it('保存审批门设置') }}</NButton></div>
           </NCard>
         </div>
         <div v-if="settingsSection === 'notify'">
@@ -3189,7 +3241,8 @@ const protocolOptions = computed(() => [
                 <div class="f1"><label>{{ it('用户名（留空 = 匿名）') }}</label>
                   <NInput v-model:value="t.username" /></div>
                 <div class="f1"><label>{{ it('密码（留空 = 保持不变）') }}</label>
-                  <NInput v-model:value="t.password" type="password" show-password-on="click" /></div>
+                  <NInput v-model:value="t.password" type="password" show-password-on="click"
+                          :placeholder="t.password_masked ? tFmt('已配置：{p0}（留空保持不变）', { p0: t.password_masked }) : ''" /></div>
               </div>
               <template v-else>
                 <div class="frow">
@@ -3202,11 +3255,14 @@ const protocolOptions = computed(() => [
                 </div>
                 <div class="frow">
                   <div class="f1"><label>{{ it('Access Key（留空 = 保持不变）') }}</label>
-                    <NInput v-model:value="t.access_key" /></div>
+                    <NInput v-model:value="t.access_key"
+                            :placeholder="t.access_key_masked ? tFmt('已配置：{p0}（留空保持不变）', { p0: t.access_key_masked }) : ''" /></div>
                   <div class="f1"><label>{{ it('Secret Key（留空 = 保持不变）') }}</label>
-                    <NInput v-model:value="t.secret_key" type="password" show-password-on="click" /></div>
+                    <NInput v-model:value="t.secret_key" type="password" show-password-on="click"
+                            :placeholder="t.secret_key_masked ? tFmt('已配置：{p0}（留空保持不变）', { p0: t.secret_key_masked }) : ''" /></div>
                   <div class="f1"><label>{{ it('Session Token（可选）') }}</label>
-                    <NInput v-model:value="t.session_token" /></div>
+                    <NInput v-model:value="t.session_token"
+                            :placeholder="t.session_token_masked ? tFmt('已配置：{p0}（留空保持不变）', { p0: t.session_token_masked }) : ''" /></div>
                 </div>
               </template>
             </div>

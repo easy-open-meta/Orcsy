@@ -141,6 +141,18 @@ update:
   token: ""                    # 私有仓库的私人令牌；公开仓库可留空
   auto_check: true             # 启动后自动检查一次更新
 
+task_approval:                 # 任务审批门：任务执行前挂起等人在看板同意/拒绝（默认关闭）
+  enabled: false               # 未标注的任务是否也需要审批；任务文件里 requires_human_approval: true/false 优先于此开关
+  timeout_minutes: 0           # 审批超时（分钟）；0 = 一直等待
+  timeout_action: block        # 超时后：block 转受阻 / reject 视为拒绝 / remind 仅提醒一次继续等待
+
+task_comments:                 # 任务评论区：评论里 @成员 触发只读 Agent 给意见（仅建议，不改任务状态）
+  enabled: true
+  max_concurrent: 2            # 全部任务合计同时在跑的 @Agent 运行数
+  max_per_task: 1              # 单个任务同时在跑的 @Agent 运行数
+  max_per_task_daily: 20       # 单个任务每天最多 @ 次数
+  max_turns: 8                 # 单次 @Agent 只读探索的轮数上限
+
 notify:
   sound: true                  # 任务结束提示音：完成/受阻时播程序内置提示音（cancelled 不提醒）
   system: true                 # 系统通知：完成/受阻时弹托盘气泡（看板没开也能收到；--no-tray 启动则无渠道）

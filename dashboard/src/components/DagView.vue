@@ -18,6 +18,7 @@ const ST_COLOR: Record<string, string> = {
   blocked: '#e05a4e',
   done: '#39ad5a',
   cancelled: '#9aa3b2',
+  awaiting_approval: '#c08a2e',
 }
 const ST_TEXT: Record<string, string> = {
   open: '待办',
@@ -25,6 +26,7 @@ const ST_TEXT: Record<string, string> = {
   blocked: '受阻',
   done: '已完成',
   cancelled: '已取消',
+  awaiting_approval: '待审批',
 }
 
 const layout = computed(() => {
@@ -73,8 +75,26 @@ const layout = computed(() => {
   return { nodes, edges, w, h }
 })
 
-function trunc(s: string, n: number): string {
-  return s.length > n ? s.slice(0, n - 1) + '…' : s
+// 估算渲染宽度（CJK/全角 ≈ 1em，ASCII ≈ 0.6em）：DAG 节点文字按宽度截断。
+// 旧实现按字符数截断（标题 24 字 / ID 26 字），长中文标题在 12px 字号下宽约
+// 288px，远超 168px 节点宽——文字溢出节点、与相邻节点文字重叠
+function textWidth(s: string, fontSize: number): number {
+  let w = 0
+  for (const ch of s) w += ch.charCodeAt(0) > 0x2e7f ? fontSize : fontSize * 0.6
+  return w
+}
+
+function truncToWidth(s: string, maxW: number, fontSize: number): string {
+  if (textWidth(s, fontSize) <= maxW) return s
+  let out = ''
+  let w = 0
+  for (const ch of s) {
+    const cw = ch.charCodeAt(0) > 0x2e7f ? fontSize : fontSize * 0.6
+    if (w + cw > maxW - fontSize) return out + '…'
+    out += ch
+    w += cw
+  }
+  return out
 }
 </script>
 
@@ -93,8 +113,8 @@ function trunc(s: string, n: number): string {
         <rect :x="n.x" :y="n.y" :width="NODE_W" :height="NODE_H" rx="8"
               :fill="ST_COLOR[n.t.status] || '#888'" fill-opacity="0.14"
               :stroke="ST_COLOR[n.t.status] || '#888'" stroke-width="1.4" />
-        <text :x="n.x + 10" :y="n.y + 17" class="dag-node-title">{{ trunc(n.t.title, 24) }}</text>
-        <text :x="n.x + 10" :y="n.y + 32" class="dag-node-meta">{{ n.t.id.slice(0, 26) }} · {{ ST_TEXT[n.t.status] || n.t.status }}</text>
+        <text :x="n.x + 10" :y="n.y + 17" class="dag-node-title">{{ truncToWidth(n.t.title, NODE_W - 18, 12) }}</text>
+        <text :x="n.x + 10" :y="n.y + 32" class="dag-node-meta">{{ truncToWidth(n.t.id + ' · ' + (ST_TEXT[n.t.status] || n.t.status), NODE_W - 18, 10) }}</text>
       </g>
     </svg>
     <div class="dag-empty" v-if="!layout.nodes.length">{{ '暂无任务节点' }}</div>

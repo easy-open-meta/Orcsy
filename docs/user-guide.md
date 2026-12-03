@@ -4,7 +4,7 @@ English | [简体中文](用户指南.md)
 
 > For first-time, non-technical users: install Orcsy, connect a project, create tasks, and understand every part of the dashboard — without needing to write code.
 >
-> Version: **0.36.0**　|　Default dashboard: **http://127.0.0.1:5116**
+> Version: **0.37.0**　|　Default dashboard: **http://127.0.0.1:5116**
 >
 
 ---
@@ -155,7 +155,7 @@ When it works, it:
 
 #### Steps
 
-1. Download the installer for your architecture: `orcsy-setup-0.36.0-windows-amd64.exe`, or the native `orcsy-setup-0.36.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
+1. Download the installer for your architecture: `orcsy-setup-0.37.0-windows-amd64.exe`, or the native `orcsy-setup-0.37.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
    - Gitee: <https://gitee.com/java-and-net/Orcsy/releases>
    - GitHub: <https://github.com/easy-open-meta/Orcsy/releases>
 2. Double-click it. If Windows SmartScreen appears, click **More info** → **Run anyway**.
@@ -518,6 +518,7 @@ priority: P2
 status: open
 labels: [bug, ui]
 assignee:
+requires_human_approval: true   # optional: a human must approve before this task runs (see 10.28)
 ---
 
 ## Symptoms
@@ -551,15 +552,27 @@ in_progress (running)
   ├── success ──▶ done ──▶ moved to tasks/done/
   ├── blocked ──▶ blocked ──▶ waiting for you; can be requeued
   └── manual stop ──▶ cancelled ──▶ set `status` back to `open` in the task file to rerun
+
+(tasks that need the *task approval gate* take one extra step before the Agent claims them)
+open (to-do)
+  │  scheduler sees approval is required
+  ▼
+awaiting_approval (awaiting approval) ──▶ no worktree, no tokens; waits for you
+  ├── approve ──▶ open ──▶ one execution is let through next cycle
+  ├── reject  ──▶ blocked (block_reason: approval_rejected)
+  └── timeout ──▶ block / treat as rejected / remind once, per your setting
 ```
 
 | Status | Dashboard label | What you can do |
 |---|---|---|
 | `open` | Open | Edit, delete, drag to reorder |
 | `in_progress` | In progress | View, force stop, mark done (not recommended) |
+| `awaiting_approval` | Awaiting approval | Write a comment and **approve / reject** in the task details; comment and `@` members for opinions. Description is read-only |
 | `done` | Done | View; archived automatically |
 | `blocked` | Blocked | View reason, requeue, delete |
 | `cancelled` | Cancelled | View, delete; to rerun, set `status` back to `open` in the task file (or copy it into a new task) |
+
+> 💡 Tasks awaiting approval are sorted to the top of the list and light up the "🔔 awaiting approval" badge. They are **not** executed, so they cost no tokens. Approve to let one run through, or discuss in the comments first. See [10.28 Task approval gate](#1028-task-approval-gate-human-check-before-execution).
 
 ### 7.6 Actions on the task list
 
@@ -571,7 +584,7 @@ in_progress (running)
 | Select page | Above the list | Select the 10 tasks on the current page |
 | Batch delete | Appears after selection | Delete the selected task files; irreversible |
 | Clear tasks (N) | Above the list | Delete all active tasks in the project; archived tasks are kept |
-| Requeue | Blocked/in-progress task | Back to open; picked up first next scan |
+| Requeue | Blocked/in-progress task | Back to open; picked up first next scan (tasks awaiting approval have no such button — going back to open is not an approval; approve or reject in the task details) |
 | Mark done | Open/in-progress task | Mark complete manually and archive it to `tasks/done/` (same location as agent completions; appears in the Archived list immediately) |
 | Force stop | In-progress task | Abort the AI loop and running commands, discard temporary changes, mark cancelled |
 | Delete | Each task row | Delete one task file |
@@ -643,6 +656,9 @@ The **Run log (newest first, click to collapse)** section at the bottom of the d
 - model thinking content (if enabled), folded into purple entries you can expand.
 
 The page refreshes every 5 seconds. Logs are also written to `logs/orcsy.log`.
+
+> 💡 On phones: once the **Run log** section is expanded it refreshes automatically with the poll
+> (collapsing it stops the traffic); the manual **Refresh** button fetches immediately.
 
 ### 8.5 After a task ends
 
@@ -906,6 +922,13 @@ Where to set and reset it:
   orcsy reset-password <new_password>     # Specify new password directly
   orcsy reset-password --clear            # Clear password to return to local passwordless mode
   ```
+- **Windows installer note**: there is no `orcsy` command on PATH; the installed executable is **`orcsy-web.exe`** in the install directory. Quit Orcsy from the tray first, then open CMD / PowerShell, `cd` into the install directory (default `C:\Program Files\Orcsy`) and run:
+  ```bat
+  orcsy-web.exe reset-password --clear    # Clear password to return to local passwordless mode
+  orcsy-web.exe reset-password            # Or reset interactively
+  ```
+  The config file lives in `%APPDATA%\Orcsy\config.yaml` by default and is writable without administrator rights; the CLI only edits the config file, so **you must restart Orcsy afterwards for the change to take effect**.
+- `--clear` is only allowed on a loopback address (`127.0.0.1`): if the dashboard listens on a LAN/public address, the command refuses to clear the password — reset it to a new one instead.
 
 After it is set, opening the dashboard shows a login page: enter the password and click **Log in**. A **Log out** button appears at the top right.
 
@@ -1068,6 +1091,13 @@ Manual alternative: set `web.host` to `0.0.0.0` and `web.auth_password` in `conf
 The wizard lists every reachable URL, renders the QR code, and copies the address; after a restart the
 terminal also prints the LAN addresses plus a **scan-to-connect QR code**.
 
+> ⚠️ **Security coupling**: clearing the **dashboard login password** in Settings (auth off) while no
+> `api_keys` are configured **automatically closes phone remote access** — the listen address is pulled
+> back to `127.0.0.1` (local only) and the save message tells you so (effective after restart). An
+> unauthenticated dashboard on the LAN is equivalent to handing the machine to anyone on the network;
+> to re-enable phone access, set a login password again (with `api_keys` present the binding is kept —
+> still protected by API keys).
+
 **Step 2: connect from the phone**
 
 - Phone on the **same Wi-Fi**: scan the code (or type the address), enter the login password;
@@ -1082,7 +1112,7 @@ terminal also prints the LAN addresses plus a **scan-to-connect QR code**.
 - **Touch reorder**: ▲▼ buttons on each task card move it within its priority group (desktop keeps drag-and-drop);
 - **Draft protection**: edits are auto-stashed locally every 0.3 s; if the browser is killed (incoming call, backgrounded), reopening shows "unsaved draft found" with one-tap restore;
 - **No clobbering**: saving runs an **optimistic-lock check** — if the Agent just modified the task, the server returns 409 and you choose "keep my changes" or "take the latest"; Agent write-backs are never silently overwritten;
-- **Weak-network friendly**: polling pauses when the screen is off and self-heals with an instant refresh on return; mobile polling uses a lightweight summary (log tail and archives omitted, ~80 KB → a few KB per poll); the run log loads on demand;
+- **Weak-network friendly**: polling pauses when the screen is off and self-heals with an instant refresh on return; mobile polling uses a lightweight summary (log tail and archives omitted, ~80 KB → a few KB per poll); the run log refreshes automatically while expanded (lightweight log endpoint; collapsing stops the traffic);
 - **Add to home screen (PWA)**: "Install / Add to home screen" in the phone browser menu opens Orcsy like a standalone app (icon + splash).
 
 **Reverse proxy deployments (optional)**: when the peer address is always the proxy, login throttling resolves the real client IP from `X-Forwarded-For` only if the proxy is listed in `web.trusted_proxies` — loopback is trusted by default (same-host Nginx/Caddy/FRP works out of the box), so a lockout can never pin `127.0.0.1` and lock the local machine out too.
@@ -1258,6 +1288,91 @@ Task run details now include a full-process event stream replay: beyond existing
 - **Tool execution results** (full result text, 4KB truncation).
 
 Open task details → "Run records" → click a run_id to expand the event stream. Events are sanitized (API keys and sensitive values never leave local).
+
+### 10.27 Task comments and @-mentioning members for an opinion
+
+Every task has a comment thread. Open the task details and scroll down to "Comments":
+
+- **Both you and the AI can post**: your comments are tagged "User"; system approval/status notices are tagged "System"; AI member replies carry the member's name.
+- **`@` a member to ask for an opinion**: type `@` and a list of mentionable members pops up (each team member in Project Team mode; "Project Agent" in single-Agent mode). Pick one and post — the mentioned member then looks at the task and discussion **read-only** and replies in the thread.
+  - In Chinese you can put `@` straight after text, no space needed: `这个方案不太确定，想听听@backend`.
+  - The member can read code but cannot modify any file. Its opinion is **advisory only** and never changes the task status.
+  - The reply shows "↳ reply to your comment" and links to its run record.
+- **Reply to a comment**: click "Reply" under it; your comment is nested under that one.
+- **Comments travel with the task**: archived along with it and still readable; deleting a task deletes its comments. Archived or finished (done/cancelled) tasks are read-only review — you can read the thread but not post.
+- **Adopt into task body**: click "Adopt into task body" under a comment to append it into the task file's "Supplementary requirements" section — that section is what the Agent actually reads when it runs (comments alone never reach execution). Available for open / awaiting-approval / blocked tasks; adopting on an awaiting task counts as an edit, so approval is requested again. In-progress / archived / finished tasks cannot adopt.
+
+Limits on `@` (to keep token spend in check):
+
+| Limit | Default | Where to change |
+|---|---|---|
+| Members being asked concurrently on one task | 1 | `task_comments.max_per_task` in `config.yaml` |
+| Runs in flight across all tasks | 2 | `task_comments.max_concurrent` |
+| Asks per task per day | 20 | `task_comments.max_per_task_daily` |
+| Tool rounds per ask | 8 | `task_comments.max_turns` |
+
+> 💡 Mentioning the same person twice in one comment asks only once. After a restart, mentions still waiting for a reply resume automatically.
+> An unknown name (e.g. `@nobody`) rejects the whole comment and lists the valid members — nothing is silently ignored.
+
+### 10.28 Task approval gate (human check before execution)
+
+"Manual approval" (10.1) governs sensitive operations **while the Agent runs**; "Risk approval" (10.23.2) governs **merging**. The approval gate here sits one step earlier: **should this task run at all?** Use it for irreversible work (dropping a column, a DB migration) or tasks whose requirements are not settled yet.
+
+**Off by default.** Two ways to make a task require approval:
+
+| How | What to do |
+|---|---|
+| Per task | Set "Approval before execution" to "Must be approved…" when creating/editing; or add `requires_human_approval: true` to the task file |
+| Global switch | Settings → "Scheduling & dashboard" → "Task approval gate" → turn on "Also require approval before running unmarked tasks" |
+
+**The task's own marking always wins over the global switch**:
+
+| Task marking | Global switch | Result |
+|---|---|---|
+| `true` (must) | on or off | waits |
+| `false` (exempt) | on or off | does not wait (even with the switch on) |
+| unmarked | on | waits |
+| unmarked | off | does not wait (exactly as before) |
+
+**Flow:**
+
+1. The scheduler sees approval is required and parks the task as "awaiting approval". **No worktree, no tokens**;
+2. The top bar shows "🔔 awaiting approval N"; the task row gets an "awaiting approval" tag and sorts to the top;
+3. Open the task (or the top-bar panel): the description is read-only, but you can discuss in the comments and `@` members first;
+4. Fill in the **comment (required)**, then click "Approve and run" or "Reject";
+5. **Approve** → back to open, and the next cycle lets **one** execution through; **reject** → blocked with reason "approval rejected".
+
+> ⚠️ **An approval lets exactly one execution through.** After the task finishes, is sent back for rework, or is requeued from blocked, approval is requested **again**. If you edit the task after approving but before it runs, it is asked again too — changing the task invalidates the approval, by design.
+> Tasks awaiting approval have **no** "Requeue" button: going back to open is not an approval and the task would just be parked again. Approve or reject explicitly.
+
+**Timeouts** (same settings card):
+
+| On timeout | Effect |
+|---|---|
+| Block the task (default) | Task becomes "blocked" with reason "approval timed out"; you can requeue to ask again |
+| Treat as rejected | Same as reject, reason "approval rejected" |
+| Remind once | Posts one reminder in the comments; the task keeps waiting |
+
+The timeout defaults to 0 = wait forever. One restriction applies to API access only: **an API Key cannot approve** — use a logged-in dashboard session.
+
+### 10.29 Project group chat and `@`-directed assignment
+
+Each project is also a **group chat**. On the Projects page, switch between the card grid and the chat-app layout (project groups on the left, the selected group's chat on the right) with the **卡片 / 聊天** toggle; a card's **群聊** button opens the same chat on its own page.
+
+Send a message to dispatch a task:
+
+| Message | Result |
+|---|---|
+| `帮我完成任务编辑框的高度优化。@frontend` | Creates the task and assigns it to `frontend` — **only that member can claim it** |
+| `帮我完成任务编辑框的高度优化。` (no `@`) | Creates the task with no assignee → the PM breaks it down, as usual |
+| `帮我做一个联调页面。@frontend @backend` | Creates the task (no single assignee) and asks **each** mentioned member for a read-only opinion |
+| `/进度 @frontend` | Reports frontend's open/in-progress tasks (reads task files only, no LLM) |
+
+- Type `@` to open the member picker (keyboard ↑/↓ + Enter, or click; multiple members allowed). Chinese lets `@` follow text directly with no space: `帮我做登录页@frontend`.
+- An unknown member rejects the whole message. `@PM` (or no `@`) routes to the PM; in single-Agent mode the only candidate is the project Agent, and the task stays unassigned.
+- The task title is extracted from the message (the `帮我完成` / `帮我` / `完成` lead-ins are stripped; the description stays empty — open the task to add detail).
+- The message and the "task created" confirmation are kept in a persistent per-project chat log (`.chat/project.jsonl`); the project card shows the last message as a preview.
+
 ## 11. Data, backup, and migration
 
 ### 11.1 Where data lives

@@ -43,6 +43,8 @@ _SYSTEM_KEYS = frozenset({
     "status", "order", "requeue_seq", "review_pending", "review_round",
     "qa_round", "created_by", "resume_run", "review_no_tests", "budget",
     "error",
+    # 审批批准凭证：调度器领取时消费（删除该行），属系统状态而非用户内容
+    "approval_granted",
 })
 
 # 正文里由系统追加的节：指纹只取这些节之前的内容
