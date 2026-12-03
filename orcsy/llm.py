@@ -506,8 +506,12 @@ class LLMTimeoutError(LLMError):
 _RETRYABLE_STATUS = frozenset({408, 429, 500, 502, 503, 504})
 # 真·配额限流（其它 5xx 是网关抖动，不该收缩并发预算）
 _RATE_LIMIT_STATUS = frozenset({429, 529})
-_LLM_MAX_ATTEMPTS = 4            # 首次 + 3 次重试
-_LLM_RETRY_BACKOFF = (2, 4, 8)   # 每次重试前的退避秒数
+_LLM_MAX_ATTEMPTS = 6            # 首次 + 5 次重试
+# 每次重试前的退避秒数（总窗口 ~89s）。实测（2026-12-03）：WinError 10054
+# 连接被远端重置属阵发抖动（本机代理/网关抖动常持续 30~60s），旧档位
+# 4 次尝试 2+4+8=14s 窗口不够——跑了 19 轮的任务在最后一轮被判死 blocked。
+# 传输类错误与可重试 HTTP 状态共用此档位；429 仍尊重厂商 Retry-After。
+_LLM_RETRY_BACKOFF = (2, 4, 8, 15, 30, 30)
 # 厂商建议等待时长的响应头：Retry-After（秒或 HTTP 日期）优先；部分 OpenAI
 # 兼容网关与 Anthropic 用 *-reset-* 给「距配额重置还有多久」（形如 6m0s）
 _RETRY_HINT_HEADERS = (
@@ -1485,6 +1489,7 @@ class LLMClient:
         for attempt in range(1, max_attempts + 1):
             is_last = attempt == max_attempts
             server_delay: float | None = None
+            link_failure = False  # 连接层故障（超时/RST）：退避时全池同步静默
             # 池满/静默期在这里排队（可被强制停止秒级打断），而不是直接失败
             if not budget.acquire(stop):
                 raise TaskStopped()
@@ -1499,11 +1504,13 @@ class LLMClient:
                 except httpx.TimeoutException as e:
                     if is_last:
                         raise self._timeout_error(e, attempt) from e
+                    link_failure = True
                     reason = f"请求超时（timeout={timeout}）"
                 except httpx.TransportError as e:
                     if is_last:
                         raise LLMError(
                             f"请求大模型失败：{e}（已自动重试 {attempt - 1} 次）") from e
+                    link_failure = True
                     reason = f"网络传输错误：{e}"
                 except httpx.HTTPError as e:
                     # 非传输类 HTTP 层异常（重定向过多等）：重试无意义，保持旧行为
@@ -1544,6 +1551,10 @@ class LLMClient:
             if server_delay is not None:
                 # 厂商给了窗口就按它来（至少不早于本地退避），避免白撞
                 delay = max(delay, server_delay)
+            if link_failure:
+                # 本机链路阵发故障（网关 RST 风暴）：全池随退避窗口一起静默，
+                # 别让同池其他 Agent 在风暴期满速撞墙放大失败率
+                budget.on_transport_error(delay)
             log.warning("LLM 请求第 %d/%d 次失败（%s），%.0f 秒后重试（并发上限 %d）",
                         attempt, max_attempts, reason, delay, budget.limit)
             self._sleep_stop_aware(delay, stop)
