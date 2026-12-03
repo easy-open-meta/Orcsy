@@ -189,7 +189,7 @@ BUILT_IN_ROLES: dict[str, dict[str, Any]] = {
         "icon": "workspace_premium",
         "description": "负责对用户下发的需求进行深度分析、子任务拆分与前后端依赖编排",
         "produces_code": False,
-        "default_max_turns": 20,
+        "default_max_turns": 40,
         "default_tools": {
             "write_file": False, "edit_file": False, "multi_edit": False,
             "delete_file": False, "move_file": False, "run_command": False,
@@ -228,7 +228,7 @@ BUILT_IN_ROLES: dict[str, dict[str, Any]] = {
         "icon": "science",
         "description": "负责项目前后端联调验证与 E2E 测试，拥有新建 Bug 任务至项目列表权限",
         "produces_code": False,
-        "default_max_turns": 35,
+        "default_max_turns": 40,
         "default_tools": {
             "write_file": False, "edit_file": False, "multi_edit": False,
             "delete_file": False, "move_file": False,
@@ -269,7 +269,7 @@ BUILT_IN_ROLES: dict[str, dict[str, Any]] = {
         "icon": "visibility",
         "description": "利用本地浏览器截图工具对前端页面排版、间距与响应式做纯视觉审美与体验把关",
         "produces_code": False,
-        "default_max_turns": 35,
+        "default_max_turns": 40,
         "default_tools": {
             "write_file": False, "edit_file": False, "multi_edit": False,
             "delete_file": False, "move_file": False, "run_command": False,
@@ -285,7 +285,7 @@ BUILT_IN_ROLES: dict[str, dict[str, Any]] = {
         "icon": "gpp_maybe",
         "description": "合并前执行静态代码扫描与依赖 CVE 检索，识别 SQL 注入、越权与硬编码密钥风险",
         "produces_code": False,
-        "default_max_turns": 35,
+        "default_max_turns": 40,
         "default_tools": {
             "write_file": False, "edit_file": False, "multi_edit": False,
             "delete_file": False, "move_file": False,

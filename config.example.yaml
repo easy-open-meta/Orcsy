@@ -287,7 +287,7 @@ masking:
 #     role: pm                 #   角色类型：pm | backend | frontend | qa | devops | ui_critic | security | custom
 #     llm:                     #   独立模型绑定（缺省字段继承全局 llm）
 #       model: claude-3-7-sonnet-20250219
-#     max_turns: 20            #   工具循环轮数上限
+#     max_turns: 40            #   工具循环轮数上限
 #     extra_prompt: "拆分子任务时写清接口契约与验收命令"
 #   backend_default:
 #     name: "后端开发"

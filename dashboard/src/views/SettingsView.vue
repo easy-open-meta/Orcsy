@@ -1163,17 +1163,17 @@ function addProfile(): void {
 // 一键按内置角色元数据生成预设进草稿（带内置职责模板与默认轮数），确认保存生效；
 // 已存在的预设跳过不覆盖。
 function fillBuiltinProfiles(): void {
-  // 七个内置角色预设缺哪补哪：id 命名（{role}_default）、默认轮数与
-  // produces_code 均与后端 BUILT_IN_ROLES（config.py）对齐——ui_critic/
-  // security 此前硬编码 25 轮，实为 35；描述沿用设置页既有文案（en/zhTW 已有翻译条目）
+  // 七个内置角色预设缺哪补哪：id 命名（{role}_default）与后端 BUILT_IN_ROLES
+  // （config.py）对齐；默认轮数统一 40（2026-12-03 起全部内置角色默认 40 轮上限），
+  // produces_code 逐角色标注；描述沿用设置页既有文案（en/zhTW 已有翻译条目）
   const wanted: Array<{ id: string, role: string, nameKey: string, descKey: string, turns: number, code: boolean }> = [
-    { id: 'pm_default', role: 'pm', nameKey: '项目经理 (PM)', descKey: '负责对用户下发的需求进行深度分析、子任务拆分与前后端依赖编排', turns: 20, code: false },
+    { id: 'pm_default', role: 'pm', nameKey: '项目经理 (PM)', descKey: '负责对用户下发的需求进行深度分析、子任务拆分与前后端依赖编排', turns: 40, code: false },
     { id: 'backend_default', role: 'backend', nameKey: '后端开发工程师', descKey: '负责后端服务架构、接口路由、数据库与业务逻辑编码及单元测试', turns: 40, code: true },
     { id: 'frontend_default', role: 'frontend', nameKey: '前端开发工程师', descKey: '负责前端页面组件、状态管理、接口联调与构建校验', turns: 40, code: true },
-    { id: 'qa_default', role: 'qa', nameKey: '测试工程师 (QA)', descKey: '负责项目前后端联调验证与 E2E 测试，拥有新建 Bug 任务至项目列表权限', turns: 35, code: false },
+    { id: 'qa_default', role: 'qa', nameKey: '测试工程师 (QA)', descKey: '负责项目前后端联调验证与 E2E 测试，拥有新建 Bug 任务至项目列表权限', turns: 40, code: false },
     { id: 'devops_default', role: 'devops', nameKey: '运维/DevOps 工程师', descKey: '负责容器化/CI/CD/K8s 声明与环境配置的编写维护', turns: 40, code: true },
-    { id: 'ui_critic_default', role: 'ui_critic', nameKey: 'UI 视觉审查专家', descKey: '浏览器渲染页面的纯视觉把关，视觉缺陷逐条报 Bug', turns: 35, code: false },
-    { id: 'security_default', role: 'security', nameKey: '安全合规审计工程师', descKey: '变更范围静态扫描 + 依赖 CVE 检索 + 数据流风险识别', turns: 35, code: false },
+    { id: 'ui_critic_default', role: 'ui_critic', nameKey: 'UI 视觉审查专家', descKey: '浏览器渲染页面的纯视觉把关，视觉缺陷逐条报 Bug', turns: 40, code: false },
+    { id: 'security_default', role: 'security', nameKey: '安全合规审计工程师', descKey: '变更范围静态扫描 + 依赖 CVE 检索 + 数据流风险识别', turns: 40, code: false },
   ]
   let added = 0
   for (const w of wanted) {

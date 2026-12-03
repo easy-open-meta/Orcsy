@@ -21,7 +21,8 @@
 ### 变更
 - **清除看板密码自动关闭手机远程连接**：设置页清空登录密码（关鉴权）且无 `api_keys` 兜底时，若服务仍绑定在非回环地址（0.0.0.0 / 局域网 IP），host 自动收回 `127.0.0.1` 并在保存消息中说明——无鉴权看板不再暴露在局域网。有 `api_keys` 时远程仍受 API Key 保护、保留绑定；显式把 host 设为 0.0.0.0 且无凭据仍被安全守卫拒绝（400）。新增 `tests/test_remote_autoclose.py`。
 - **任务状态域新增 `awaiting_approval`**（原为 `open / in_progress / done / blocked / cancelled`）。这是对 API 契约的一次显式扩展：读取方可能遇到该状态，请按「等待人工、未在执行」处理；`POST /api/task/status` 不接受直接写入该状态。审批门默认关闭，不开启时既有工作流完全不受影响。详见 `docs/api.md`。
-- **「补齐内置角色预设」扩展为全部七角色**：此前只补 0.31.0 的三个新角色预设（devops / ui_critic / security），现按 id 缺哪补哪——含原四角色（pm / backend / frontend / qa）的可编辑副本，预设 id、默认轮数与 produces_code 均与后端内置角色元数据对齐（顺手修正 ui_critic / security 硬编码 25 轮，实为 35）。按钮文案改为「补齐全部内置角色预设（七角色缺哪补哪）」。
+- **「补齐内置角色预设」扩展为全部七角色**：此前只补 0.31.0 的三个新角色预设（devops / ui_critic / security），现按 id 缺哪补哪——含原四角色（pm / backend / frontend / qa）的可编辑副本，预设 id 与 produces_code 与后端内置角色元数据对齐。按钮文案改为「补齐全部内置角色预设（七角色缺哪补哪）」。
+- **全部内置角色默认轮数统一 40**：`BUILT_IN_ROLES` 各角色的 `default_max_turns` 从 20/35/40 混合统一为 40——成员未配置轮数且无预设引用时（回退链 `member → 预设 → 角色默认 → 项目 max_agent_turns` 的角色默认一环），PM（原 20）与 QA / ui_critic / security（原 35）的长任务不再被更低的默认上限截断；已有显式配置（成员/预设/项目级）不受影响。「补齐内置角色预设」生成的预设轮数同步统一 40。
 
 ### 修复
 - **看板长任务期间页面连接超时**：HTTP 处理线程创建失败等资源性异常会沿 accept 循环上抛，监听循环整体退出后 TCP 握手仍能完成但永远无人处理请求——浏览器报 `ERR_CONNECTION_TIMED_OUT`，进程与托盘看着都"活着"。现捕获资源性异常丢弃单连接、监听循环异常后短歇自愈重启；新增超 2 秒慢请求 WARNING（含活跃线程数）。新增 `tests/test_web_accept_survival.py`。
