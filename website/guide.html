@@ -736,6 +736,10 @@ Anthropic 兼容服务选 <code>anthropic</code></td>
 </tr>
 </tbody>
 </table>
+<p>首次启动会把 <code>config.yaml</code> 里的明文 API Key 迁入 OS 凭据库（Windows
+凭据管理器 / macOS Keychain / Linux Secret Service）；迁移后配置只保留
+<code>api_key_ref</code>。无凭据库的 headless/Docker 环境降级为 0600 的
+<code>secrets.json</code>，该文件仍不要上传或分享。</p>
 <p>「AI 生成提交说明」的单次请求也遵循上述超时配置（含 <code>-1</code>
 不超时），不会套用连接测试或模型列表查询的短请求上限。生成超时后可重试或手动填写提交说明；不会改变任务状态或工作区内容，无需重置任务为待办。</p>
 <h3 id="53-常见服务怎么填">5.3 常见服务怎么填</h3>
@@ -1377,6 +1381,9 @@ Harness 注册表；镜像源管理与测速选源、出网白名单；</li>
 <li><strong>🔔
 通知与应用</strong>：提醒设置、应用（开机自启、自动检查更新、更新源、手动导入安装包）。</li>
 </ol>
+<p>🔎 设置页顶部有铺满整行的功能搜索框：输入 API Key、预算、日志、沙箱、429
+等关键词，选中结果会自动跳到对应分区；工具类选项会自动切到对应 Tab，并高亮目标开关/字段约
+2.6 秒。</p>
 <h3 id="95-技能页">9.5 技能页</h3>
 <ul>
 <li>查看技能库；</li>

@@ -744,6 +744,8 @@ A two-level menu on the left (click a category to expand; the right side shows o
 4. **🛠 Tools & network**: Agent tools & permissions (approval mode, tool switches, command whitelist, environment variables, PATH auto-fix), plus operation-level risk, exec sandbox, code graph, replanning, transaction sandbox and the external harness registry under Permissions & environment; mirror management & speed test, egress allowlist;
 5. **🔔 Notifications & app**: notifications, app (autostart, auto-update check, update source, manual package import).
 
+> 🔎 A full-width search box at the top of Settings searches sections, switches and fields (e.g. API Key, budget, logs, sandbox, 429). Selecting a result jumps to the matching section, switches to the right Tools tab when needed, and highlights the target control for about 2.6 seconds.
+
 ### 9.5 Skills tab
 
 - Browse the skill library;

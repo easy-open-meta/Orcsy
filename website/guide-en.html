@@ -813,6 +813,11 @@ models may fail</td>
 </tr>
 </tbody>
 </table>
+<p>On first launch the plaintext API key in <code>config.yaml</code> is migrated into
+the OS credential store (Windows Credential Manager / macOS Keychain / Linux
+Secret Service); <code>config.yaml</code> then keeps only
+<code>api_key_ref</code>. Headless/Docker environments without a credential
+store fall back to a 0600 <code>secrets.json</code> — never upload or share it.</p>
 <p>Each AI commit-message generation request follows this timeout
 setting, including <code>-1</code> for no timeout; it does not use the
 short-request caps for connection tests or model-list queries. If
@@ -1651,6 +1656,10 @@ harness registry under Permissions &amp; environment; mirror management
 (autostart, auto-update check, update source, manual package
 import).</li>
 </ol>
+<p>🔎 A full-width search box at the top of Settings searches sections,
+switches and fields (e.g. API Key, budget, logs, sandbox, 429). Selecting
+a result jumps to the matching section, switches to the right Tools tab
+when needed, and highlights the target control for about 2.6 seconds.</p>
 <h3 id="95-skills-tab">9.5 Skills tab</h3>
 <ul>
 <li>Browse the skill library;</li>
