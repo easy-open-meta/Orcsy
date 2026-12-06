@@ -258,7 +258,7 @@ def review_task(project, task, result: TaskResult, work_root: Path,
 
 | 面 | 内容 |
 |---|---|
-| 任务文件 | 「## 审查结果」节（通过/不通过/失败/未执行 + 模型名 + 结构化问题清单 `- [severity] file:line — message`）；`review_pending`/`review_round` 字段；WIP 提交哈希写进审查节（审计可溯） |
+| 任务文件 | 「## 审查结果」节（通过/不通过/失败/未执行 + 模型名 + 结构化问题清单 `- [severity] file:line — message`，无法核实的文件/行号追加「未核实：原因」）；`review_pending`/`review_round` 字段；WIP 提交哈希写进审查节（审计可溯） |
 | 看板任务详情 | 正文含审查节（现有正文渲染直接可见）；**结构化审查意见在详情视图渲染为带严重度色标（blocker 红/major 橙/minor 灰）的条目列表**（file:line 可点击定位的增强留 v2）；任务卡片对 `review_pending` 显示「待审查」徽标 |
 | 看板项目/设置 | 项目卡片 & 设置页展示审查配置状态：`生效审查模型`、`未配置（审查未启用）`中性提示、`⚠ 与任务模型冲突`、`生效返工次数`（全局或项目覆盖值）（`full_state` 项目对象新增 `review` 块：`enabled/effective_model/model_configured/effective_max_rounds/warning`） |
 | 日志 | `review.<project>` logger：审查开始/结论/跳过原因/测试命令执行；复用 `logging_setup` |

@@ -74,6 +74,15 @@ class DevServerManager:
         self._services: dict[str, ServiceInstance] = {}
         self._lock = threading.Lock()
 
+    def active_snapshot(self) -> list[dict]:
+        """当前仍在运行的服务摘要（供事务审计/回滚计数；不含日志与命令）。"""
+        with self._lock:
+            return [
+                {"name": name, "port": inst.port, "pid": inst.proc.pid}
+                for name, inst in self._services.items()
+                if inst.proc.poll() is None
+            ]
+
     def start(self, name: str, command: list[str], *, cwd_rel: str = ".",
               ready_url: str = "", ready_timeout_seconds: int = 60,
               custom_env: dict[str, str] | None = None,

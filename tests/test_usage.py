@@ -29,7 +29,8 @@ def check_record_and_summary() -> None:
         st.record("proj-b", "T3", "done", 8, 4000, 900, "glm-4-plus")
         s = st.summary()
         assert s["total"] == {"tasks": 3, "turns": 16,
-                              "prompt_tokens": 5500, "completion_tokens": 1180}, s["total"]
+                              "prompt_tokens": 5500, "completion_tokens": 1180,
+                              "cached_tokens": 0, "cache_write_tokens": 0}, s["total"]
         # 项目聚合按总 tokens 降序
         assert [p["name"] for p in s["projects"]] == ["proj-b", "proj-a"]
         pa = s["projects"][1]

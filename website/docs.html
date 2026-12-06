@@ -198,6 +198,7 @@ footer{border-top:1px solid var(--line);padding:36px 0 44px;color:var(--faint);f
       <a class="tab" href="#doc-task">🧾 任务文件</a>
       <a class="tab" href="#doc-tools">🛠 工具清单</a>
       <a class="tab" href="#doc-perms">🛡 权限模式</a>
+      <a class="tab" href="#doc-observe">🧪 评测与指标</a>
       <a class="tab" href="#doc-config">⚙️ 配置速查</a>
       <a class="tab" href="#doc-model">🧠 模型与安全</a>
     </div>
@@ -243,6 +244,7 @@ uv run orcsy web --config run/config.yaml</pre>
 
       <p><b>③ Docker Compose（服务器 / NAS）</b></p>
       <pre class="code">docker compose up -d --build        <span class="c"># 数据落在 ./orcsy-data，受管仓库放 ./projects</span></pre>
+      <p class="hint">Compose 会启动 <code>orcsy</code>（看板/调度/密钥）与 <code>orcsy-runner</code>（只执行 run_command）两个容器；Runner 不挂 <code>/data</code>，因此 Agent 命令读不到 API Key。用户仍只需执行一次 <code>docker compose up -d</code>；单条 <code>docker run</code> 保持本地执行模式。</p>
       <ul>
         <li>镜像基于 Python 3.12 slim + git，多阶段 uv 构建按 <code>uv.lock</code> 可复现，非 root 运行、tini 转发信号；容器内自动关闭托盘与自动开浏览器；</li>
         <li>项目路径<b>必须写容器内路径</b> <code>/projects/&lt;项目名&gt;</code>（对应宿主 <code>./projects/&lt;项目名&gt;</code>，需是 git 仓库）；</li>
@@ -308,6 +310,7 @@ depends_on: [P1-api]    <span class="c"># 前置依赖任务 ID 列表（全部�
       <table>
         <tr><th>工具</th><th>作用</th><th>类型</th></tr>
         <tr><td>list_dir / find_files / read_file / grep</td><td>了解项目代码结构与检索定位文件（按行分页读取）</td><td><span class="pill pill-ok">只读</span></td></tr>
+        <tr><td>code_map</td><td>代码图谱查询：按符号/文件锁定候选范围，再精读文件（Python / JS/TS；索引只读可重建）</td><td><span class="pill pill-ok">只读</span></td></tr>
         <tr><td>read_skill / web_fetch / speedtest_mirrors</td><td>读取技能库全文、抓取公网资料正文（SSRF防护）、镜像源测速选快</td><td><span class="pill pill-ok">只读</span></td></tr>
         <tr><td>create_tasks</td><td>任务过大或项目经理（PM）拆分需求为子任务（支持 depends_on_refs 依赖编排与角色指派）</td><td><span class="pill pill-acc">变更</span></td></tr>
         <tr><td>reassign_task</td><td>项目经理（PM）将单一小需求直接指派给目标开发/测试角色（免拆分直派）</td><td><span class="pill pill-acc">变更</span></td></tr>
@@ -335,6 +338,14 @@ depends_on: [P1-api]    <span class="c"># 前置依赖任务 ID 列表（全部�
         <li>批准 / 拒绝 / 「本任务内始终允许该工具」三种响应；超时（默认 30 分钟，可配）自动拒绝，任务不会永久挂起；</li>
         <li>全局 <code>permissions.mode</code> + 项目级 <code>permission_mode</code> 覆盖；拒绝与超时都会反馈给模型调整方案或按 blocked 收尾，全程进度留痕。</li>
       </ul>
+      <p><b>操作级风险分级</b>（设置 → 工具与网络 → Agent 工具与访问权限 → 权限模式与环境）：把工具调用/命令分为只读、测试、本地写入、提交、合并、部署六档，逐档选择 allow / ask / deny；deny 优先，<code>full_access</code> 也不能绕过。默认 commit/merge 询问、deploy 拒绝。</p>
+      <p><b>最小权限执行层</b>（同页签 → 高级执行）：净化 <code>run_command</code> 的 KEY/TOKEN/SECRET/PASSWORD 等敏感环境变量，可配置保留白名单与 bwrap/firejail 等命令前缀；Windows 未配置前缀时只做环境净化，不宣称完整沙箱。</p>
+
+      <h3 id="doc-observe">评测与闭环指标</h3>
+      <ul>
+        <li><b>盲测评测</b>：项目根放 <code>eval.yaml</code>，定义 blind / heldout 任务、已有任务 ID 与验收 argv；看板「评测」页预览清单 → 后台生成报告 → 下载 JSON / 导出工件包（清单、策略、提示词、轨迹、校验和）。成功率 = 任务 done + 验收全部通过 + 审查非 fail；验收命令受项目命令白名单约束、不经 shell、单条 600 秒超时。</li>
+        <li><b>闭环指标</b>：用量页支持 7 / 14 / 30 / 90 天窗口，展示吞吐、取消率、审查返工率、P95 执行时长、单位合格补丁成本、缓存命中率与每日趋势；吞吐上升但返工/取消恶化时明确提示「非有效扩容」。成本需先在「预算与成本」配置模型单价。</li>
+      </ul>
 
       <h3 id="doc-config">配置速查</h3>
       <table>
@@ -344,13 +355,21 @@ depends_on: [P1-api]    <span class="c"># 前置依赖任务 ID 列表（全部�
         <tr><td>web.*</td><td>看板监听地址/端口（默认 127.0.0.1:5116）、自动开浏览器、<b>auth_password 登录鉴权</b>（外网部署务必设置）</td></tr>
         <tr><td>tools / permissions</td><td>全局工具开关（未列出默认启用）；全局访问权限模式与审批超时</td></tr>
         <tr><td>agent_profiles.*</td><td>全局 Agent 角色预设池（PM / 后端 / 前端 / 测试 / 自定义专职角色的专属模型与工具预设，可供任意项目小组选用）</td></tr>
-        <tr><td>review.*</td><td>任务审查（Review Agent）：合并前独立模型把关、支持测试验证、返工次数与 squash 收敛；任务 frontmatter <code>review_no_tests: true</code> 可声明该任务不跑测试（审查只做代码/diff 核对）</td></tr>
+        <tr><td>review.*</td><td>任务审查（Review Agent）：合并前独立模型把关、支持测试验证、返工次数与 squash 收敛；任务 frontmatter <code>review_no_tests: true</code> 可声明该任务不跑测试（审查只做代码/diff 核对）；结构化发现会核对真实文件/行号，未核实项展示但不单独强制不通过</td></tr>
         <tr><td>approval_providers / approvers / risk_approval</td><td>高风险合入前审批：Provider 凭据（GitLab/GitHub/飞书/钉钉/fake）、email↔身份映射、策略/会签/超时；看板「设置 → 运行与成本 → 审批 Provider」可视化配置（密钥只显示掩码，留空保持原值）</td></tr>
         <tr><td>local_debug.*</td><td>本地 Chromium 浏览器（Chrome/Edge）调试引擎与后台开发服务参数</td></tr>
-        <tr><td>git.*</td><td>Git 自动化工作流配置：commit_and_merge（单兵模式是否自动提交合并；项目小组模式下强制沙盒隔离且默认不自动提交，由人把关）</td></tr>
+        <tr><td>git.*</td><td>Git 自动化：commit_and_merge（单兵模式是否自动提交合并）、author_name / author_email；看板唯一入口为「设置 → 运行与成本 → Git 自动化」，项目级可覆盖提交合并开关</td></tr>
+        <tr><td>operation_policy</td><td>操作级风险策略：六档（只读/测试/本地写入/提交/合并/部署）→ allow / ask / deny；deny 优先，full_access 不能绕过；额外 deny glob；默认关闭</td></tr>
+        <tr><td>exec_sandbox</td><td>最小权限执行层：run_command 环境净化 + 保留白名单 + 可选命令前缀（bwrap/firejail）；默认关闭</td></tr>
+        <tr><td>code_graph</td><td>代码图谱：文件/符号/导入索引（Python / JS/TS）、最大文件数与单文件大小；默认关闭</td></tr>
+        <tr><td>replan</td><td>动态重规划：计划快照、计划失效/连续同类型失败/耗时超预估触发、最大次数与耗时倍数；默认关闭</td></tr>
+        <tr><td>transactional_sandbox</td><td>任务级事务沙盒：取消/执行异常/安全违规时回滚 worktree 文件；默认关闭</td></tr>
+        <tr><td>harnesses</td><td>外部编码执行器注册表：绝对路径可执行文件、参数、stdin/prompt_file、JSONL 终结事件；审查/预算预检需 model_identity / reports_usage</td></tr>
+        <tr><td>projects[].ci / quality_gate</td><td>合入前 CI 步骤（argv/超时/是否必需）与确定性质量门（幻觉依赖/未处理异步/密钥泄露；fail_on、exclude）</td></tr>
+        <tr><td>projects[].runner / harness</td><td>编码执行器 builtin 或 external + 已注册 Harness 名称；external 仅用于 Git worktree 代码任务</td></tr>
         <tr><td>env / mirrors</td><td>Agent 子进程环境变量注入（GOPROXY / HTTP_PROXY / PIP_INDEX_URL 等，国内拉依赖兜底，不允许覆盖 PATH）；镜像源管理：7 类内置 + 自定义源、逐个禁用，测速选源</td></tr>
         <tr><td>projects[]</td><td>name / path / enabled / tasks_dir / guide_file / 每轮任务数 / 轮数上限（<b>-1 不设上限</b>）/ allowed_branch / allowed_commands，以及 llm、team（多模型项目小组自由编排）、review_llm、repo（Issues）、tools、permission_mode 按项目覆盖项</td></tr>
-        <tr><td>update.*</td><td>自更新源仓库（Gitee / GitHub 均可，按 URL host 自动识别）/ 私有令牌 / 启动自动检查</td></tr>
+        <tr><td>update.*</td><td>自更新源仓库（Gitee / GitHub 均可，按 URL host 自动识别）/ 私有令牌 / 启动自动检查 / channel（latest = 最高版本，stable = 标注「发布通道：stable」的最新 Release）</td></tr>
         <tr><td>notify.*</td><td>任务结束提醒：完成/受阻时提示音 + 托盘气泡系统通知（默认全开，手动停止不提醒），看板设置页「🔔 提醒设置」可视化编辑</td></tr>
         <tr><td>masking.*</td><td>数据脱敏：发送模型厂商前本地掩除密码/密钥（enabled 默认开 + 高置信规则；enhanced_rules 键值对增强规则默认关；custom_patterns 自定义正则 ≤20 条），看板设置页「🛡 数据脱敏」可视化编辑</td></tr>
         <tr><td>logging.*</td><td>级别、文件路径、保留天数（写满 N 天自动归档清理）</td></tr>
@@ -363,6 +382,7 @@ depends_on: [P1-api]    <span class="c"># 前置依赖任务 ID 列表（全部�
         <li>git 提交 / 合并 / 推送由系统执行，Agent 无权操作版本控制；合并冲突时保留分支等人工介入；</li>
         <li>看板开启 <code>web.auth_password</code> 后所有页面与 API 需先登录（HttpOnly 会话、防爆破延迟）；鉴权不替代 TLS，公网部署建议再套一层反向代理上 HTTPS；</li>
         <li><b>国内网络适配</b>：镜像源 HTTP 测速选源（最快源写入 Agent 子进程环境变量）、<code>env.vars</code> 代理/镜像变量注入、env-setup 缺环境自安装（无代理时自动切国内镜像直下）三件套，拉依赖失败不再卡死任务。</li>
+        <li><b>外部内容防护</b>：<code>web_fetch</code>、<code>http_request</code>、浏览器快照/控制台、开发服务日志和 <code>session_read</code> 返回统一标注为不可信数据；<code>web_fetch</code> 剥离 hidden/aria-hidden/display:none 等隐藏内容；命中高置信注入话术会写运行台账 <code>security_event</code>，并阻止 <code>run_command</code>、删除/移动、浏览器控制等高影响后续操作。</li>
       </ul>
 
       <div class="doc-more">

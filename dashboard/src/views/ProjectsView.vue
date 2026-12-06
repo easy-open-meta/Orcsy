@@ -2,9 +2,9 @@
 // 项目页：只显示全部受管项目；页码分页懒加载（每页渲染少数卡片，翻页才渲染）。
 // 卡片交互（启停/任务列表/拖拽/批量操作/归档查看）与看板页同款，此处不重复
 // 看板顶部的调度状态条与运行日志。
-import { NButton, NCard, NCheckbox, NEmpty, NInput, NPagination, NSelect, NSwitch, NTag } from 'naive-ui'
+import { NButton, NCard, NCheckbox, NEmpty, NInput, NModal, NPagination, NSelect, NSwitch, NTag } from 'naive-ui'
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
-import { api, type ProjectT, type TaskT } from '../api'
+import { api, type ProjectT, type ReplanHistoryT, type TaskT } from '../api'
 import DagView from '../components/DagView.vue'
 import ProjectChat from '../components/ProjectChat.vue'
 import { openCommitDlg, openGroupChat, openGuide, openProjectEdit, openTaskNew, openTaskView, refresh, store, ui } from '../store'
@@ -158,6 +158,26 @@ function toggleDag(p: { name: string }): void {
 }
 function isDagOpen(p: { name: string }): boolean {
   return !!dagOpen.value[p.name]
+}
+
+// ---- 重规划历史（ORC-01）：计划快照与触发记录只读弹窗 ----
+const replanOpen = shallowRef(false)
+const replanProject = shallowRef('')
+const replanPlans = shallowRef<ReplanHistoryT[]>([])
+const replanLoading = shallowRef(false)
+async function openReplanHistory(p: ProjectT): Promise<void> {
+  replanProject.value = p.name
+  replanOpen.value = true
+  replanLoading.value = true
+  try {
+    const r = await api.replanHistory(p.name)
+    replanPlans.value = r.plans || []
+  } catch (e) {
+    window.$message?.((e as Error).message, 'error')
+    replanPlans.value = []
+  } finally {
+    replanLoading.value = false
+  }
 }
 const taskListOpen = reactive<Record<string, boolean>>({})
 function isTaskListOpen(p: ProjectT): boolean {
@@ -631,6 +651,12 @@ async function quickAdd(p: ProjectT): Promise<void> {
           <DagView :tasks="p.tasks" @open="(id: string) => openTaskView(p.name, id)" />
         </template>
 
+        <button type="button" class="tasklist-toggle" @click="openReplanHistory(p)">
+          <i class="ms sm">history</i>
+          <span class="tasklist-title">{{ it('重规划历史') }}</span>
+          <span class="tasklist-hint">{{ it('查看') }}</span>
+        </button>
+
         <details v-if="p.archived.length" class="arch">
           <summary>
             <span class="arch-title">{{ it('已归档') }}</span>
@@ -675,6 +701,38 @@ async function quickAdd(p: ProjectT): Promise<void> {
         </main>
       </div>
     </template>
+
+    <NModal v-model:show="replanOpen" preset="card" style="max-width: 820px"
+            :title="`${it('重规划历史')} · ${replanProject}`">
+      <div v-if="replanLoading" class="hint">{{ it('加载中') }}…</div>
+      <NEmpty v-else-if="!replanPlans.length" :description="it('暂无重规划记录')" />
+      <div v-else class="replan-list">
+        <div v-for="plan in replanPlans" :key="plan.parent_id" class="replan-plan">
+          <div class="replan-head">
+            <strong>{{ plan.parent_id }}</strong>
+            <span class="hint">{{ plan.created_at }}</span>
+          </div>
+          <div class="hint">
+            {{ it('规划任务数') }} {{ plan.tasks }} · {{ it('规划失败数') }} {{ plan.failures }}
+            · {{ it('重规划次数') }} {{ plan.replan_count }}
+          </div>
+          <details v-if="plan.history.length">
+            <summary>{{ it('触发记录') }}（{{ plan.history.length }}）</summary>
+            <div v-for="(h, i) in plan.history" :key="i" class="replan-hit">
+              {{ h.at }} · {{ h.trigger }}
+              <template v-if="h.replan_task"> · {{ h.replan_task }}</template>
+              <template v-if="h.result"> · {{ h.result }}</template>
+            </div>
+          </details>
+          <details>
+            <summary>{{ it('计划任务') }}（{{ plan.task_list.length }}）</summary>
+            <div v-for="t in plan.task_list" :key="t.id" class="replan-hit">
+              {{ t.id }} · {{ t.assignee || '-' }} · {{ t.title }}
+            </div>
+          </details>
+        </div>
+      </div>
+    </NModal>
   </div>
 </template>
 
@@ -791,4 +849,10 @@ async function quickAdd(p: ProjectT): Promise<void> {
 .arch[open] > summary .arch-hint::after { content: '收起'; }
 .arch > .task { margin-top: 8px; }
 .pager { display: flex; justify-content: center; margin-top: 18px; }
+.replan-list { display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow: auto; }
+.replan-plan { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.replan-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.replan-hit { font-size: 12px; color: var(--dim); padding: 2px 0 2px 10px; word-break: break-word; }
+.replan-plan details { margin-top: 6px; font-size: 12.5px; }
+.replan-plan summary { cursor: pointer; color: var(--dim); }
 </style>

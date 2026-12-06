@@ -5,7 +5,7 @@ import { isMobile } from './mobile'
 
 export const store = reactive({
   state: null as AppStateT | null,
-  view: 'dash' as 'dash' | 'projects' | 'settings' | 'skills' | 'usage',
+  view: 'dash' as 'dash' | 'projects' | 'settings' | 'skills' | 'usage' | 'eval',
 })
 
 // 设置页当前展开的功能分区（手风琴 key）；跨视图跳转定位用（openSettingsSection）

@@ -41,14 +41,16 @@ DEFAULT_HEARTBEAT = 30.0     # 心跳间隔
 # frontmatter 中由系统维护、不参与指纹的字段
 _SYSTEM_KEYS = frozenset({
     "status", "order", "requeue_seq", "review_pending", "review_round",
-    "qa_round", "created_by", "resume_run", "review_no_tests", "budget",
+    "qa_round", "created_by", "created_at", "finished_at",
+    "manual_revision_minutes", "resume_run", "review_no_tests", "budget",
     "error",
     # 审批批准凭证：调度器领取时消费（删除该行），属系统状态而非用户内容
     "approval_granted",
 })
 
 # 正文里由系统追加的节：指纹只取这些节之前的内容
-_SYSTEM_HEADINGS = ("## 执行进度", "## Agent 处理结果", "## 审查结果")
+_SYSTEM_HEADINGS = ("## 执行进度", "## Agent 处理结果", "## 审查结果",
+                    "## CI 门禁结果", "## 质量门结果")
 
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _FRONTMATTER_RE = re.compile(r"\A---\n(.*?)\n---\n?", re.DOTALL)
@@ -197,12 +199,12 @@ class ProjectClaims:
     # ---- 指纹 ----
 
     def fingerprint(self, task: object, *, model: str = "",
-                    agent_key: str = "") -> str:
+                    agent_key: str = "", runner: str = "") -> str:
         return self._fingerprint_task(task, model=model, agent_key=agent_key,
-                                      depth=0, seen=set())
+                                      runner=runner, depth=0, seen=set())
 
     def _fingerprint_task(self, task: object, *, model: str, agent_key: str,
-                          depth: int, seen: set[str]) -> str:
+                          runner: str = "", depth: int, seen: set[str]) -> str:
         task_id = str(getattr(task, "id", "") or "")
         if depth > 8 or task_id in seen:
             return "cycle"
@@ -221,21 +223,27 @@ class ProjectClaims:
         deps = []
         for dep_id in sorted(str(x) for x in (getattr(task, "depends_on", None) or [])):
             deps.append([dep_id, self._dependency_fingerprint(
-                dep_id, model=model, agent_key=agent_key,
+                dep_id, model=model, agent_key=agent_key, runner=runner,
                 depth=depth + 1, seen=set(seen))])
         guide_hash = self._file_hash(self.project_path / self.guide_rel)
-        payload = json.dumps({
+        fingerprint_data = {
             "meta": user_meta,
             "body": body,
             "deps": deps,
             "guide": guide_hash,
             "model": str(model or ""),
             "agent": str(agent_key or ""),
-        }, ensure_ascii=False, sort_keys=True, default=str)
+        }
+        if runner:
+            # 外部 Harness 才写入；builtin 保持历史指纹完全不变
+            fingerprint_data["runner"] = str(runner)
+        payload = json.dumps(fingerprint_data, ensure_ascii=False,
+                             sort_keys=True, default=str)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def _dependency_fingerprint(self, dep_id: str, *, model: str, agent_key: str,
-                                depth: int, seen: set[str]) -> str:
+                                runner: str = "", depth: int,
+                                seen: set[str]) -> str:
         tasks_dir = self.project_path / self.tasks_rel
         for candidate in (tasks_dir / f"{dep_id}.md",
                           tasks_dir / "done" / f"{dep_id}.md"):

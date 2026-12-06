@@ -89,7 +89,8 @@ class UsageStore:
     def record(self, project: str, task_id: str, outcome: str, turns: int,
                prompt_tokens: int, completion_tokens: int,
                model: str = "", kind: str = "task",
-               role: str = "", agent_name: str = "") -> dict:
+               role: str = "", agent_name: str = "",
+               cached_tokens: int = 0, cache_write_tokens: int = 0) -> dict:
         """追加一条用量记录；写盘失败只记日志，绝不影响任务本身。
 
         kind：task（执行 Agent，默认）/ review（审查 Agent）——审查的 token
@@ -105,6 +106,8 @@ class UsageStore:
             "turns": int(turns or 0),
             "prompt_tokens": int(prompt_tokens or 0),
             "completion_tokens": int(completion_tokens or 0),
+            "cached_tokens": int(cached_tokens or 0),
+            "cache_write_tokens": int(cache_write_tokens or 0),
             "model": str(model or ""),
             "kind": str(kind or "task"),
             "role": str(role or ""),
@@ -119,6 +122,13 @@ class UsageStore:
             else:
                 self._append_disk(entry)
         return entry
+
+    def entries(self, days: int | None = None) -> list[dict]:
+        """返回台账记录副本；days 指定时只返回最近 N 天（OBS-01 指标用）。"""
+        cutoff = time.time() - float(days) * 86400 if days else 0.0
+        with self._lock:
+            return [dict(e) for e in self._entries
+                    if float(e.get("ts") or 0) >= cutoff]
 
     def _append_disk(self, entry: dict) -> None:
         try:
@@ -150,7 +160,8 @@ class UsageStore:
         entries = [{**e, "outcome": entry_outcome(e)} for e in entries]
 
         def blank() -> dict:
-            return {"tasks": 0, "turns": 0, "prompt_tokens": 0, "completion_tokens": 0}
+            return {"tasks": 0, "turns": 0, "prompt_tokens": 0, "completion_tokens": 0,
+                    "cached_tokens": 0, "cache_write_tokens": 0}
 
         total = blank()
         projects: dict[str, dict] = {}
@@ -162,11 +173,15 @@ class UsageStore:
             total["turns"] += int(e.get("turns") or 0)
             total["prompt_tokens"] += int(e.get("prompt_tokens") or 0)
             total["completion_tokens"] += int(e.get("completion_tokens") or 0)
+            total["cached_tokens"] += int(e.get("cached_tokens") or 0)
+            total["cache_write_tokens"] += int(e.get("cache_write_tokens") or 0)
             p = projects.setdefault(e.get("project") or "?", blank())
             p["tasks"] += 1
             p["turns"] += int(e.get("turns") or 0)
             p["prompt_tokens"] += int(e.get("prompt_tokens") or 0)
             p["completion_tokens"] += int(e.get("completion_tokens") or 0)
+            p["cached_tokens"] += int(e.get("cached_tokens") or 0)
+            p["cache_write_tokens"] += int(e.get("cache_write_tokens") or 0)
             at = e.get("at") or ""
             if at > p.get("last_at", ""):
                 p["last_at"] = at
@@ -179,6 +194,8 @@ class UsageStore:
             r["turns"] += int(e.get("turns") or 0)
             r["prompt_tokens"] += int(e.get("prompt_tokens") or 0)
             r["completion_tokens"] += int(e.get("completion_tokens") or 0)
+            r["cached_tokens"] += int(e.get("cached_tokens") or 0)
+            r["cache_write_tokens"] += int(e.get("cache_write_tokens") or 0)
             # 成员明细：小组模式执行记录带 agent_name；审查归属触发它的成员
             # （review 记录的 role/agent_name = 被审查任务的执行成员）
             agent = str(e.get("agent_name") or "").strip()
@@ -188,6 +205,8 @@ class UsageStore:
                 m["turns"] += int(e.get("turns") or 0)
                 m["prompt_tokens"] += int(e.get("prompt_tokens") or 0)
                 m["completion_tokens"] += int(e.get("completion_tokens") or 0)
+                m["cached_tokens"] += int(e.get("cached_tokens") or 0)
+                m["cache_write_tokens"] += int(e.get("cache_write_tokens") or 0)
 
         proj_list = [{"name": name, **agg} for name, agg in projects.items()]
         # 按总 tokens 降序，用量大户排前面
@@ -219,6 +238,8 @@ class UsageStore:
                 d["turns"] += int(e.get("turns") or 0)
                 d["prompt_tokens"] += int(e.get("prompt_tokens") or 0)
                 d["completion_tokens"] += int(e.get("completion_tokens") or 0)
+                d["cached_tokens"] += int(e.get("cached_tokens") or 0)
+                d["cache_write_tokens"] += int(e.get("cache_write_tokens") or 0)
 
         return {
             "total": total,
@@ -257,6 +278,8 @@ class UsageStore:
                 "turns": int(e.get("turns") or 0),
                 "prompt_tokens": int(e.get("prompt_tokens") or 0),
                 "completion_tokens": int(e.get("completion_tokens") or 0),
+                "cached_tokens": int(e.get("cached_tokens") or 0),
+                "cache_write_tokens": int(e.get("cache_write_tokens") or 0),
                 "model": e.get("model") or "",
                 "agent_name": e.get("agent_name") or "",
             })

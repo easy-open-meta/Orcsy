@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .logging_setup import get_logger
+from .runner import RunnerError, RunnerUnavailable, get_runner
 from .tool_specs import DEFAULT_ALLOWED_COMMANDS
 
 if TYPE_CHECKING:
@@ -29,6 +30,84 @@ if TYPE_CHECKING:
 log = get_logger("tools.cmd")
 
 MAX_OUTPUT_CHARS = 6000
+
+# 终端控制序列/不可见字符：防止命令输出里的颜色码、退格、零宽字符被模型
+# 原样抄进源码。只清终端噪声，不改变正常换行/制表符。
+_ANSI_ESCAPE_RE = re.compile(
+    r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))")
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_INVISIBLE_CHAR_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\ufeff]")
+# shell 运算符作为独立 argv 时几乎一定是把 shell 语法误塞进 shell=False 的工具
+_SHELL_OPERATOR_ARGS = frozenset({
+    "&&", "||", ";", "|", ">", ">>", "<", "2>", "2>&1",
+})
+
+
+def _clean_terminal_output(text: str) -> str:
+    """清理终端 ANSI/控制字符，统一换行，避免污染源码。"""
+    if not text:
+        return ""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = _ANSI_ESCAPE_RE.sub("", text)
+    text = _CONTROL_CHAR_RE.sub("", text)
+    return _INVISIBLE_CHAR_RE.sub("", text)
+
+
+def _platform_command_hint() -> str:
+    if os.name == "nt":
+        return ("当前是 Windows：先用 where / Get-Command 确认命令是否存在，"
+                "再改用 PowerShell/cmd 或原生 .exe；不要继续尝试 Unix 专用命令"
+                "（ls/cat/grep/export/rm 等）。")
+    return ("当前是 Unix/Linux：先用 which 确认命令是否存在，再改用 sh/bash "
+            "等价命令；不要继续尝试 PowerShell/cmd/Windows 盘符路径。")
+
+# 验证类命令分类（完成证据）：只认测试/构建/静态检查的常见入口，避免把
+# `cat`/`ls` 之类的普通命令算成「已运行验证」。返回 test/build/lint/typecheck/空。
+_TEST_CMD_RE = re.compile(
+    r"\b(?:pytest|py\.test|unittest|jest|vitest|mocha|playwright|cypress|ctest)\b"
+    r"|\b(?:python[0-9.]*)\s+-m\s+(?:pytest|unittest)\b"
+    r"|\b(?:go|cargo|dotnet|mvn|gradle|gradlew)\b\s+(?:test|verify)\b"
+    r"|\b(?:npm|yarn|pnpm|bun)\b\s+(?:run\s+)?test\b",
+    re.IGNORECASE)
+_TYPECHECK_CMD_RE = re.compile(
+    r"\b(?:tsc|mypy|pyright)\b", re.IGNORECASE)
+_LINT_CMD_RE = re.compile(
+    r"\b(?:ruff|eslint|flake8|pylint|golangci-lint|stylelint)\b", re.IGNORECASE)
+_BUILD_CMD_RE = re.compile(
+    r"\b(?:cargo|go|dotnet)\b\s+build\b"
+    r"|\b(?:mvn|gradle|gradlew)\b\s+(?:package|build|install)\b"
+    r"|\b(?:npm|yarn|pnpm|bun)\b\s+(?:run\s+)?build\b"
+    r"|\b(?:cmake)\b\s+--build\b|\bmake\b",
+    re.IGNORECASE)
+
+
+def classify_verification(command: list[str]) -> str:
+    """把命令归类为 test/build/lint/typecheck；空串 = 非验证类命令。"""
+    if not command:
+        return ""
+    # 只看版本/帮助/仅收集不执行，不算验证证据
+    if any(str(c).lower() in ("--version", "--help", "-h",
+                              "--collect-only", "--co") for c in command[1:]):
+        return ""
+    joined = " ".join(Path(str(c)).name.lower().removesuffix(".exe")
+                      for c in command)
+    for pattern, kind in ((_TEST_CMD_RE, "test"), (_TYPECHECK_CMD_RE, "typecheck"),
+                          (_LINT_CMD_RE, "lint"), (_BUILD_CMD_RE, "build")):
+        if pattern.search(joined):
+            return kind
+    return ""
+
+
+def _record_verification(ctx: ToolContext, kind: str, tool_name: str,
+                         exit_code: int) -> None:
+    """把验证命令结果记入完成证据（只存类别/退出码/工具名，不存命令参数）。"""
+    if not kind:
+        return
+    entries = ctx.evidence.setdefault("verification", [])
+    if len(entries) >= 20:
+        return
+    entries.append({"kind": kind, "exit_code": int(exit_code),
+                    "tool": str(tool_name or "")[:40]})
 
 # 无窗口实例（托盘 exe）派生控制台程序会闪黑窗，CREATE_NO_WINDOW 抑制之
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -159,17 +238,68 @@ def _tool_path_dirs() -> list[str]:
 def _augmented_env(ctx: ToolContext | None = None) -> dict[str, str]:
     """子进程环境：PATH 追加常见安装目录 + 注入配置的自定义变量（代理/镜像等）。
 
-    工具链 home 类约定变量（JAVA_HOME 等）若在系统环境里已存在则原样保留；
-    用户可在 config env.vars 显式设置（如 JAVA_HOME 指向新装 JDK）以影响
-    sdkmanager/gradle 这类按约定变量找工具链的命令。
+    最小权限执行层（exec_sandbox）启用时先移除敏感环境变量（KEY/TOKEN/
+    SECRET/PASSWORD/CREDENTIAL/AUTH），保留系统必需变量与显式 env.vars。
     """
     env = dict(os.environ)
     extra = os.pathsep.join(_tool_path_dirs())
     if extra:
         env["PATH"] = env.get("PATH", "") + os.pathsep + extra
+    sandbox = getattr(ctx, "sandbox", None) if ctx is not None else None
+    if sandbox is not None and getattr(sandbox, "enabled", False) and getattr(
+            sandbox, "scrub_env", False):
+        removed = _scrub_sensitive_env(env, sandbox)
+        if removed and ctx is not None and getattr(ctx, "run_recorder", None) is not None:
+            try:
+                ctx.run_recorder.event("security_event", action="env_scrub",
+                                       removed=removed[:20])
+            except Exception:  # noqa: BLE001 — 台账旁路
+                pass
     if ctx is not None and ctx.extra_env:
         env.update(ctx.extra_env)  # 用户显式配置优先于默认
     return env
+
+
+# 系统必需变量：即使命中敏感词也不能删（否则 Windows 子进程直接起不来）
+_ENV_KEEP = frozenset({
+    "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP",
+    "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
+    "PROGRAMFILES", "PROGRAMFILES(X86)", "COMMONPROGRAMFILES", "OS",
+    "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "USERNAME", "USERDOMAIN",
+    "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "SHELL", "PWD", "HOSTNAME",
+})
+
+
+def _scrub_sensitive_env(env: dict[str, str], sandbox: object) -> list[str]:
+    """按 glob 移除敏感环境变量；返回被移除的变量名。"""
+    allow = {str(x).upper() for x in (getattr(sandbox, "env_allow", None) or [])}
+    patterns = [str(x) for x in (getattr(sandbox, "env_deny_patterns", None) or [])]
+    removed: list[str] = []
+    for key in list(env):
+        upper = key.upper()
+        if upper in _ENV_KEEP or upper in allow:
+            continue
+        if any(fnmatch.fnmatch(upper, pattern.upper()) for pattern in patterns):
+            env.pop(key, None)
+            removed.append(key)
+    return removed
+
+
+def apply_command_sandbox(ctx: ToolContext, command: list[str]) -> list[str]:
+    """给 Agent 命令套最小权限前缀（bwrap/firejail 等）；未配置则原样返回。"""
+    sandbox = getattr(ctx, "sandbox", None)
+    if sandbox is None or not getattr(sandbox, "enabled", False):
+        return command
+    prefix = list(getattr(sandbox, "command_prefix", None) or [])
+    if not prefix:
+        return command
+    if ctx.run_recorder is not None:
+        try:
+            ctx.run_recorder.event("security_event", action="sandbox_prefix",
+                                   prefix=" ".join(prefix)[:300])
+        except Exception:  # noqa: BLE001 — 台账旁路
+            pass
+    return prefix + list(command)
 
 
 def _resolve_new_install(command: list[str]) -> list[str]:
@@ -378,12 +508,25 @@ def _decode_proc_output(raw: bytes) -> str:
 
 def tool_run_command(ctx: ToolContext, args: dict) -> str:
     command = [str(c) for c in args.get("command", [])]
+    bad_ops = [arg for arg in command[1:] if arg in _SHELL_OPERATOR_ARGS]
+    if bad_ops:
+        return ("错误：run_command 直接执行 argv（shell=False），检测到 shell 运算符 "
+                f"{', '.join(repr(x) for x in bad_ops)}。请拆成多次调用，或显式调用"
+                "当前系统 shell（Windows：powershell/cmd；Unix：sh/bash）并把完整"
+                "命令作为一个参数传入。")
     ok, err = check_command_allowed(command, ctx.allowed_commands)
     if not ok:
         return err
+    verification_kind = classify_verification(command)
+    tool_name = Path(command[0]).name if command else ""
     timeout = min(int(args.get("timeout_seconds", 120)), 600)
+    # 配置了 Runner 时必须走 Runner；连接失败 fail closed，不回退本地执行。
+    if get_runner() is not None:
+        return _run_command_via_runner(
+            ctx, command, timeout, verification_kind, tool_name)
     # 新装工具（本进程 PATH 快照里没有）自动到常见安装目录解析
     command = _resolve_new_install(command)
+    command = apply_command_sandbox(ctx, command)
     log.debug("run_command: %s (cwd=%s)", command, ctx.root)
     try:
         # Windows 上用任务对象/进程树终止：start_new_session 让整组进程可一并 kill；
@@ -403,7 +546,8 @@ def tool_run_command(ctx: ToolContext, args: dict) -> str:
         # 给可行动指引：模型常据此判断工具链缺失并转 blocked/调整方案，
         # 而不是反复盲试同一条命令浪费轮次
         return (f"错误：命令 {command[0]} 不存在（未安装或不在 PATH）。"
-                "若是刚通过包管理器安装的工具，用绝对路径调用（如 "
+                + _platform_command_hint()
+                + " 若是刚通过包管理器安装的工具，用绝对路径调用（如 "
                 "\"C:\\Program Files\\Go\\bin\\go.exe\" version，白名单按文件名匹配）；"
                 "若确认未安装，按 env-setup 技能安装；该项目若无法安装此工具链，"
                 "不要反复重试，调用 finish（action=blocked）说明缺少的环境。")
@@ -411,12 +555,20 @@ def tool_run_command(ctx: ToolContext, args: dict) -> str:
     try:
         stdout, stderr = _wait_with_stop(ctx, proc, timeout)
         code = proc.returncode
+        _record_verification(ctx, verification_kind, tool_name, code)
     except _CommandTimeout as e:
+        _record_verification(ctx, verification_kind, tool_name, -1)
         return f"错误：命令超时（>{timeout}s）\n{e.out[:MAX_OUTPUT_CHARS]}"
     finally:
         unregister_child_proc(proc)
-    stdout_text = _decode_proc_output(stdout)
-    stderr_text = _decode_proc_output(stderr)
+    return _format_command_output(
+        code, _decode_proc_output(stdout), _decode_proc_output(stderr))
+
+
+def _format_command_output(code: int, stdout_text: str, stderr_text: str) -> str:
+    """统一 run_command 的本地/Runner 输出格式（清理控制字符 + 截断 + 网络提示）。"""
+    stdout_text = _clean_terminal_output(stdout_text)
+    stderr_text = _clean_terminal_output(stderr_text)
     out = (stdout_text or "") + (("\n[stderr]\n" + stderr_text) if stderr_text else "")
     if len(out) > MAX_OUTPUT_CHARS:
         # 头尾保留：命令回显/进度在头部，报错摘要多在尾部
@@ -434,6 +586,53 @@ def tool_run_command(ctx: ToolContext, args: dict) -> str:
                 "阶段二B 改国内镜像直下（如 Go 用 https://golang.google.cn/dl/，"
                 "无需代理）。改配置后重试即可，不要盲目重复同一条命令。")
     return f"退出码 {code}\n{out or '（无输出）'}"
+
+
+def _run_command_via_runner(ctx: ToolContext, command: list[str], timeout: int,
+                            verification_kind: str, tool_name: str) -> str:
+    """Runner 执行分支：外部容器只挂项目盘，失败时绝不回退本地。"""
+    runner = get_runner()
+    if runner is None:  # 理论上调用方已判断；防御式兜底
+        return "错误：Runner 配置异常"
+    try:
+        result = runner.run(
+            command,
+            cwd=ctx.root,
+            timeout=timeout,
+            env=dict(ctx.extra_env or {}),
+            allowed_commands=ctx.allowed_commands,
+            stop_event=ctx.stop_event,
+        )
+    except RunnerUnavailable as e:
+        return ("错误：Runner 不可用（"
+                f"{e}）。已配置 Runner，但当前无法连接；为避免静默降级到不安全"
+                "的本地执行，本次命令未执行。请检查 orcsy-runner 服务与 "
+                "ORCSY_RUNNER_SOCKET 挂载。")
+    except RunnerError as e:
+        return f"错误：Runner 执行失败：{e}"
+
+    if result.cancelled:
+        _record_verification(ctx, verification_kind, tool_name, -1)
+        raise TaskStopped()
+    if result.timed_out:
+        _record_verification(ctx, verification_kind, tool_name, -1)
+        out = (result.stdout
+               + (("\n[stderr]\n" + result.stderr) if result.stderr else ""))
+        return f"错误：命令超时（>{timeout}s）\n{out[:MAX_OUTPUT_CHARS]}"
+    if result.error:
+        _record_verification(ctx, verification_kind, tool_name, -1)
+        hint = ""
+        if "不存在" in result.error or "not found" in result.error.lower():
+            target = os.environ.get("ORCSY_RUNNER_OS", "linux").strip().lower()
+            if target.startswith("win"):
+                platform_hint = "Runner 目标是 Windows：用 where/Get-Command 与 PowerShell/cmd。"
+            else:
+                platform_hint = "Runner 目标是 Linux：用 which 与 sh/bash，勿用 PowerShell/cmd。"
+            hint = ("。若是刚安装的工具，确认 Runner 镜像内已安装并在 PATH；"
+                    "Runner 与 App 的 PATH 不共享。" + platform_hint)
+        return f"错误：{result.error}{hint}"
+    _record_verification(ctx, verification_kind, tool_name, result.code)
+    return _format_command_output(result.code, result.stdout, result.stderr)
 
 
 class _CommandTimeout(Exception):

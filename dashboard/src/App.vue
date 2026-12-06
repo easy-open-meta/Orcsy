@@ -267,6 +267,7 @@ onUnmounted(() => { window.clearInterval(timer); pendingWatch?.() })
             <NTab name="settings">{{ t('设置') }}</NTab>
             <NTab name="skills">{{ t('技能') }}</NTab>
             <NTab name="usage">{{ t('用量') }}</NTab>
+            <NTab name="eval">{{ t('评测') }}</NTab>
           </NTabs>
           <NTag v-if="updPhase === 'available'" size="small" type="error" :bordered="false"
                 :title="t('发现新版本，点击立即更新')"><i class="ms sm">update</i> {{ t('可更新') }}</NTag>
@@ -308,6 +309,7 @@ onUnmounted(() => { window.clearInterval(timer); pendingWatch?.() })
           <span class="msub" v-else-if="store.view === 'settings'">{{ t('设置') }}</span>
           <span class="msub" v-else-if="store.view === 'skills'">{{ t('技能') }}</span>
           <span class="msub" v-else-if="store.view === 'usage'">{{ t('用量') }}</span>
+          <span class="msub" v-else-if="store.view === 'eval'">{{ t('评测') }}</span>
           <span class="msub" v-else>…</span>
         </div>
         <div class="mspace" />
@@ -333,6 +335,7 @@ onUnmounted(() => { window.clearInterval(timer); pendingWatch?.() })
             <button class="menu-item" :class="{ on: store.view === 'settings' }" @click="go('settings')"><i class="ms">settings</i> {{ t('设置') }}</button>
             <button class="menu-item" :class="{ on: store.view === 'skills' }" @click="go('skills')"><i class="ms">extension</i> {{ t('技能') }}</button>
             <button class="menu-item" :class="{ on: store.view === 'usage' }" @click="go('usage')"><i class="ms">analytics</i> {{ t('用量') }}</button>
+            <button class="menu-item" :class="{ on: store.view === 'eval' }" @click="go('eval')"><i class="ms">science</i> {{ t('评测') }}</button>
           </div>
           <div class="menu-sep" />
           <div class="menu-nav">

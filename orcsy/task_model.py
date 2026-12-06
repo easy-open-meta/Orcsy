@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -102,7 +103,17 @@ class Task:
     parent_id: str = ""      # 所属父需求或触发当前 Bug 的 QA 任务 ID
     split_depth: int = 0     # 拆分深度（用户下发=0，PM 拆出=1），防 PM 递归无限拆分
     qa_round: int = 0        # QA 回归测试已执行轮数（防 Bug 修复死循环）
+    # 预估耗时（frontmatter estimate_minutes，分钟）：ORC-01 时间超限触发重规划；
+    # None = 未预估，不参与时间判定
+    estimate_minutes: int | None = None
     created_by: str = ""     # 创建者标识（user / issue / pm / qa）
+    # 时间戳（frontmatter created_at / finished_at）：OBS-01 等待时间与端到端
+    # 时长口径。旧任务缺省为空，指标按不可用处理，不伪造时间。
+    created_at: str = ""
+    finished_at: str = ""
+    # 人工修订耗时（frontmatter manual_revision_minutes，可选）：人工在看板/
+    # 评论中处理审查意见或改需求的耗时；由人工填写，系统只聚合，不自动猜测。
+    manual_revision_minutes: float | None = None
     # 执行前是否需要人类审批（frontmatter requires_human_approval，三态）：
     # True 必等、False 必不等、None 未标注 → 继承全局开关 task_approval.enabled。
     # 判定逻辑在 task_approval.needs_approval，这里只承载原始标注
@@ -226,6 +237,26 @@ def parse_task_file(path: Path) -> Task:
         qa_round = int(qa_raw.strip())
 
     created_by = str(meta.get("created_by") or "").strip()
+    created_at = str(meta.get("created_at") or "").strip()
+    finished_at = str(meta.get("finished_at") or "").strip()
+    manual_revision_minutes: float | None = None
+    mr_raw = meta.get("manual_revision_minutes")
+    if isinstance(mr_raw, (int, float)) and not isinstance(mr_raw, bool):
+        manual_revision_minutes = max(0.0, float(mr_raw))
+    elif isinstance(mr_raw, str):
+        try:
+            manual_revision_minutes = max(0.0, float(mr_raw.strip()))
+        except ValueError:
+            manual_revision_minutes = None
+
+    estimate_minutes: int | None = None
+    est_raw = meta.get("estimate_minutes")
+    if isinstance(est_raw, int) and not isinstance(est_raw, bool) and est_raw > 0:
+        estimate_minutes = est_raw
+    elif isinstance(est_raw, str) and est_raw.strip().isdigit():
+        estimate_minutes = int(est_raw.strip()) or None
+    if estimate_minutes is not None and estimate_minutes > 1440:
+        estimate_minutes = 1440
 
     # 三态审批标注：只认布尔（含 true/false 字符串），其余一律按未标注
     rha_raw = meta.get("requires_human_approval")
@@ -267,7 +298,11 @@ def parse_task_file(path: Path) -> Task:
         parent_id=parent_id,
         split_depth=split_depth,
         qa_round=qa_round,
+        estimate_minutes=estimate_minutes,
         created_by=created_by,
+        created_at=created_at,
+        finished_at=finished_at,
+        manual_revision_minutes=manual_revision_minutes,
         requires_human_approval=requires_human_approval,
         approval_granted=approval_granted,
     )
@@ -491,11 +526,18 @@ def set_task_file_status(path: Path, status: str) -> bool:
         return False
     if status == "open":
         seq = _next_requeue_seq(path.parent)
-        return (_set_frontmatter_field(path, text, "status", str(status))
-                and _set_frontmatter_field(path, None, "requeue_seq", str(seq)))
+        changed = (_set_frontmatter_field(path, text, "status", str(status))
+                   and _set_frontmatter_field(path, None, "requeue_seq", str(seq)))
+        if changed:
+            _set_frontmatter_field(path, None, "finished_at", None)
+        return changed
     changed = _set_frontmatter_field(path, text, "status", str(status))
     if changed:
         _set_frontmatter_field(path, None, "requeue_seq", None)  # 清除受阻戳
+        if status in ("done", "blocked", "cancelled"):
+            _set_frontmatter_field(
+                path, None, "finished_at",
+                _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     return changed
 
 
@@ -537,6 +579,17 @@ def _next_requeue_seq(tasks_dir: Path) -> int:
     return seq + 1
 
 
+_YAML_PLAIN_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./ -]*$")
+
+
+def _yaml_scalar(value: str) -> str:
+    """frontmatter 标量安全写法：普通值裸写，含 YAML 特殊字符时双引号转义。"""
+    raw = str(value)
+    if _YAML_PLAIN_RE.fullmatch(raw):
+        return raw
+    return json.dumps(raw, ensure_ascii=False)
+
+
 def _set_frontmatter_field(path: Path, text: str | None, field: str,
                            value: str | None) -> bool:
     """写入/更新/删除 frontmatter 的单行字段（value=None 表示删除该行）。
@@ -548,6 +601,7 @@ def _set_frontmatter_field(path: Path, text: str | None, field: str,
             text = path.read_text(encoding="utf-8")
         except OSError:
             return False
+    safe_value = _yaml_scalar(value) if value is not None else None
     m = _FRONTMATTER_SPLIT_RE.match(text)
     if m:
         if value is None:
@@ -556,14 +610,14 @@ def _set_frontmatter_field(path: Path, text: str | None, field: str,
             front = re.sub(rf"^{field}:.*\n?", "", m.group(0), flags=re.MULTILINE)
             new_text = front + text[m.end():]
         elif re.search(rf"^{field}:.*$", m.group(0), re.MULTILINE):
-            front = re.sub(rf"^{field}:.*$", f"{field}: {value}",
+            front = re.sub(rf"^{field}:.*$", f"{field}: {safe_value}",
                            m.group(0), flags=re.MULTILINE)
             new_text = front + text[m.end():]
         else:
             new_text = _insert_frontmatter_field(text, m.group(0), m.end(),
-                                                 f"{field}: {value}\n")
+                                                 f"{field}: {safe_value}\n")
     elif value is not None:
-        new_text = f"---\n{field}: {value}\n---\n\n{text}"
+        new_text = f"---\n{field}: {safe_value}\n---\n\n{text}"
     else:
         return True  # 无 frontmatter 也没有可删的字段
     try:

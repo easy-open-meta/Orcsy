@@ -25,6 +25,7 @@ from orcsy.config import load_config
 from orcsy.updater import (UpdateError, _clean_env, _copier_bat, _pick_update_asset,
                            _watchdog_bat, _watchdog_bat_elevated, _WATCHDOG_FLAGS,
                            append_install_log, check_update, clear_update_result,
+                           configure_update_result_path,
                            detect_installer_version, download_installer,
                            fetch_expected_sha256, install_log_path, is_writable,
                            parse_sha256_file, parse_version, prune_stale_download_dirs,
@@ -211,7 +212,7 @@ def check_apply_gate() -> None:
 def check_watchdog_script() -> None:
     cmd = _watchdog_bat(Path("D:/x"), Path("C:/u/logs/install.log"),
                         Path("C:/t/orcsy-update-result.json"),
-                        Path("D:/x/orcsy-tray.exe"), 4321)
+                        Path("D:/x/orcsy-tray.exe"), 4321, "abc123")
     # 零 UAC：绝不出现提权动词
     assert "runas" not in cmd and "ShellExecute" not in cmd
     assert '\\"' not in cmd, f"引号被转义，cmd 会解析失败：{cmd}"
@@ -226,8 +227,9 @@ def check_watchdog_script() -> None:
     assert 'set "PYINSTALLER_RESET_ENVIRONMENT=1"' in cmd
     # 结果标记必须在拉起程序之前写（新进程启动即消费，防竞态误报）
     launch_at = cmd.index('start "" "%TRAY%"')
-    assert cmd.index('echo {"ok": true}') < launch_at
-    assert cmd.index('echo {"ok": false, "reason": "%REASON%"}') < launch_at
+    assert 'set "IID=abc123"' in cmd
+    assert cmd.index('echo {"ok": true, "install_id": "%IID%"}') < launch_at
+    assert cmd.index('echo {"ok": false, "reason": "%REASON%", "install_id": "%IID%"}') < launch_at
     # 健康检查 = 结果标记被新进程消费（进程存活会骗过卡死在错误框的 exe）
     assert 'if not exist "%RESULT%"' in cmd
     assert "tasklist" not in cmd and "find /I" not in cmd  # 控制台子进程会弹窗，弃用
@@ -272,22 +274,29 @@ def check_clean_env() -> None:
 
 
 def check_update_result_marker() -> None:
-    clear_update_result()
-    assert read_update_result() is None
-    write_update_result({"ok": False, "reason": "tray-missing"})
-    res = read_update_result()
-    assert res == {"ok": False, "reason": "tray-missing"}, res
-    # 时效：新写的标记在窗口内可读；把 mtime 拨到窗口外（模拟历史残留，如
-    # 手动安装包升级后的首次启动读到几天前的标记）→ 不再当作本次升级结果
-    stale = time.time() - 31 * 60
-    os.utime(update_result_path(), (stale, stale))
-    assert read_update_result() is None, "过期残留不得弹窗"
-    clear_update_result()
-    assert read_update_result() is None
-    # reason → 中文说明兜底
-    assert "orcsy-tray" in result_message("tray-missing")
-    assert "未知" in result_message("no-such-reason") or "no-such-reason" in result_message("no-such-reason")
-    print("更新结果标记读写 + 时效过滤 + reason 中文映射 ✅")
+    td = Path(tempfile.mkdtemp(prefix="upd-marker-"))
+    configure_update_result_path(td / "state" / "result.json")
+    try:
+        clear_update_result()
+        assert read_update_result() is None
+        write_update_result({"ok": False, "reason": "tray-missing"})
+        res = read_update_result()
+        assert res == {"ok": False, "reason": "tray-missing"}, res
+        # 时效：新写的标记在窗口内可读；把 mtime 拨到窗口外（模拟历史残留，如
+        # 手动安装包升级后的首次启动读到几天前的标记）→ 不再当作本次升级结果
+        stale = time.time() - 31 * 60
+        os.utime(update_result_path(), (stale, stale))
+        assert read_update_result() is None, "过期残留不得弹窗"
+        clear_update_result()
+        assert read_update_result() is None
+        # reason → 中文说明兜底
+        assert "orcsy-tray" in result_message("tray-missing")
+        assert "未知" in result_message("no-such-reason") or "no-such-reason" in result_message("no-such-reason")
+        print("更新结果标记读写 + 时效过滤 + reason 中文映射 ✅")
+    finally:
+        clear_update_result()
+        configure_update_result_path(None)
+        shutil.rmtree(td, ignore_errors=True)
 
 
 def check_install_log() -> None:
@@ -485,6 +494,7 @@ def check_config_roundtrip() -> None:
         cfg = load_config(tmp / "config.yaml")
         assert cfg.update.repo == "https://gitee.com/o/r"
         assert cfg.update.token == "tok-1" and cfg.update.auto_check is False
+        assert cfg.update.channel == "latest"  # 旧配置缺省 latest
         # 老配置没有 update 节（或 repo 留空）→ 回退官方默认源，零配置可检查更新
         from orcsy.config import DEFAULT_UPDATE_REPO
         bare = tmp / "bare.yaml"
@@ -493,9 +503,71 @@ def check_config_roundtrip() -> None:
         empty = tmp / "empty.yaml"
         empty.write_text("llm:\n  api_key: sk-x\nupdate:\n  repo: \"\"\n", encoding="utf-8")
         assert load_config(empty, require_api_key=False).update.repo == DEFAULT_UPDATE_REPO
-        print("config.yaml update 节读回（含缺省回退官方源）✅")
+        stable = tmp / "stable.yaml"
+        stable.write_text("llm:\n  api_key: sk-x\nupdate:\n  channel: stable\n",
+                          encoding="utf-8")
+        assert load_config(stable, require_api_key=False).update.channel == "stable"
+        bad = tmp / "bad.yaml"
+        bad.write_text("llm:\n  api_key: sk-x\nupdate:\n  channel: nightly\n",
+                       encoding="utf-8")
+        try:
+            load_config(bad, require_api_key=False)
+        except ValueError as e:
+            assert "channel" in str(e)
+        else:
+            raise AssertionError("非法通道应加载期报错")
+        print("config.yaml update 节读回（含通道校验/缺省 latest）✅")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def check_channel_selection() -> None:
+    """latest=最高版本；stable=说明标注「发布通道：stable」的最高版本。"""
+    def rel(tag, body="", assets=None):
+        return {"tag_name": tag, "body": body,
+                "assets": assets or [{"name": f"orcsy-update-{tag.lstrip('Vv')}.zip",
+                                      "browser_download_url": f"https://gitee.com/o/r/{tag}.zip"}]}
+    RELEASES = [
+        rel("V0.16.0", "latest only"),
+        rel("V0.15.0", "发布通道：stable"),
+        rel("V0.14.0", "[stable] older"),
+    ]
+
+    class FakeList(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps(RELEASES).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a): pass
+
+    class _Srv(socketserver.ThreadingTCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    srv = _Srv(("127.0.0.1", 0), FakeList)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        r = check_update({"repo": "https://gitee.com/o/r", "api_base": base,
+                          "channel": "latest"}, "0.13.0")
+        assert r["latest"] == "V0.16.0" and r["channel"] == "latest", r
+        r = check_update({"repo": "https://gitee.com/o/r", "api_base": base,
+                          "channel": "stable"}, "0.13.0")
+        assert r["latest"] == "V0.15.0" and r["channel"] == "stable", r
+        RELEASES[:] = [rel("V0.16.0", "latest only")]
+        try:
+            check_update({"repo": "https://gitee.com/o/r", "api_base": base,
+                          "channel": "stable"}, "0.13.0")
+            raise AssertionError("无 stable 标记应报错")
+        except UpdateError as e:
+            assert "stable" in str(e) and "发布通道" in str(e)
+    finally:
+        srv.shutdown()
+    print("更新通道：latest 最高版本 / stable 标记选择 / 无标记报错 ✅")
 
 
 # ---- 提权兜底（安装目录不可写，如 C:\Program Files\Orcsy） ----
@@ -534,7 +606,8 @@ def check_watchdog_elevated_script() -> None:
                                  Path("C:/u/logs/install.log"),
                                  Path("C:/t/orcsy-update-result.json"),
                                  Path("C:/Program Files/Orcsy/orcsy-tray.exe"),
-                                 4321, Path("C:/u/temp/orcsy-elev-1/copy-done.txt"))
+                                 4321, Path("C:/u/temp/orcsy-elev-1/copy-done.txt"),
+                                 "abc123")
     cmd.encode("ascii")
     # 看护自身绝不提权（UAC 只发生在拉起复制脚本那一次）
     assert "runas" not in cmd and "ShellExecute" not in cmd
@@ -545,8 +618,9 @@ def check_watchdog_elevated_script() -> None:
     assert 'start "" "%TRAY%" --tray' in cmd
     # 结果标记先写后拉（契约同零 UAC 版）
     launch_at = cmd.index('start "" "%TRAY%"')
-    assert cmd.index('echo {"ok": true}') < launch_at
-    assert cmd.index('echo {"ok": false, "reason": "%REASON%"}') < launch_at
+    assert 'set "IID=abc123"' in cmd
+    assert cmd.index('echo {"ok": true, "install_id": "%IID%"}') < launch_at
+    assert cmd.index('echo {"ok": false, "reason": "%REASON%", "install_id": "%IID%"}') < launch_at
     # 健康检查 = result 被新进程消费；出错才开日志
     assert 'if not exist "%RESULT%"' in cmd
     assert cmd.index('start "" notepad') > cmd.index(":finish")
@@ -625,7 +699,9 @@ def check_elevated_install_flow() -> None:
         assert "-Verb RunAs" in joined and "orcsy-elev-copy.bat" in joined
         assert ps_cmd[0] == "powershell" and "-NoProfile" in ps_cmd
         # 崩溃面包屑已写（进程退出前被杀 → 下次启动如实报中断）
-        assert read_update_result() == {"ok": False, "reason": "install-interrupted"}
+        res = read_update_result()
+        assert res and res.get("ok") is False and res.get("reason") == "install-interrupted"
+        assert res.get("install_id"), res
         log_text = logf.read_text(encoding="utf-8")
         assert "提权安装" in log_text and "UAC 已批准" in log_text
         clear_update_result()
@@ -937,10 +1013,71 @@ def check_install_worker_unexpected_error() -> None:
         log_tail = U.read_install_log(state.install_log)
         assert "NameError" in log_tail and "Traceback" in log_tail, log_tail
         assert U.update_result_path().exists(), "失败面包屑必须落盘供重启后消费"
+        assert str(tmp) in str(U.update_result_path()), \
+            "结果标记必须绑定当前实例配置目录，不能写共享 %TEMP%"
         res = U.read_update_result()
         assert res is not None and res.get("ok") is False, res
         print("安装线程非预期异常兜底（落日志+error 态+失败标记）✅")
     finally:
+        U.clear_update_result()  # 不得把测试失败标记留给真实安装版消费
+        U.configure_update_result_path(None)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def check_isolated_result_marker() -> None:
+    """结果标记只认配置目录 + 本次 install intent；不碰共享 %TEMP% 旧文件。"""
+    import orcsy.updater as U
+    from orcsy.config import AppConfig, LLMConfig, UpdateConfig, WebConfig
+    from orcsy.scheduler import Scheduler
+    from orcsy.web import AppState
+
+    tmp = Path(tempfile.mkdtemp(prefix="upd-marker-"))
+    old_open = U.open_install_log
+    old_can_apply = U.can_apply
+    U.open_install_log = lambda _p: None
+    U.can_apply = lambda: True
+    try:
+        cfg = AppConfig(
+            llm=LLMConfig(api_key="", base_url="http://localhost:9", model="m"),
+            update=UpdateConfig(auto_check=False),
+            web=WebConfig(host="127.0.0.1", auth_password=""),
+            source_path=tmp / "config.yaml")
+        (tmp / "logs").mkdir(parents=True, exist_ok=True)
+        (tmp / "logs" / "install.log").write_text("== install ==\n", encoding="utf-8")
+        U.configure_update_result_path(tmp / "state" / "orcsy-update-result.json")
+        # 无 intent 的标记（旧格式/测试残留）只清理、不弹窗
+        U.write_update_result({"ok": False, "reason": "install-unexpected-error"})
+        old_format = AppState(cfg, Scheduler(cfg))
+        assert old_format.update_result is None, old_format.update_result
+        assert not U.update_result_path().exists()
+        # 只有同一次安装的 intent + 相同 ID + 相同 app_dir 才会被消费
+        intent = U.begin_update_attempt(
+            Path(sys.executable).parent, tmp / "logs" / "install.log", "0.99.0")
+        U.write_update_result({"ok": False, "reason": "tray-missing",
+                               "install_id": intent["install_id"]})
+        accepted = AppState(cfg, Scheduler(cfg))
+        assert accepted.update_result is not None, accepted.update_result
+        assert not U.update_intent_path().exists()
+        assert not U.update_result_path().exists()
+        # ID 不一致同样忽略并清理
+        intent = U.begin_update_attempt(
+            Path(sys.executable).parent, tmp / "logs" / "install.log", "0.99.0")
+        U.write_update_result({"ok": False, "reason": "tray-missing",
+                               "install_id": "wrong-id"})
+        rejected = AppState(cfg, Scheduler(cfg))
+        assert rejected.update_result is None, rejected.update_result
+        assert not U.update_intent_path().exists()
+        assert not U.update_result_path().exists()
+        U.configure_update_result_path(None)
+        assert U.update_result_path() != (
+            Path(tempfile.gettempdir()) / "orcsy-update-result.json")
+        print("结果标记按配置目录+intent+ID 隔离；旧共享文件不再参与 ✅")
+    finally:
+        U.open_install_log = old_open
+        U.can_apply = old_can_apply
+        U.clear_update_intent()
+        U.clear_update_result()
+        U.configure_update_result_path(None)
         shutil.rmtree(tmp, ignore_errors=True)
 
 
@@ -958,6 +1095,7 @@ def main() -> int:
     check_install_log()
     check_check_update()
     check_check_update_github()
+    check_channel_selection()
     check_config_roundtrip()
     check_is_writable()
     check_copier_script()
@@ -970,6 +1108,7 @@ def main() -> int:
     check_update_apply_keeps_sha_state()
     check_prune_stale_dirs()
     check_install_worker_unexpected_error()
+    check_isolated_result_marker()
     print("\n全部断言通过 ✅")
     return 0
 

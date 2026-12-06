@@ -26,10 +26,12 @@ from .resilience import (configure as configure_resilience,
 from .config import (
     AppConfig,
     resolve_commands,
+    resolve_code_graph,
     resolve_commit_and_merge,
     resolve_git_author,
     resolve_llm,
     resolve_permission_mode,
+    resolve_replan,
     resolve_tools,
 )
 from .issues import sync_issues
@@ -99,6 +101,12 @@ class Scheduler:
                          risk_approval_cfg=config.risk_approval,
                          approval_providers=config.approval_providers,
                          approvers=config.approvers,
+                         operation_policy=config.operation_policy,
+                         exec_sandbox=config.exec_sandbox,
+                         transactional_sandbox=config.transactional_sandbox,
+                         code_graph=resolve_code_graph(config.code_graph, p),
+                         replan_cfg=resolve_replan(config.replan, p),
+                         harnesses=config.harnesses,
                          agent_profiles=config.agent_profiles,
                          global_tools=config.tools)
             for p in config.projects
@@ -216,6 +224,12 @@ class Scheduler:
                          risk_approval_cfg=cfg.risk_approval,
                          approval_providers=cfg.approval_providers,
                          approvers=cfg.approvers,
+                         operation_policy=cfg.operation_policy,
+                         exec_sandbox=cfg.exec_sandbox,
+                         transactional_sandbox=cfg.transactional_sandbox,
+                         code_graph=resolve_code_graph(cfg.code_graph, p),
+                         replan_cfg=resolve_replan(cfg.replan, p),
+                         harnesses=cfg.harnesses,
                          agent_profiles=cfg.agent_profiles,
                          global_tools=cfg.tools)
             for p in cfg.projects

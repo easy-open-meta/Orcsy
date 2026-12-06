@@ -6,7 +6,7 @@ English | [简体中文](README.zh-CN.md)
 
 > Orcsy is an Agent task-orchestration system that plugs into any LLM API. Write tasks as Markdown, and a scheduler scans each managed project's `tasks/` directory, dispatching them by priority (P0 → P4) to that project's dedicated Agent. The Agent reads and writes real code and runs tests inside an isolated git worktree; on completion an **independent review gate** audits the work, changes land incrementally in the main working tree, and the **final commit is confirmed by a human** — a trusted unattended loop with idempotent dispatch, lease-based resume, budget/circuit-breaker guards and per-task run ledgers, all visible on the web dashboard.
 
-![version](https://img.shields.io/badge/version-0.37.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
+![version](https://img.shields.io/badge/version-0.38.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
 
 
 ```
@@ -31,13 +31,15 @@ English | [简体中文](README.zh-CN.md)
 ## ✨ Features
 
 - **Multi-model Agent team** — PM / Backend / Frontend / QA crews: the PM decomposes DAG subtasks read-only or dispatches directly; developers code in task-isolated worktrees with upstream API contracts injected; QA drives local servers and browsers for E2E testing, files defects and auto-regresses — one requirement closes in a single cycle.
-- **Trusted unattended pipeline** — independent review model as a pre-merge gate (failures return for rework), idempotent dispatch with TTL leases and stale-lease checks, crash resume without duplicate commits, a human-gated commit/push page, high-risk pre-merge approval (single operator or a quorum via GitLab / GitHub / Feishu / DingTalk, with visual provider setup and per-vendor permission hints), token/cost hard gates, circuit breaker, and an append-only write audit log.
-- **🧠 Project memory & context** — `ARCHITECTURE.md` architecture blackboard plus `PROJECT_NOTES.md` lessons (injected into every task; archives to `LONG_TERM_MEMORY.md` when full), a requirement-batch clipboard for temporary ports/credentials, summary-based context trimming that keeps early facts alive, and read-only `delegate_explore` sub-agents.
+- **Trusted unattended pipeline** — independent review model as a pre-merge gate (failures return for rework), idempotent dispatch with TTL leases and stale-lease checks, crash resume without duplicate commits, a human-gated commit/push page, high-risk pre-merge approval (single operator or a quorum via GitLab / GitHub / Feishu / DingTalk, with visual provider setup and per-vendor permission hints), token/cost hard gates, circuit breaker, and an append-only write audit log; pre-merge CI steps and deterministic quality gates (hallucinated dependencies, unhandled async, plaintext secret leaks) block bad changes before the AI review, review findings are verified against real files/lines, every run leaves completion evidence, and a task-level transaction can roll back worktree files on cancel/error.
+- **🧭 Adaptive execution** — plan snapshots and dynamic replanning pause downstream tasks instead of cascading failures when assumptions break, the same task type fails twice, or runtime blows past the estimate; external coding CLIs plug in through a harness registry with a JSONL completion contract.
+- **🧠 Project memory & context** — `ARCHITECTURE.md` architecture blackboard plus `PROJECT_NOTES.md` lessons (injected into every task; archives to `LONG_TERM_MEMORY.md` when full), a requirement-batch clipboard for temporary ports/credentials, summary-based context trimming that keeps early facts alive, read-only `delegate_explore` sub-agents, code graph indexing (`code_map`) and prompt-cache-aware accounting for large repositories and repeated runs.
 - **Any LLM, Markdown tasks** — OpenAI-compatible and Anthropic protocols with native function calling (DeepSeek / GLM / Kimi / Qwen / Ollama / vLLM…); one `.md` per task, one `AGENT.md` per project, optional per-project model binding.
-- **🛠️ Sandboxed tools & approvals** — file tools confined to the project, 90+ whitelisted commands across 9 ecosystems, three permission modes with a dashboard approval queue, and silent toolchain installation (China mirrors included).
+- **🛠️ Sandboxed tools & approvals** — file tools confined to the project, 90+ whitelisted commands across 9 ecosystems, three permission modes with a dashboard approval queue, silent toolchain installation (China mirrors included), operation-level risk classes (read/test/local_write/commit/merge/deploy → allow/ask/deny, deny wins), and an env-scrubbed `run_command` layer with an optional bwrap/firejail prefix; cross-platform command guidance injects the actual OS / shell / path separator, enforces argv-only semantics, rejects shell operators, and points failures to `where`/`which` instead of blind shell switching.
 - **🌐 Local debugging & browser automation** — built-in CDP client for Chrome / Edge (element snapshots, ref-based click/type, screenshots, console/network), plus `dev_server_*` and `http_request`; opt-in.
-- **🛡️ Security by default** — secrets are masked locally before model calls and restored when written back; unified egress allowlist for all app-initiated HTTP; dashboard login (PBKDF2) mandatory on any non-loopback bind.
+- **🛡️ Security by default** — secrets are masked locally before model calls and restored when written back; unified egress allowlist for all app-initiated HTTP; dashboard login (PBKDF2) mandatory on any non-loopback bind; external tool output (web_fetch / http_request / browser / dev-server logs / session clipboard) is labeled untrusted, hidden HTML is stripped, high-confidence injection patterns are audited, and high-impact follow-up actions are blocked.
 - **📱 Dashboard & mobile** — overview, task CRUD and drag-sort, human-gated commit page with diffs, run logs with collapsible model thinking, usage heatmap, tray / autostart / self-update / alerts; scan-to-connect mobile layout with PWA install.
+- **🧪 Blind evaluation & closed-loop metrics** — `eval.yaml` defines blind/heldout tasks and acceptance argv; preview and run in the background, then download a JSON report or an artifact bundle (manifest/policy/prompts/traces/checksums). The Usage page tracks throughput, cancel/rework rates, P95, unit cost, cache hit rate and 7–90 day daily trends, and warns when more throughput is not effective scaling.
 - **🧩 Repo compatibility** — gitlink / nested repositories automatically fall back to serial main-workspace mode; the commit page groups changes by repo and commits nested repos before parent pointers.
 - **Skill library & Issues** — import user-level skills from ZCode / Claude Code / Codex (index-only injection, full text on demand); bind GitHub / Gitee / GitLab / Gitea and import open Issues one-way.
 - **Zero-friction onboarding** — adding a project only creates `tasks/` and `AGENT.md`; tech stack is detected to pre-fill run and test commands.
@@ -109,6 +111,8 @@ See the "Native Linux Deployment" section below.
 
 The image is based on Python 3.12 slim, built in multi-stage uv steps and reproducible from `uv.lock`; it ships `git` and tini (PID 1 signal forwarding), and the app process runs as a non-root user (`orcsy`) with bind-mount permissions fixed automatically by the entrypoint. Tray and browser-opening are disabled in containers (`--no-tray --no-browser`); core capabilities (dashboard + scheduler + Agent execution) are identical to the desktop edition.
 
+**Command Runner (default Docker Compose).** `docker compose up -d` starts two containers from the same image: `orcsy` (dashboard, scheduler, LLM calls, `/data`) and `orcsy-runner` (executes `run_command`). The Runner mounts only `./projects`, **not `/data`**, so Agent commands cannot read `config.yaml` or API keys. Users still deploy once; there is no second manual deployment. If the Runner is unavailable, `run_command` fails closed instead of silently falling back to local execution. `run_command` and the optional LSP semantic layer (`multilspy`, default off) both run in the Runner; `dev_server_start` (default off) and external harnesses still run in the App, so keep them disabled for untrusted projects until they are migrated. Credential storage and execution isolation are separate boundaries; see [design-credential-security.md](docs/design-credential-security.md). A single `docker run` container keeps the legacy local mode; to use the Runner outside Compose, set `ORCSY_RUNNER_SOCKET` and start `orcsy runner` separately.
+
 > ⚠️ **The container listens on `--host 0.0.0.0`, so a login password is required.** The first start generates a `/data/config.yaml` template, then refuses to run because of "non-loopback bind with an empty `web.auth_password`" (an actionable message appears in the logs). Edit `./orcsy-data/config.yaml`, set `web.auth_password` to a strong password, and run `docker compose restart`; you can change it from the Settings page afterwards.
 
 ### Data & mounts
@@ -117,6 +121,8 @@ The image is based on Python 3.12 slim, built in multi-stage uv steps and reprod
 |---|---|---|
 | `./orcsy-data` | `/data` | `config.yaml`, `skills/`, `logs/` (via the `ORCSY_DATA_DIR` env var) |
 | `./projects` | `/projects` | Managed git repositories |
+
+**Upgrading an existing single-container deployment:** keep the same `./orcsy-data` and `./projects` mounts; `runner-sock` is a new transient volume and holds no user data. Stop/remove the old `docker run` container, then `docker compose up -d` (the old container must release port 5116). Reuse the same named volume or bind path; never run `docker compose down -v`.
 
 **Managed project paths must be in-container paths**: edit `./orcsy-data/config.yaml` (or do it on the dashboard's "Projects & Settings" page) and set `projects[].path` to `/projects/<project name>`:
 
@@ -320,7 +326,7 @@ Read-only tools and finish never ask; paused operations have zero side effects, 
 
 ### Git integration
 
-Managed projects must be git repositories. All Agent changes happen inside a dedicated worktree (`.worktree-arranger/`, branch `arranger/<project name>`); after the Agent reports `completed`, the system commits with its message and merges back with `--no-ff` (auto-push if `origin` is configured); on `blocked` / `cannot_do` or merge conflicts, the task is marked `blocked` for human handling.
+Managed projects must be git repositories. All Agent changes happen inside a dedicated worktree (`.worktree-arranger/`, branch `arranger/<project name>`); after the Agent reports `completed`, the system commits with its message and merges back with `--no-ff` (auto-push if `origin` is configured); on `blocked` / `cannot_do` or merge conflicts, the task is marked `blocked` for human handling. A completed task with an empty `files_changed` list is accepted as a read-only/verification task even when the worktree has no changes; if the Agent claims changed files but the worktree is unchanged, the task stays `blocked` as a contradictory fake completion.
 
 ## 🖥 Web Dashboard
 
@@ -339,7 +345,7 @@ See `config.example.yaml` at the repo root for the full annotated config (kept i
 
 | Option | Description |
 |---|---|
-| `llm.*` | provider (`openai` compatible / `anthropic`), base_url / model / api_key, enable_thinking (request-side model thinking) |
+| `llm.*` | provider (`openai` compatible / `anthropic`), base_url / model / `api_key_ref` (plaintext only for first-run migration), enable_thinking (request-side model thinking) |
 | `scheduler.interval_seconds` / `max_parallel_agents` | Scan interval (default 300 s) / number of parallel Agents |
 | `web.host / port / open_browser` | Dashboard listen address / port (default 5116) / auto-open browser |
 | `logging.retention_days` / `max_total_mb` | Log retention days (default 7) / total size cap MB (default 200); whichever hits first cleans from the oldest |
@@ -347,7 +353,16 @@ See `config.example.yaml` at the repo root for the full annotated config (kept i
 | `env.vars` | Env vars injected into Agent subprocesses: configure `GOPROXY` / `HTTP_PROXY` / `PIP_INDEX_URL` etc. when dependency downloads fail in mainland China (overriding PATH and other system vars is rejected) |
 | `permissions.mode` / `timeout_minutes` | Permission mode (ask_on_change / autonomous / full_access) / approval timeout in minutes (default 30) |
 | `approval_providers` / `approvers` / `risk_approval` | High-risk pre-merge approval: provider credentials (GitLab/GitHub/Feishu/DingTalk/fake), email↔identity mapping, policy/quorum/timeout; editable under Settings → Runtime & Cost → Approval providers (secrets masked, blank = keep) |
-| `review.*` | Task review (Review Agent): `llm` binds the review model (**must differ from the task model**, default `~` = review off), `max_turns` review rounds, `max_review_rounds` rework limit (default 2), `allow_test_commands` real test runs, `squash_merge` collapse rework commits; per-project `review_enabled` / `review_llm` / `review_max_rounds` override |
+| `review.*` | Task review (Review Agent): `llm` binds the review model (**must differ from the task model**, default `~` = review off), `max_turns` review rounds, `max_review_rounds` rework limit (default 2), `allow_test_commands` real test runs, `squash_merge` collapse rework commits; per-project `review_enabled` / `review_llm` / `review_max_rounds` override; structured findings are checked against real files/lines and unverified ones are shown but not force-failed |
+| `git.*` | Git automation: `commit_and_merge` (auto commit + merge), `author_name` / `author_email`; per-project `commit_and_merge` override; the only dashboard entry is Settings → Runtime & Cost → Git automation |
+| `operation_policy` | Operation-level risk policy: six classes (read/test/local_write/commit/merge/deploy) → `allow` / `ask` / `deny`; deny wins even under `full_access`; extra deny globs; default off |
+| `exec_sandbox` | `run_command` environment scrubbing (sensitive KEY/TOKEN/SECRET/PASSWORD vars) with an allowlist and an optional command prefix (bwrap/firejail); default off |
+| `code_graph` | Code graph index for `code_map` (files/symbols/imports; Python + JS/TS), max files and per-file size; default off |
+| `replan` | Dynamic replanning: plan snapshots, plan-invalid / repeat-failure / overtime triggers, `max_replans` and `time_multiplier`; default off |
+| `transactional_sandbox` | Task-level transaction: rollback worktree files on cancel / execution error / security violation; default off |
+| `harnesses` | External coding runner registry: absolute executable, args, stdin/prompt_file input, JSONL result contract, `model_identity` / `reports_usage` for review and budget preflight |
+| `projects[].ci` / `quality_gate` | Pre-merge CI steps (argv, timeout, required) and deterministic quality gate (hallucinated deps, unhandled async, secret leaks; `fail_on`, `exclude`) |
+| `projects[].runner` / `harness` | Coding runner `builtin` or `external` plus the registered harness name; external applies only to Git-worktree code tasks |
 | `masking.*` | Data masking: `enabled` (default on) / `enhanced_rules` key-value rules (default off) / `custom_patterns` custom regex — see the data-masking section under Dashboard Login Auth |
 | `notify.sound` / `system` | Task-end alerts: bundled sound / tray-balloon notification (both on by default; manual stops stay silent) |
 | `projects[].path` / `tasks_dir` / `guide_file` | Project root (absolute recommended) / task dir (default `tasks`) / guide file (default `AGENT.md`) |
@@ -356,7 +371,7 @@ See `config.example.yaml` at the repo root for the full annotated config (kept i
 | `projects[].repo` | Remote repo binding `{url, token?, provider?, api_base?}`; enables one-click Issue import |
 | `projects[].tools` / `allowed_commands` / `permission_mode` | Per-project tool toggles / command whitelist (explicit list fully replaces the default) / permission mode; unset = follow global |
 | `projects[].allowed_branch` / `team` | Work only on this branch / multi-model team composition (referencing the global `agent_profiles` pool) |
-| `update.*` | Self-update source repo (official Gitee source by default) / private token / auto-check on startup |
+| `update.*` | Self-update source repo (official Gitee source by default) / private token / auto-check on startup / `channel` (`latest` = highest version, `stable` = newest Release marked “发布通道：stable”) |
 | frontmatter `order` | Drag-and-drop sequence (breaks ties within a priority for display and claiming; delete the line to return to automatic ordering) |
 | frontmatter `requeue_seq` / `review_pending` / `review_round` | Auto-maintained, never hand-edited: requeue priority / pending-review state / cumulative rework rounds |
 | frontmatter `review_no_tests` | Task declares tests are not required: the reviewer gets no `run_command` and must not fail solely for not running tests |
@@ -366,6 +381,8 @@ See `config.example.yaml` at the repo root for the full annotated config (kept i
 - Console + `logs/orcsy.log` (rotating, 5MB × 5 files); every scheduling round, every task start/end, commit hashes and blocking reasons are logged;
 - **Run ledger (RunLog)**: each task run leaves an event stream, diff, test output, review verdict and token usage under `runs/` (next to `config.yaml` by default; relocate it with `runlog.dir`), replayable from the task drawer; the directory can be changed under Settings → Run ledger, and history is migrated in the background with a progress indicator;
   - **Downgrade note**: older versions do not know the `runlog` section. After downgrading, do not change ledger settings in the older build — saving any settings may drop that section. Run files are never deleted. Back up `config.yaml` and the ledger directory before downgrading;
+- **Closed-loop metrics**: `/api/metrics` aggregates the RunLog, usage ledger and task snapshots over 7/14/30/90 days — throughput, cancellations, review rework, P95 duration, unit cost, cache hit rate and a daily series; comparison warnings flag "more throughput but worse quality" as non-effective scaling;
+- **Evidence and security events**: the RunLog also records CI/quality verdicts, `completion_evidence`, `operation_risk` decisions, `security_event` environment scrubs, `code_search`, `prompt_cache`, `replan_trigger` and `transaction_*` rollbacks;
 - Task files double as reports: every executed task carries an "Agent result" section;
 - The `validate` command confirms config, task format and guide file presence before anything runs.
 
@@ -432,7 +449,8 @@ deploy/linux/      Native Linux deployment (systemd unit + install/uninstall scr
 
 ## 🔒 Security & Boundaries
 
-- `config.yaml` contains `api_key` and is already in `.gitignore` — never commit or share it; the installed edition keeps its data directory at `%APPDATA%\Orcsy` (config, skill library and logs all live here), not in the program directory;
+On first launch the API key is migrated into the OS credential store (Windows Credential Manager / macOS Keychain / Linux Secret Service); `config.yaml` keeps only `api_key_ref`. Headless/Docker falls back to a 0600 `secrets.json`. **Never commit or share either file.** The installed edition keeps its data directory at `%APPDATA%\Orcsy`, not in the program directory.
+
 - The dashboard listens on `127.0.0.1` only by default; exposing it externally **requires** a login password (see Dashboard Login Auth), and secrets are only ever returned masked by the API;
 - Sensitive data is masked locally before leaving the machine (see Data masking); file tools are confined to the project, commands are whitelisted, and `web_fetch` rejects intranet targets;
 - Application-initiated HTTP goes through the egress allowlist (`egress` section / Settings → Egress allowlist): non-listed hosts are denied and audited; subprocess egress is not intercepted and is constrained by mirrors/proxies plus the run ledger;

@@ -140,8 +140,8 @@ TOOL_CATEGORIES: list[dict] = [
         "key": "code_search",
         "label": "代码搜索与定位",
         "icon": "search",
-        "description": "按通配符模式查找文件以及跨文件正则搜索内容",
-        "tools": ["find_files", "grep"],
+        "description": "按通配符模式查找文件、跨文件正则搜索内容，或先查代码图谱锁定候选范围",
+        "tools": ["find_files", "grep", "code_map"],
     },
     {
         "key": "command_exec",

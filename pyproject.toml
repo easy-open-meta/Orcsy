@@ -1,6 +1,6 @@
 [project]
 name = "orcsy"
-version = "0.37.0"
+version = "0.38.0"
 description = "项目任务编排系统：定时扫描各项目任务列表，由接入大模型的 Agent 按优先级完成功能开发与 bug 修复"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,6 +16,8 @@ classifiers = [
 ]
 dependencies = [
     "httpx>=0.27",
+    "keyring>=25.0",
+    "multilspy>=0.1.1",
     "pillow>=13.0.0",
     "pystray>=0.19.5",
     "PyYAML>=6.0",

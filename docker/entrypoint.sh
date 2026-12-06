@@ -11,7 +11,7 @@ set -eu
 if [ "$(id -u)" = "0" ]; then
     # root 启动:修正挂载卷属主后,以 orcsy 用户重跑本脚本(HOME 指向其家目录,
     # 否则下面的 git config --global 会写进 /root)
-    chown -R orcsy:orcsy /data /projects 2>/dev/null || true
+    chown -R orcsy:orcsy /data /projects /run/orcsy 2>/dev/null || true
     exec gosu orcsy env HOME=/home/orcsy "$0" "$@"
 fi
 
@@ -31,7 +31,7 @@ fi
 # web 容器内必无显示与会话：禁用托盘与自动开浏览器（起不来只留 ERROR 噪音）
 case "${1:-}" in
     web) shift; set -- orcsy web --no-tray --no-browser "$@" ;;
-    run|init|validate) set -- orcsy "$@" ;;
+    run|init|validate|runner|eval) set -- orcsy "$@" ;;
 esac
 
 exec "$@"

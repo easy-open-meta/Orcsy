@@ -218,16 +218,20 @@ def check_generation_timeout_errors() -> None:
                         raise AssertionError("超时应返回 LLMError")
                     except llm_mod.LLMError as e:
                         assert isinstance(e, llm_mod.LLMTimeoutError), type(e)
-                        assert e.timeout_seconds == seconds and e.attempts == 4
+                        # 重试档位由 _LLM_MAX_ATTEMPTS 决定（0.37.0 起为 6 次尝试，
+                        # 测试只把退避压到 0 秒，不改变尝试次数）
+                        expected_attempts = llm_mod._LLM_MAX_ATTEMPTS
+                        assert e.timeout_seconds == seconds and e.attempts == expected_attempts
                         text = str(e)
-                        assert "AI 生成提交说明超时" in text and "4 次尝试" in text, text
+                        assert ("AI 生成提交说明超时" in text
+                                and f"{expected_attempts} 次尝试" in text), text
                         assert "手动填写" in text and "超时秒数" in text, text
                         assert not any(s in text for s in ("blocked", "重置为待办", "强制停止")), text
                         if seconds > 0:
                             assert "900 秒" in text, text
                         else:
                             assert "-1 秒内" not in text, text
-                    assert post.call_count == 4, post.call_count
+                    assert post.call_count == expected_attempts, post.call_count
     print("ok: 生成超时保留重试信息，不误报任务 blocked 或强制停止")
 
 
@@ -253,7 +257,7 @@ def check_api_timeout_configuration_and_safety() -> None:
             assert result["ok"] is False, result
             assert "AI 生成提交说明超时" in result["message"], result
             assert "blocked" not in result["message"], result
-            assert post.call_count == 4
+            assert post.call_count == llm_mod._LLM_MAX_ATTEMPTS, post.call_count
         after = {p.relative_to(proj): p.read_bytes() for p in proj.rglob("*")
                  if p.is_file() and ".git" not in p.relative_to(proj).parts}
         assert after == before, "手动生成失败不能修改工作区或任务状态"

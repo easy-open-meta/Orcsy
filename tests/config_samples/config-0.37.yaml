@@ -19,4 +19,11 @@ risk_approval:
   allowed_approvers: {}
   callback_url: ""
   poll_interval_seconds: 20
+harnesses: {}
+transactional_sandbox: {}
 projects: []
+operation_policy: {}
+exec_sandbox: {}
+code_graph: {}
+replan: {}
+lsp: {}

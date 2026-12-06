@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { NButton, NCard, NDynamicTags, NInput, NInputNumber, NModal, NProgress, NSelect, NSwitch, NTag, NTabs, NTabPane, NTooltip } from 'naive-ui'
-import { computed, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
+import { NAutoComplete, NButton, NCard, NDynamicTags, NInput, NInputNumber, NModal, NProgress, NSelect, NSwitch, NTag, NTabs, NTabPane, NTooltip } from 'naive-ui'
+import { computed, nextTick, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import { api, type AuditEntryT, type MirrorRowT, type ModelInfo } from '../api'
 import { beginRestartWait, openDirBrowser, settingsSection, store } from '../store'
 import { cmpVersion, fmtTokens, fmtVer } from '../utils'
@@ -10,6 +10,22 @@ import ProviderHelp from '../components/ProviderHelp.vue'
 import ProviderPermissionHelp from '../components/ProviderPermissionHelp.vue'
 
 const message = () => window.$message
+
+const secretStore = computed(() => store.state?.secret_store)
+const secretStoreLabel = computed(() => {
+  const backend = secretStore.value?.backend
+  if (backend === 'keyring') return it('OS 凭据库（Windows Credential Manager / macOS Keychain / Linux Secret Service）')
+  if (backend === 'file') return it('0600 文件降级（headless/Docker）')
+  if (backend === 'env') return it('环境变量注入（只读）')
+  return it('未初始化')
+})
+const runnerHealth = computed(() => store.state?.runner_health)
+const runnerHealthLabel = computed(() => {
+  const h = runnerHealth.value
+  if (!h || !h.configured) return it('本地模式（未配置独立 Runner）')
+  if (h.available) return tFmt('可用（{p0}，{p1} ms）', { p0: h.label, p1: h.latency_ms })
+  return tFmt('不可用：{p0}', { p0: h.error || it('连接失败') })
+})
 
 // ---- 功能分区：左侧「一级分类 → 子项」菜单，右侧只渲染当前分区（懒加载） ----
 // key 与 settingsSection 联动（跨视图跳转定位，如看板「设置」按钮直达对应分区）
@@ -86,7 +102,115 @@ const SETTING_GROUPS: SettingGroup[] = [
 
 const SECTION_GROUP: Record<string, string> = Object.fromEntries(
   SETTING_GROUPS.flatMap(g => g.items.map(it => [it.key, g.key])))
+const SECTION_LABEL: Record<string, string> = Object.fromEntries(
+  SETTING_GROUPS.flatMap(g => g.items.map(it => [it.key, it.label])))
 const openGroups = reactive<Record<string, boolean>>({})
+
+// ---- 设置页功能搜索：分区 + 常用开关/字段的统一索引 ----
+// match 是页面里真实出现的 label/开关文案；跳转后按文案找 DOM 并高亮，
+// 不依赖给每个控件手工加 id（设置项多且模板会调整）。
+interface SettingSearchItem {
+  id: string
+  section: string
+  label: string
+  match?: string
+  aliases?: string
+  desc?: string
+  tab?: 'tools' | 'commands' | 'debug' | 'perms'
+}
+
+const SETTING_SEARCH_OPTIONS: SettingSearchItem[] = [
+  { id: 'llm-key', section: 'llm', label: 'API Key', match: 'API Key', aliases: 'key 密钥 凭据 鉴权' },
+  { id: 'llm-model', section: 'llm', label: '模型 model', match: '模型 model', aliases: '模型名 大模型' },
+  { id: 'llm-base', section: 'llm', label: 'API 地址 base_url', match: 'API 地址 base_url', aliases: '接口 地址 代理' },
+  { id: 'llm-context', section: 'llm', label: '上下文窗口', match: '上下文窗口 max_context_tokens', aliases: 'context 上下文长度' },
+  { id: 'llm-timeout', section: 'llm', label: '请求超时', match: '请求超时', aliases: 'timeout 超时' },
+  { id: 'llm-thinking', section: 'llm', label: '请求侧开启模型思考', match: '请求侧开启模型思考', aliases: 'thinking 思考 推理' },
+  { id: 'llm-protocol', section: 'llm', label: '工具调用协议', match: '工具调用协议', aliases: 'function calling tool_protocol' },
+  { id: 'llm-extra', section: 'llm', label: '扩展请求体 extra_body', match: '扩展请求体 extra_body', aliases: 'extra_body 请求体' },
+  { id: 'profiles-team', section: 'profiles', label: '多模型项目小组', match: '多模型项目小组', aliases: 'team profiles 角色预设 小组' },
+  { id: 'profiles-prompt', section: 'profiles', label: '角色专属补充提示词', match: '角色专属补充提示词', aliases: 'prompt 提示词' },
+  { id: 'review-enabled', section: 'review', label: '启用审查', match: '启用审查', aliases: 'review 审查开关' },
+  { id: 'review-model', section: 'review', label: '审查模型', match: '审查模型 model', aliases: 'reviewer 审查大模型' },
+  { id: 'review-security', section: 'review', label: '独立安全审查轮', match: '独立安全审查轮', aliases: '安全审查 密钥扫描 CVE' },
+  { id: 'review-test', section: 'review', label: '审查可执行测试命令', match: '审查可执行测试命令', aliases: '测试命令 审查执行' },
+  { id: 'review-squash', section: 'review', label: '返工通过后收敛提交', match: '返工通过后收敛提交', aliases: 'squash 合并提交' },
+  { id: 'review-turns', section: 'review', label: '单次审查轮数上限', match: '单次审查轮数上限', aliases: 'max_turns 轮数' },
+  { id: 'review-rounds', section: 'review', label: '返工审查轮数上限', match: '返工审查轮数上限', aliases: 'max_review_rounds 返工' },
+  { id: 'comments-enabled', section: 'comments', label: '启用评论区 @Agent', match: '启用评论区', aliases: '评论 @成员 mention' },
+  { id: 'comments-concurrency', section: 'comments', label: '评论 @Agent 并发上限', match: '全局在途 @Agent 运行数上限', aliases: '并发 评论 agent' },
+  { id: 'sched-interval', section: 'sched', label: '扫描间隔', match: '扫描间隔', aliases: 'interval 调度 扫描' },
+  { id: 'sched-parallel', section: 'sched', label: '并行 Agent 数', match: '并行 Agent 数', aliases: 'parallel 并行' },
+  { id: 'sched-port', section: 'sched', label: '看板端口', match: '看板端口', aliases: 'port 端口 看板' },
+  { id: 'sched-log-retention', section: 'sched', label: '日志保留', match: '日志保留', aliases: 'log 日志 归档' },
+  { id: 'sched-log-size', section: 'sched', label: '日志总占用上限', match: '日志总占用上限', aliases: 'log 大小 上限' },
+  { id: 'sched-log-level', section: 'sched', label: '日志级别', match: '日志级别', aliases: 'log level 调试' },
+  { id: 'budget-enabled', section: 'budget', label: '启用预算硬闸', match: '启用预算硬闸', aliases: 'budget 预算 限额' },
+  { id: 'budget-task-tokens', section: 'budget', label: '单任务 token 上限', match: '单任务 token 上限', aliases: 'token 预算 单任务' },
+  { id: 'budget-project-tokens', section: 'budget', label: '项目当日 token 上限', match: '项目当日 token 上限', aliases: '每日 项目 预算' },
+  { id: 'budget-cost', section: 'budget', label: '单任务成本上限', match: '单任务成本上限', aliases: '费用 成本 金额' },
+  { id: 'budget-price', section: 'budget', label: '模型单价表', match: '模型单价表', aliases: '价格 单价 缓存价格' },
+  { id: 'conc-max', section: 'conc', label: '最大并发请求数', match: '最大并发请求数', aliases: '并发 请求 429' },
+  { id: 'conc-adaptive', section: 'conc', label: '自适应降速', match: '按 429 / Retry-After 自适应降速', aliases: '429 retry 限流' },
+  { id: 'resilience-enabled', section: 'resilience', label: '启用失败熔断', match: '启用失败熔断', aliases: '熔断 失败 暂停' },
+  { id: 'resilience-threshold', section: 'resilience', label: '连续失败阈值', match: '连续失败阈值', aliases: '失败率 阈值' },
+  { id: 'resilience-recover', section: 'resilience', label: '窗口结束后自动恢复', match: '窗口结束后自动恢复', aliases: '恢复 自动 熔断' },
+  { id: 'risk-enabled', section: 'risk', label: '启用合入前风险审批', match: '启用合入前风险审批', aliases: '风险审批 合入 审批' },
+  { id: 'risk-policy', section: 'risk', label: '风险策略（低/中/高）', match: '低风险策略', aliases: '低风险 中风险 高风险 策略' },
+  { id: 'risk-quorum', section: 'risk', label: '高风险会签人数', match: '高风险会签人数', aliases: 'quorum 会签 人数' },
+  { id: 'risk-callback', section: 'risk', label: '回调地址 callback_url', match: '回调地址 callback_url', aliases: 'callback 回调 webhook' },
+  { id: 'git-commit', section: 'git', label: '自动提交并合并', match: '任务完成后自动提交并合并回主分支', aliases: 'commit merge 自动提交' },
+  { id: 'git-author', section: 'git', label: 'Agent 提交作者名', match: 'Agent 提交作者名', aliases: 'git author 提交身份' },
+  { id: 'masking-enabled', section: 'masking', label: '启用脱敏', match: '启用脱敏', aliases: 'masking 脱敏 敏感信息' },
+  { id: 'masking-rules', section: 'masking', label: '键值对增强规则', match: '键值对增强规则', aliases: '规则 脱敏 regex' },
+  { id: 'masking-custom', section: 'masking', label: '自定义脱敏正则', match: '自定义脱敏正则', aliases: '正则 regex 脱敏' },
+  { id: 'runlog-enabled', section: 'runlog', label: '启用运行台账', match: '启用运行台账', aliases: 'runlog 回放 台账' },
+  { id: 'runlog-retention', section: 'runlog', label: '台账保留天数', match: '保留天数', aliases: 'runlog 清理 保留' },
+  { id: 'runlog-dir', section: 'runlog', label: '台账目录', match: '台账目录', aliases: 'runlog 目录 存储' },
+  { id: 'tools-tab', section: 'tools', label: 'Agent 工具能力', match: 'Agent 工具能力', aliases: 'tools 工具开关', tab: 'tools' },
+  { id: 'commands-tab', section: 'tools', label: '终端命令白名单', match: '终端命令白名单', aliases: 'command 命令 白名单', tab: 'commands' },
+  { id: 'debug-tab', section: 'tools', label: '本地调试与浏览器', match: '本地调试与浏览器', aliases: 'debug 浏览器 调试', tab: 'debug' },
+  { id: 'perms-tab', section: 'tools', label: '权限模式与环境', match: '权限模式与环境', aliases: 'permission 权限 沙箱', tab: 'perms' },
+  { id: 'tools-sandbox', section: 'tools', label: '最小权限执行层', match: '最小权限执行层', aliases: 'sandbox 沙箱 bwrap firejail', tab: 'perms' },
+  { id: 'tools-codegraph', section: 'tools', label: '代码图谱', match: '代码图谱', aliases: 'code graph 索引', tab: 'perms' },
+  { id: 'tools-replan', section: 'tools', label: '重规划', match: '重规划', aliases: 'replan 动态重规划', tab: 'perms' },
+  { id: 'mirrors-tab', section: 'mirrors', label: '镜像源管理与测速', match: '镜像源管理与测速选源', aliases: 'mirror 镜像 测速' },
+  { id: 'egress-list', section: 'egress', label: '出网白名单', match: '出网白名单', aliases: 'egress 网络 白名单' },
+  { id: 'notify-sound', section: 'notify', label: '提示音', match: '提示音', aliases: 'sound 声音 提醒' },
+  { id: 'notify-system', section: 'notify', label: '系统通知', match: '系统通知', aliases: 'notification 通知 托盘' },
+  { id: 'app-channel', section: 'app', label: '更新通道', match: '更新通道', aliases: 'channel stable latest 更新' },
+  { id: 'app-autocheck', section: 'app', label: '自动检查更新', match: '自动检查更新', aliases: 'update 更新 检查' },
+  { id: 'app-password', section: 'app', label: '看板访问密码', match: '看板访问密码', aliases: 'password 登录密码 鉴权' },
+  { id: 'app-autostart', section: 'app', label: '开机自启动', match: '开机自启动', aliases: 'autostart 启动 开机' },
+]
+
+const SETTING_SEARCH_INDEX: SettingSearchItem[] = [
+  ...SETTING_GROUPS.flatMap(g => g.items.map(si => ({
+    id: `section:${si.key}`, section: si.key, label: si.label, desc: si.desc,
+  }))),
+  ...SETTING_SEARCH_OPTIONS,
+]
+const settingsSearch = ref<string>('')
+const settingsSearchOptions = computed(() => {
+  const q = String(settingsSearch.value || '').trim().toLowerCase()
+  if (!q) return []
+  const hits = SETTING_SEARCH_INDEX.map(entry => {
+    const label = it(entry.label)
+    const section = it(SECTION_LABEL[entry.section] || entry.section)
+    const hay = [entry.label, label, entry.match || '', entry.aliases || '',
+      entry.desc || '', section].join(' ').toLowerCase()
+    if (!hay.includes(q)) return null
+    const l = label.toLowerCase()
+    const score = l === q ? 0 : l.startsWith(q) ? 1 : l.includes(q) ? 2 : 4
+    return { entry, label, section, score }
+  }).filter((x): x is { entry: SettingSearchItem; label: string; section: string; score: number } => !!x)
+  return hits.sort((a, b) => a.score - b.score).slice(0, 12).map(h => ({
+    value: h.entry.id,
+    label: h.entry.id.startsWith('section:')
+      ? h.label
+      : `${h.label} · ${h.section}`,
+  }))
+})
 
 // 移动端：分类下拉 + 子项胶囊（窄屏不渲染整棵手风琴，避免菜单吃掉半屏）
 const mobileGroup = ref(groupOfSection(settingsSection.value))
@@ -121,6 +245,35 @@ function selectSection(key: string): void {
   }
 }
 
+async function jumpToSetting(id: string): Promise<void> {
+  const entry = SETTING_SEARCH_INDEX.find(e => e.id === id)
+  if (!entry) return
+  if (entry.tab) toolsTab.value = entry.tab
+  selectSection(entry.section)
+  settingsSearch.value = ''
+  await nextTick()
+  await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+  const content = document.querySelector<HTMLElement>('.settings .content')
+  if (!content) return
+  let target: HTMLElement | null = null
+  if (entry.match) {
+    const needle = it(entry.match).toLowerCase()
+    const nodes = Array.from(content.querySelectorAll<HTMLElement>(
+      'label, .checkline, .group-card, .scard, .hint, .n-tabs-tab'))
+    const hit = nodes
+      .filter(el => (el.textContent || '').toLowerCase().includes(needle))
+      .sort((a, b) => (a.textContent || '').length - (b.textContent || '').length)[0]
+    if (hit) target = hit.closest<HTMLElement>(
+      '.checkline, .frow, .group-card, .scard, .n-tabs-tab') || hit
+  }
+  if (!target) target = content.querySelector<HTMLElement>('.scard') || content
+  target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  target.classList.remove('setting-search-hit')
+  void target.offsetWidth
+  target.classList.add('setting-search-hit')
+  window.setTimeout(() => target?.classList.remove('setting-search-hit'), 2600)
+}
+
 // 跨视图定位 / 刷新后恢复：自动展开当前分区所属分类
 watch(() => settingsSection.value, (key) => {
   const g = groupOfSection(key)
@@ -144,7 +297,7 @@ const draft = reactive({
   // 预算硬闸：0 = 不限制；单价表可视化编辑（模型名 → prompt/completion 元/百万 tokens）
   budget_enabled: false, budget_task_tokens: 0, budget_day_tokens: 0,
   budget_task_cost: 0,
-  budget_prices: [] as Array<{ model: string, prompt: number, completion: number }>,
+  budget_prices: [] as Array<{ model: string, prompt: number, completion: number, cache: number }>,
   // 任务评论 @Agent 上限（模型与团队 → 任务评论与 @Agent）
   comments_enabled: true, comments_max_concurrent: 2, comments_max_per_task: 1,
   comments_max_per_task_daily: 20, comments_max_turns: 8,
@@ -169,7 +322,7 @@ const reviewDraft = reactive({
   tool_protocol: '' as '' | 'native' | 'text',
   model: '', base_url: '', api_key: '',
   max_turns: 10, max_review_rounds: 2,
-  allow_test_commands: true, squash_merge: true,
+  allow_test_commands: true, squash_merge: true, security_enabled: true,
 })
 const reviewKeyMasked = shallowRef('')
 const reviewKeyConfigured = shallowRef(false)
@@ -186,7 +339,8 @@ const updTokenMasked = shallowRef('')
 const updTokenConfigured = shallowRef(false)
 const updTokenTouched = shallowRef(false)
 // ---- 软件更新配置草稿 ----
-const updDraft = reactive({ repo: '', token: '', auto_check: true })
+const updDraft = reactive({ repo: '', token: '', auto_check: true,
+                            channel: 'latest' as 'latest' | 'stable' })
 // ---- 备份与归档草稿（S2 存储目标 + 配置备份 + 项目归档）----
 const backupDraft = reactive({
   backup_enabled: false, backup_target: 'local', backup_keep: 10,
@@ -585,6 +739,65 @@ const permOptions = computed(() => [
   { label: it('完全访问（减少确认次数：一律不询问，与历史行为一致）'), value: 'full_access' },
 ])
 const permDraft = reactive({ mode: 'full_access' as string, timeout_minutes: 30 })
+// ---- 操作级风险分级：六档风险 allow/ask/deny + deny glob ----
+const opRiskDefaults: Record<string, string> = {
+  read: 'allow', test: 'allow', local_write: 'allow',
+  commit: 'ask', merge: 'ask', deploy: 'deny',
+}
+const opRiskDraft = reactive({
+  enabled: false,
+  rules: { ...opRiskDefaults } as Record<string, string>,
+  deny_patterns: '',
+})
+const opRiskOptions = computed(() => [
+  { label: it('允许（allow）'), value: 'allow' },
+  { label: it('询问（ask）'), value: 'ask' },
+  { label: it('拒绝（deny）'), value: 'deny' },
+])
+const opRiskLabels: { key: string; label: string }[] = [
+  { key: 'read', label: '只读 read' },
+  { key: 'test', label: '测试 test' },
+  { key: 'local_write', label: '本地写入 local_write' },
+  { key: 'commit', label: '提交 commit' },
+  { key: 'merge', label: '合并 merge' },
+  { key: 'deploy', label: '部署 deploy' },
+]
+// ---- 高级执行（SEC-03 / CTX-01 / ORC-01）：默认全部关闭 ----
+const execSandboxDraft = reactive({
+  enabled: false,
+  scrub_env: true,
+  env_allow: '',
+  command_prefix: '',
+})
+const txSandboxDraft = reactive({
+  enabled: false,
+  rollback_on: ['cancelled', 'execution_error'] as string[],
+})
+const harnessDraft = ref('{}')
+const harnessSaving = shallowRef(false)
+const harnessExample = computed(() => JSON.stringify({
+  'local-coder': {
+    executable: '/opt/coder/bin/coder',
+    args: ['run', '--output', 'jsonl'],
+    input: 'stdin', output: 'jsonl', timeout_seconds: 1800,
+    model_identity: '', reports_usage: false,
+  },
+}, null, 2))
+const txRollbackOptions = computed(() => [
+  { label: it('用户取消任务'), value: 'cancelled' },
+  { label: it('执行异常（模型/进程错误）'), value: 'execution_error' },
+  { label: it('安全违规'), value: 'security_violation' },
+])
+const codeGraphDraft = reactive({ enabled: false, max_files: 5000, max_file_kb: 512 })
+const replanDraft = reactive({ enabled: false, max_replans: 2, time_multiplier: 2 })
+const lspDraft = reactive({
+  enabled: false, timeout_seconds: 20, max_results: 100,
+  languages: ['python'] as string[],
+})
+const lspLanguageOptions = [
+  'python', 'typescript', 'javascript', 'go', 'rust', 'java', 'csharp',
+  'cpp', 'php', 'ruby', 'kotlin', 'dart', 'elixir',
+].map(v => ({ label: v, value: v }))
 // ---- 合入前风险审批（Phase 1 单机单审批人） ----
 type RiskPolicy = 'off' | 'single' | 'quorum'
 interface RiskApproverDraft {
@@ -842,10 +1055,6 @@ function addRiskApprover(): void {
 function removeRiskApprover(idx: number): void {
   riskApprovers.splice(idx, 1)
 }
-// ---- Git 提交与合并开关（默认关闭：改动直接保留在工作区） ----
-const gitCommitAndMergeDraft = shallowRef(false)
-const gitAuthorName = shallowRef('')
-const gitAuthorEmail = shallowRef('')
 // ---- 任务结束提醒草稿（完成/受阻时提示音 + 系统通知；cancelled 不提醒） ----
 const notifyDraft = reactive({ sound: true, system: true })
 const notifySaving = shallowRef(false)
@@ -898,6 +1107,7 @@ watch(() => store.state, (s) => {
   updTokenConfigured.value = s.update_cfg?.token_configured ?? false
   updTokenTouched.value = false
   updDraft.auto_check = s.update_cfg?.auto_check ?? true
+  updDraft.channel = (s.update_cfg?.channel as 'latest' | 'stable') ?? 'latest'
   toolsCatalog.value = s.tools_catalog ?? []
   const defaultOff = new Set(s.default_off_tools ?? [
     ...browserTools, ...devServerTools, 'http_request',
@@ -915,6 +1125,35 @@ watch(() => store.state, (s) => {
   pathAutofix.value = s.env_path_autofix ?? false
   permDraft.mode = s.permissions_cfg?.mode ?? 'full_access'
   permDraft.timeout_minutes = s.permissions_cfg?.timeout_minutes ?? 30
+  const opRisk = s.operation_policy_cfg
+  opRiskDraft.enabled = opRisk?.enabled ?? false
+  for (const key of Object.keys(opRiskDefaults)) {
+    opRiskDraft.rules[key] = opRisk?.rules?.[key] ?? opRiskDefaults[key]
+  }
+  opRiskDraft.deny_patterns = (opRisk?.deny_patterns ?? []).join('\n')
+  const sandbox = s.exec_sandbox_cfg
+  execSandboxDraft.enabled = sandbox?.enabled ?? false
+  execSandboxDraft.scrub_env = sandbox?.scrub_env ?? true
+  execSandboxDraft.env_allow = (sandbox?.env_allow ?? []).join('\n')
+  execSandboxDraft.command_prefix = (sandbox?.command_prefix ?? []).join(' ')
+  const tx = s.transactional_sandbox_cfg
+  txSandboxDraft.enabled = tx?.enabled ?? false
+  txSandboxDraft.rollback_on = [...(tx?.rollback_on
+    ?? ['cancelled', 'execution_error'])]
+  harnessDraft.value = JSON.stringify(s.harnesses ?? {}, null, 2)
+  const cg = s.code_graph_cfg
+  codeGraphDraft.enabled = cg?.enabled ?? false
+  codeGraphDraft.max_files = cg?.max_files ?? 5000
+  codeGraphDraft.max_file_kb = cg?.max_file_kb ?? 512
+  const rp = s.replan_cfg
+  replanDraft.enabled = rp?.enabled ?? false
+  replanDraft.max_replans = rp?.max_replans ?? 2
+  replanDraft.time_multiplier = rp?.time_multiplier ?? 2
+  const lp = s.lsp_cfg
+  lspDraft.enabled = lp?.enabled ?? false
+  lspDraft.timeout_seconds = lp?.timeout_seconds ?? 20
+  lspDraft.max_results = lp?.max_results ?? 100
+  lspDraft.languages = [...(lp?.languages?.length ? lp.languages : ['python'])]
   const ra = s.risk_approval_cfg
   riskDraft.enabled = ra?.enabled ?? false
   riskDraft.low = (ra?.policy?.low ?? 'off') as RiskPolicy
@@ -947,9 +1186,6 @@ watch(() => store.state, (s) => {
     localDebugDraft.max_services = dbg.max_services ?? 3
     localDebugDraft.artifacts_retention_days = dbg.artifacts_retention_days ?? 7
   }
-  gitCommitAndMergeDraft.value = s.git_cfg?.commit_and_merge ?? false
-  gitAuthorName.value = s.git_cfg?.author_name ?? ''
-  gitAuthorEmail.value = s.git_cfg?.author_email ?? ''
   subagentDraft.max_parallel = s.subagent_cfg?.max_parallel ?? 4
   subagentDraft.adaptive = s.subagent_cfg?.adaptive ?? true
   notifyDraft.sound = s.notify_cfg?.sound ?? true
@@ -993,6 +1229,7 @@ watch(() => store.state, (s) => {
   reviewDraft.max_review_rounds = s.review_cfg?.max_review_rounds ?? 2
   reviewDraft.allow_test_commands = s.review_cfg?.allow_test_commands ?? true
   reviewDraft.squash_merge = s.review_cfg?.squash_merge ?? true
+  reviewDraft.security_enabled = s.review_cfg?.security_enabled ?? true
   draft.interval = s.scheduler_cfg.interval_seconds
   draft.parallel = s.scheduler_cfg.max_parallel_agents
   draft.port = s.web_cfg.port
@@ -1012,6 +1249,7 @@ watch(() => store.state, (s) => {
       model,
       prompt: Number(p?.prompt ?? 0),
       completion: Number(p?.completion ?? 0),
+      cache: Number(p?.cache ?? p?.prompt ?? 0),
     }))
   draft.comments_enabled = s.task_comments_cfg?.enabled ?? true
   draft.comments_max_concurrent = s.task_comments_cfg?.max_concurrent ?? 2
@@ -1408,6 +1646,7 @@ async function saveReview(): Promise<void> {
         max_review_rounds: reviewDraft.max_review_rounds,
         allow_test_commands: reviewDraft.allow_test_commands,
         squash_merge: reviewDraft.squash_merge,
+        security_enabled: reviewDraft.security_enabled,
       },
     })
     if (!hasModel) message()?.(it('已保存：审查未启用（未配置审查模型）'))
@@ -1558,12 +1797,16 @@ function pickRunlogDir(): void {
 const budgetSaving = shallowRef(false)
 async function saveBudget(): Promise<void> {
   // 单价表行 → 「模型名 → {prompt, completion}」对象；空行忽略，重复模型名拦截
-  const prices: Record<string, { prompt: number, completion: number }> = {}
+  const prices: Record<string, { prompt: number, completion: number, cache: number }> = {}
   for (const row of draft.budget_prices) {
     const model = (row.model || '').trim()
     if (!model) continue
     if (prices[model]) { message()?.(tFmt('单价表模型名重复：{p0}', { p0: model }), 'error'); return }
-    prices[model] = { prompt: Number(row.prompt) || 0, completion: Number(row.completion) || 0 }
+    prices[model] = {
+      prompt: Number(row.prompt) || 0,
+      completion: Number(row.completion) || 0,
+      cache: Number(row.cache) || 0,
+    }
   }
   budgetSaving.value = true
   try {
@@ -1820,6 +2063,24 @@ async function toggleAutostart(enabled: boolean): Promise<void> {
   void import('../store').then(m => m.refresh(true))
 }
 
+async function saveHarnessRegistry(): Promise<void> {
+  harnessSaving.value = true
+  try {
+    const parsed = JSON.parse(harnessDraft.value || '{}')
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error(it('Harness 注册表必须是 JSON 对象（名称 → 启动契约）'))
+    }
+    await api.config({ harnesses: parsed })
+    message()?.(it('Harness 注册表已保存并生效'))
+    harnessDraft.value = JSON.stringify(parsed, null, 2)
+    void import('../store').then(m => m.refresh(true))
+  } catch (e: any) {
+    message()?.(e.message, 'error')
+  } finally {
+    harnessSaving.value = false
+  }
+}
+
 async function saveTools(): Promise<void> {
   toolsSaving.value = true
   try {
@@ -1862,8 +2123,41 @@ async function saveTools(): Promise<void> {
       commands: cmdsOff,
       env: { vars: envVars, path_autofix: pathAutofix.value },
       permissions: { mode: permDraft.mode, timeout_minutes: permDraft.timeout_minutes },
-      git: { commit_and_merge: gitCommitAndMergeDraft.value,
-             author_name: gitAuthorName.value.trim(), author_email: gitAuthorEmail.value.trim() },
+      operation_policy: {
+        enabled: opRiskDraft.enabled,
+        rules: { ...opRiskDraft.rules },
+        deny_patterns: opRiskDraft.deny_patterns
+          .split(/[\n,;]+/).map(s => s.trim()).filter(Boolean),
+      },
+      transactional_sandbox: {
+        enabled: txSandboxDraft.enabled,
+        mode: 'worktree',
+        rollback_on: [...txSandboxDraft.rollback_on],
+      },
+      exec_sandbox: {
+        enabled: execSandboxDraft.enabled,
+        scrub_env: execSandboxDraft.scrub_env,
+        env_allow: execSandboxDraft.env_allow
+          .split(/[\n,;]+/).map(s => s.trim()).filter(Boolean),
+        command_prefix: execSandboxDraft.command_prefix
+          .split(/\s+/).map(s => s.trim()).filter(Boolean),
+      },
+      code_graph: {
+        enabled: codeGraphDraft.enabled,
+        max_files: codeGraphDraft.max_files,
+        max_file_kb: codeGraphDraft.max_file_kb,
+      },
+      lsp: {
+        enabled: lspDraft.enabled,
+        timeout_seconds: lspDraft.timeout_seconds,
+        max_results: lspDraft.max_results,
+        languages: lspDraft.languages,
+      },
+      replan: {
+        enabled: replanDraft.enabled,
+        max_replans: replanDraft.max_replans,
+        time_multiplier: replanDraft.time_multiplier,
+      },
       local_debug: {
         browser: localDebugDraft.browser,
         browser_executable: localDebugDraft.browser_executable.trim(),
@@ -2011,6 +2305,7 @@ async function saveUpdate(): Promise<void> {
   try {
     const update: Record<string, unknown> = {
       repo: updDraft.repo.trim(), auto_check: updDraft.auto_check,
+      channel: updDraft.channel,
     }
     // 三态：未触碰不带键（后端保留已存令牌）；触碰过按输入上报，空串 = 清除
     if (updTokenTouched.value) update.token = updDraft.token.trim()
@@ -2171,6 +2466,15 @@ const protocolOptions = computed(() => [
 
 <template>
   <div class="settings" v-if="store.state">
+    <div class="settings-search">
+      <NAutoComplete v-model:value="settingsSearch" :options="settingsSearchOptions"
+                     :clear-after-select="true"
+                     :placeholder="it('搜索设置项，例如 API Key、预算、日志、沙箱...')"
+                     @select="(v: string) => jumpToSetting(v)">
+        <template #prefix><i class="ms">search</i></template>
+      </NAutoComplete>
+      <span class="hint">{{ it('输入关键词，跳转到对应设置并高亮；也可直接搜索开关名称') }}</span>
+    </div>
     <div class="layout">
       <!-- 移动端：分类下拉 + 子项胶囊（窄屏隐藏左侧手风琴，省出纵向空间） -->
       <div class="mobile-menu">
@@ -2223,10 +2527,15 @@ const protocolOptions = computed(() => [
       <div class="frow">
         <div class="f2"><label>{{ it('API 地址 base_url') }}</label><NInput v-model:value="draft.base_url" :placeholder="draft.provider === 'anthropic' ? 'https://api.anthropic.com（自动补 /v1）' : 'https://api.deepseek.com/v1'" /></div>
         <div class="f14"><label>API Key</label>
-          <NInput v-model:value="draft.api_key" type="password" show-password-on="click"
+          <NInput v-model:value="draft.api_key" type="password"
+                  :show-password-on="draft.api_key ? 'click' : undefined"
                   :placeholder="apiKeyConfigured
                     ? tFmt('已配置：{p0}（留空保持不变）', { p0: apiKeyMasked }) : 'sk-...'"
                   @update:value="apiKeyTouched = true" /></div>
+      </div>
+      <div class="hint" v-if="secretStore">
+        {{ tFmt('凭据存储：{p0}', { p0: secretStoreLabel }) }}
+        <span v-if="secretStore.backend === 'file'"> · {{ it('0600 文件降级仅避免 Key 写入 config.yaml/备份，不防同一 OS 用户读取；Docker/Linux headless 可用 ORCSY_SECRET_BACKEND=env 注入。') }}</span>
       </div>
       <div class="hint" v-if="draft.provider === 'anthropic'">
         {{ it('Anthropic 协议：直接填官方/兼容服务公布的根地址即可，程序自动补 /v1（已含 /v1 则不重复）；多数兼容服务不提供 /models 列表端点，拉取 404 时直接手填模型名即可。') }}
@@ -2349,7 +2658,8 @@ const protocolOptions = computed(() => [
                   <div class="frow" style="margin-top: 8px">
                     <div class="f2">
                       <label>{{ it('API Key（留空继承全局或保持已配置密钥）') }}</label>
-                      <NInput v-model:value="prof.llm.api_key" type="password" show-password-on="click"
+                      <NInput v-model:value="prof.llm.api_key" type="password"
+                              :show-password-on="prof.llm.api_key ? 'click' : undefined"
                               :placeholder="prof.llm.api_key_configured ? tFmt('已配置（{p0}），留空保持', { p0: prof.llm.api_key_masked }) : 'sk-...'"
                               @update:value="profilesTouchedKeys[pid] = true" />
                     </div>
@@ -2535,14 +2845,23 @@ const protocolOptions = computed(() => [
             </div>
             <label style="margin-top:10px">{{ it('模型单价表（元/百万 tokens，配置后成本上限才生效）') }}</label>
             <div class="price-table">
+              <div class="price-head">
+                <span>{{ it('模型（下拉选择）') }}</span>
+                <span>{{ it('输入 ¥/百万 tokens') }}</span>
+                <span>{{ it('输出 ¥/百万 tokens') }}</span>
+                <span>{{ it('缓存 ¥/百万 tokens') }}</span>
+                <span />
+              </div>
               <div v-for="(row, i) in draft.budget_prices" :key="i" class="price-row">
-                <NSelect v-model:value="row.model" size="small" filterable tag clearable
+                <NSelect v-model:value="row.model" size="small" filterable clearable
                          :options="budgetPriceModelOptions"
-                         :placeholder="it('模型名（可选择或手填）')" />
+                         :placeholder="it('选择模型')" />
                 <NInputNumber v-model:value="row.prompt" size="small" :min="0" :max="1000000"
-                              :placeholder="it('prompt')" />
+                              :placeholder="it('输入')" />
                 <NInputNumber v-model:value="row.completion" size="small" :min="0" :max="1000000"
-                              :placeholder="it('completion')" />
+                              :placeholder="it('输出')" />
+                <NInputNumber v-model:value="row.cache" size="small" :min="0" :max="1000000"
+                              :placeholder="it('缓存')" />
                 <NButton size="tiny" quaternary type="error"
                          @click="draft.budget_prices.splice(i, 1)">
                   <i class="ms sm">delete</i>
@@ -2552,12 +2871,12 @@ const protocolOptions = computed(() => [
                 {{ it('尚未配置单价：未配单价的模型只按 token 限额，不计算成本') }}
               </div>
               <NButton size="tiny" secondary
-                       @click="draft.budget_prices.push({ model: '', prompt: 0, completion: 0 })">
+                       @click="draft.budget_prices.push({ model: '', prompt: 0, completion: 0, cache: 0 })">
                 <i class="ms sm">add</i> {{ it('添加模型单价') }}
               </NButton>
             </div>
             <div class="hint">
-              {{ it('成本只对配置了单价的模型计算（单价单位：元/百万 tokens，prompt 与 completion 分别填）。') }}
+              {{ it('成本只对配置了单价的模型计算（单价单位：元/百万 tokens；输入、输出、缓存分别填）。') }}
               {{ it('预算超限不是失败：任务停在受阻，调高预算后重新入队即可续跑。') }}
             </div>
             <label style="margin-top:6px">{{ it('各项目今日用量') }}</label>
@@ -2936,7 +3255,8 @@ const protocolOptions = computed(() => [
             { label: 'text — 文本协议兜底', value: 'text' },
           ]" /></div>
           <div class="f1"><label>{{ it('密钥 api_key') }}</label>
-            <NInput v-model:value="reviewDraft.api_key" type="password" show-password-on="click"
+            <NInput v-model:value="reviewDraft.api_key" type="password"
+                    :show-password-on="reviewDraft.api_key ? 'click' : undefined"
                     :placeholder="reviewKeyConfigured && reviewKeyMasked ? tFmt('已配置（{p0}），留空保持原值', { p0: reviewKeyMasked }) : it('审查模型服务密钥')"
                     @update:value="reviewKeyTouched = true" /></div>
         </div>
@@ -2948,6 +3268,11 @@ const protocolOptions = computed(() => [
             <NInputNumber v-model:value="reviewDraft.max_review_rounds" :min="-1" :max="10" :placeholder="it('-1 为不限')" />
             <div class="hint" style="margin-top:2px">{{ it('不通过累计达到上限转受阻（-1 表示不上限持续返工）') }}</div></div>
         </div>
+        <label class="checkline stack">
+          <NSwitch v-model:value="reviewDraft.security_enabled" />
+          {{ it('独立安全审查轮') }}
+          <span class="hint">{{ it('AI 审查前先做确定性密钥扫描与可选依赖 CVE；默认开启，不额外调用模型。') }}</span>
+        </label>
         <label class="checkline stack">
           <NSwitch v-model:value="reviewDraft.allow_test_commands" />
           {{ it('审查可执行测试命令') }}
@@ -3258,20 +3583,134 @@ const protocolOptions = computed(() => [
               </div>
 
               <div class="group-card" style="margin-bottom: 12px; padding: 12px;">
+                <div style="font-size: 13px; font-weight: 600; margin-bottom: 8px; color: var(--text);">
+                  <i class="ms sm">gpp_maybe</i> {{ it('操作级风险分级') }}
+                </div>
                 <label class="checkline stack" style="margin: 0; padding: 0; border: none; background: none;">
                   <div style="display:flex;align-items:center;gap:8px">
-                    <NSwitch v-model:value="gitCommitAndMergeDraft" />
-                    <span style="font-weight: 600; font-size: 13px; color: var(--text);"><i class="ms sm">account_tree</i> {{ it('任务完成后自动提交并合并代码（Git 自动提交与合并）') }}</span>
+                    <NSwitch v-model:value="opRiskDraft.enabled" />
+                    <span style="font-weight: 600; font-size: 13px; color: var(--text);">{{ it('启用操作级风险策略') }}</span>
                   </div>
-                  <span class="hint" style="margin-top: 6px;">{{ it('默认关闭：Agent 直接在项目工作区修改代码，不自动产生 Git 提交与主分支合并，方便人工检查与自主提交；开启后在独立 worktree 分支完成开发并自动提交合并。') }}</span>
+                  <span class="hint" style="margin-top: 6px;">{{ it('把工具调用/命令分为六档风险并按 allow / ask / deny 决策；deny 优先于任何 allow，full_access 也不绕过。commit/merge 默认询问、deploy 默认拒绝。') }}</span>
                 </label>
-                <div class="frow" style="margin-top: 10px;">
-                  <div class="f1"><label>{{ it('提交作者名（Agent 自动提交的 git user.name；留空跟随环境）') }}</label>
-                    <NInput v-model:value="gitAuthorName" placeholder="Orcsy Agent" /></div>
-                  <div class="f1"><label>{{ it('提交作者邮箱（git user.email；留空跟随环境）') }}</label>
-                    <NInput v-model:value="gitAuthorEmail" placeholder="orcsy@example.com" /></div>
+                <template v-if="opRiskDraft.enabled">
+                  <div style="display:flex; flex-wrap:wrap; gap:10px; margin-top:10px">
+                    <div v-for="r in opRiskLabels" :key="r.key" style="min-width:170px; flex:1">
+                      <label>{{ it(r.label) }}</label>
+                      <NSelect v-model:value="opRiskDraft.rules[r.key]" size="small" :options="opRiskOptions" />
+                    </div>
+                  </div>
+                  <label style="font-size:12px;color:var(--dim);margin-top:10px;display:block">{{ it('额外拒绝的 glob（每行一个，对完整命令字符串匹配）') }}</label>
+                  <NInput v-model:value="opRiskDraft.deny_patterns" type="textarea" :rows="2"
+                          placeholder="git push --force*" />
+                </template>
+              </div>
+
+              <div class="group-card" style="margin-bottom: 12px; padding: 12px;">
+                <div style="font-size: 13px; font-weight: 600; margin-bottom: 8px; color: var(--text);">
+                  <i class="ms sm">shield</i> {{ it('高级执行：沙箱 / 代码图谱 / 重规划') }}
                 </div>
-                <div class="hint">{{ it('企业审计用它区分「Agent 提交」与「人工提交」；项目可在项目设置里单独覆盖。') }}</div>
+                <div class="hint" :style="{ marginBottom: '8px', color: runnerHealth?.configured && runnerHealth.available === false ? '#d03050' : '' }">
+                  <i class="ms sm">dns</i> {{ tFmt('命令/LSP Runner：{p0}', { p0: runnerHealthLabel }) }}
+                </div>
+                <label class="checkline stack" style="margin: 0; padding: 0; border: none; background: none;">
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <NSwitch v-model:value="execSandboxDraft.enabled" />
+                    <span style="font-weight: 600; font-size: 13px; color: var(--text);">{{ it('最小权限执行层') }}</span>
+                  </div>
+                  <span class="hint" style="margin-top: 6px;">{{ it('净化 Agent run_command 的敏感环境变量（KEY/TOKEN/SECRET/PASSWORD 等），可配置命令前缀套 bwrap/firejail 等外部沙箱。Windows 未配前缀时仅做环境净化，不宣称完全沙箱。') }}</span>
+                </label>
+                <template v-if="execSandboxDraft.enabled">
+                  <div class="frow" style="margin-top: 8px;">
+                    <div class="f1"><label>{{ it('保留的环境变量（每行一个，支持 * 通配）') }}</label>
+                      <NInput v-model:value="execSandboxDraft.env_allow" type="textarea" :rows="2"
+                              placeholder="ORCSY_*" /></div>
+                    <div class="f1"><label>{{ it('命令前缀（空格分隔，如 bwrap --dev-bind / / --）') }}</label>
+                      <NInput v-model:value="execSandboxDraft.command_prefix" type="textarea" :rows="2"
+                              placeholder="bwrap --dev-bind / / --" /></div>
+                  </div>
+                  <label class="checkline" style="margin-top: 6px;">
+                    <NSwitch v-model:value="execSandboxDraft.scrub_env" />
+                    <span>{{ it('净化敏感环境变量（关闭则只套命令前缀）') }}</span>
+                  </label>
+                </template>
+
+                <div style="border-top: 1px solid var(--line); margin: 10px 0;"></div>
+                <label class="checkline stack" style="margin: 0; padding: 0; border: none; background: none;">
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <NSwitch v-model:value="codeGraphDraft.enabled" />
+                    <span style="font-weight: 600; font-size: 13px; color: var(--text);">{{ it('代码图谱') }}</span>
+                  </div>
+                  <span class="hint" style="margin-top: 6px;">{{ it('为代码任务建立文件/符号/导入索引，Agent 用 code_map 先锁定候选文件再读取，降低上下文成本。索引只读、可重建。') }}</span>
+                </label>
+                <div v-if="codeGraphDraft.enabled" class="frow" style="margin-top: 8px;">
+                  <div class="f1"><label>{{ it('最多索引文件数（100~50000）') }}</label>
+                    <NInputNumber v-model:value="codeGraphDraft.max_files" :min="100" :max="50000" /></div>
+                  <div class="f1"><label>{{ it('单文件大小上限（KB，64~4096）') }}</label>
+                    <NInputNumber v-model:value="codeGraphDraft.max_file_kb" :min="64" :max="4096" /></div>
+                </div>
+
+                <div style="border-top: 1px solid var(--line); margin: 10px 0;"></div>
+                <label class="checkline stack" style="margin: 0; padding: 0; border: none; background: none;">
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <NSwitch v-model:value="lspDraft.enabled" />
+                    <span style="font-weight: 600; font-size: 13px; color: var(--text);">{{ it('LSP 语义层') }}</span>
+                  </div>
+                  <span class="hint" style="margin-top: 6px;">{{ it('通过 multilspy 提供 definition / references / document_symbols / workspace_symbols；需安装对应语言服务器。默认关闭，建议只在可信项目启用。') }}</span>
+                </label>
+                <div v-if="lspDraft.enabled" class="frow" style="margin-top: 8px;">
+                  <div class="f1"><label>{{ it('启用语言') }}</label>
+                    <NSelect v-model:value="lspDraft.languages" multiple size="small"
+                             :options="lspLanguageOptions" /></div>
+                  <div class="f1"><label>{{ it('启动/查询超时（秒）') }}</label>
+                    <NInputNumber v-model:value="lspDraft.timeout_seconds" :min="5" :max="300" /></div>
+                  <div class="f1"><label>{{ it('单次最多结果') }}</label>
+                    <NInputNumber v-model:value="lspDraft.max_results" :min="1" :max="500" /></div>
+                </div>
+                <div style="border-top: 1px solid var(--line); margin: 10px 0;"></div>
+                <label class="checkline stack" style="margin: 0; padding: 0; border: none; background: none;">
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <NSwitch v-model:value="replanDraft.enabled" />
+                    <span style="font-weight: 600; font-size: 13px; color: var(--text);">{{ it('动态重规划') }}</span>
+                  </div>
+                  <span class="hint" style="margin-top: 6px;">{{ it('记录计划快照；显式失效标记、连续同类型失败或耗时超预估时创建 PM 重规划任务，并阻止下游级联失败。') }}</span>
+                </label>
+                <div v-if="replanDraft.enabled" class="frow" style="margin-top: 8px;">
+                  <div class="f1"><label>{{ it('每个计划最多重规划次数（1~10）') }}</label>
+                    <NInputNumber v-model:value="replanDraft.max_replans" :min="1" :max="10" /></div>
+                  <div class="f1"><label>{{ it('耗时触发倍数（1.0~10.0）') }}</label>
+                    <NInputNumber v-model:value="replanDraft.time_multiplier" :min="1" :max="10" :step="0.5" /></div>
+                </div>
+
+                <div style="border-top: 1px solid var(--line); margin: 10px 0;"></div>
+                <label class="checkline stack" style="margin: 0; padding: 0; border: none; background: none;">
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <NSwitch v-model:value="txSandboxDraft.enabled" />
+                    <span style="font-weight: 600; font-size: 13px; color: var(--text);">{{ it('任务级事务沙盒') }}</span>
+                  </div>
+                  <span class="hint" style="margin-top: 6px;">{{ it('仅对启用每任务 Git worktree 的代码任务生效：任务取消或执行异常时回滚 worktree 文件，并停止本次启动的临时服务。审查/CI/质量门失败默认保留成果供返工。数据库、外部 API 与系统其他目录的副作用不在回滚范围。') }}</span>
+                </label>
+                <div v-if="txSandboxDraft.enabled" style="margin-top: 8px;">
+                  <label>{{ it('回滚触发条件') }}</label>
+                  <NSelect v-model:value="txSandboxDraft.rollback_on" multiple
+                           :options="txRollbackOptions"
+                           :placeholder="it('选择需要自动回滚的任务结局')" />
+                </div>
+              </div>
+
+              <div class="group-card" style="margin-bottom: 12px; padding: 12px;">
+                <div style="font-size: 13px; font-weight: 600; margin-bottom: 8px; color: var(--text);">
+                  <i class="ms sm">extension</i> {{ it('外部 Harness 注册表') }}
+                </div>
+                <div class="hint" style="margin-bottom: 8px;">
+                  {{ it('名称 → 启动契约。executable 必须是绝对路径；output=jsonl 时终结事件需为 {"type":"result","status":"completed|blocked|error","summary":"..."}。') }}
+                </div>
+                <NInput v-model:value="harnessDraft" type="textarea" :rows="8"
+                        :placeholder="harnessExample" />
+                <div style="display:flex; justify-content:flex-end; margin-top:8px;">
+                  <NButton size="small" type="primary" :loading="harnessSaving"
+                           @click="saveHarnessRegistry">{{ it('保存 Harness 注册表') }}</NButton>
+                </div>
               </div>
 
               <div class="group-card" style="padding: 12px;">
@@ -3526,6 +3965,14 @@ const protocolOptions = computed(() => [
         <NSwitch v-model:value="updDraft.auto_check" />
         {{ it('启动时自动检查更新（Gitee / GitHub Release 源）') }}
       </label>
+      <div class="frow" style="margin-top:10px">
+        <div class="f1"><label>{{ it('更新通道') }}</label>
+          <NSelect v-model:value="updDraft.channel" :options="[
+            { label: it('latest（尝鲜：最高版本）'), value: 'latest' },
+            { label: it('stable（稳定：Release 说明标注「发布通道：stable」）'), value: 'stable' },
+          ]" />
+        </div>
+      </div>
       <div class="frow">
         <div class="f2"><label>{{ it('更新源仓库 URL（Gitee / GitHub，Release 附件放安装包）') }}</label>
           <NInput v-model:value="updDraft.repo" placeholder="https://gitee.com/xxx/orcsy 或 https://github.com/xxx/orcsy" /></div>
@@ -3609,8 +4056,18 @@ const protocolOptions = computed(() => [
   </div>
 </template>
 <style scoped>
-.settings { padding: 0 20px; max-width: 1180px; display: flex; flex-direction: column; gap: 14px; }
+.settings { padding: 0 20px; display: flex; flex-direction: column; gap: 14px; }
 @media (max-width: 768px) { .settings { padding: 0 24px; } }
+.settings-search { display: flex; flex-direction: column; gap: 3px;
+  width: 100%; padding: 9px 12px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--card); }
+.settings-search :deep(.n-auto-complete) { width: 100%; max-width: none; }
+.settings-search .hint { padding-left: 2px; }
+.setting-search-hit { border-radius: 8px; animation: setting-search-pulse 2.6s ease; }
+@keyframes setting-search-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(91, 140, 255, 0); background: transparent; }
+  10%, 60% { box-shadow: 0 0 0 3px rgba(91, 140, 255, 0.55); background: rgba(91, 140, 255, 0.08); }
+}
 /* 工具区四大分类段式 Tab：4 个长标签+计数徽标在窄屏放不下——
    允许胶囊换行成两行两列，避免第三个/第四个标签被截断 */
 .tools-tabs :deep(.n-tabs-rail) { flex-wrap: wrap; }
@@ -3690,17 +4147,21 @@ const protocolOptions = computed(() => [
 .budget-row:last-child { border-bottom: none; }
 .budget-name { flex: 1; color: var(--text); overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
-/* 模型单价表：模型名 + prompt/completion 单价 + 删除，一行一个模型 */
+/* 模型单价表：模型下拉 + 输入/输出/缓存单价 + 删除，一行一个模型 */
 .price-table { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
   margin-bottom: 8px; display: flex; flex-direction: column; gap: 6px; }
-.price-row { display: grid; grid-template-columns: 1fr 130px 130px 30px;
+.price-head { display: grid; grid-template-columns: 1fr 120px 120px 120px 30px;
+  gap: 8px; align-items: center; font-size: 11.5px; color: var(--faint); padding: 0 2px; }
+.price-row { display: grid; grid-template-columns: 1fr 120px 120px 120px 30px;
   gap: 8px; align-items: center; }
 @media (max-width: 768px) {
-  .price-row { grid-template-columns: 1fr 1fr 30px; }
+  .price-head { display: none; }
+  .price-row { grid-template-columns: 1fr 1fr 1fr 30px; }
+  .price-row > :first-child { grid-column: 1 / -1; }
   .price-row > :nth-child(2) { grid-column: 1 / 2; }
   .price-row > :nth-child(3) { grid-column: 2 / 3; }
   .price-row > :nth-child(4) { grid-column: 3 / 4; }
-  .price-row > :first-child { grid-column: 1 / -1; }
+  .price-row > :nth-child(5) { grid-column: 4 / 5; }
 }
 .audit-list { border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px;
   max-height: 460px; overflow: auto; }

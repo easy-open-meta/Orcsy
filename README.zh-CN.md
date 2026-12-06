@@ -6,7 +6,7 @@
 
 > Orcsy 是一个接入任意大模型 API 的 Agent 任务编排系统：把任务写成 Markdown，定时调度器扫描每个受管项目的 `tasks/` 目录，按 P0 → P4 优先级派发给该项目专属 Agent，Agent 在独立 git worktree 里真实地读写代码、跑测试，完成后经**独立审查门**把关、增量落地主分支工作区，**最终提交由人工确认**——幂等派发、租约续跑、预算/熔断与任务级运行台账全程留痕，Web 看板可视化掌控的可信无人值守闭环。
 
-![version](https://img.shields.io/badge/version-0.36.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
+![version](https://img.shields.io/badge/version-0.38.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
 
 
 ```
@@ -31,13 +31,15 @@
 ## ✨ 特性
 
 - **多模型 Agent 项目小组** —— PM / 后端 / 前端 / QA 自由编排：PM 只读摸底并拆解 DAG 子任务或直接转派；开发在任务隔离 worktree 中编码，上游接口契约自动注入；QA 拉起本地服务与浏览器端到端联调、提 Bug 并自动回归——单个需求一个周期闭环。
-- **可信无人值守流水线** —— 独立审查模型做合并前把关（不通过自动返工）、幂等派发 + TTL 租约与 stale-lease 校验、崩溃后续跑不重复提交、人工把关提交页、高风险合入前风险审批（单人或 GitLab/GitHub/飞书/钉钉多人会签，看板可视化配置 Provider 并提供权限提示）、token/成本硬闸、熔断停机与写操作审计。
-- **🧠 项目记忆与上下文** —— `ARCHITECTURE.md` 架构黑板报 + `PROJECT_NOTES.md` 经验记忆（每任务注入，满额归档到 `LONG_TERM_MEMORY.md`）、批次共享剪贴板传递临时端口/凭证、摘要式上下文裁剪让早期事实不丢、只读 `delegate_explore` 并发子代理。
+- **可信无人值守流水线** —— 独立审查模型做合并前把关（不通过自动返工）、幂等派发 + TTL 租约与 stale-lease 校验、崩溃后续跑不重复提交、人工把关提交页、高风险合入前风险审批（单人或 GitLab/GitHub/飞书/钉钉多人会签，看板可视化配置 Provider 并提供权限提示）、token/成本硬闸、熔断停机与写操作审计；合入前 CI 步骤与确定性质量门（幻觉依赖 / 未处理异步 / 明文密钥泄露）在 AI 审查前拦截坏改动，审查发现会核对真实文件与行号，每轮运行留下完成证据，任务级事务可在取消/异常时回滚 worktree 文件。
+- **🧭 自适应执行** —— 计划快照 + 动态重规划：假设失效、同类型连续失败或耗时超预估时暂停下游而不是级联失败；外部编码 CLI 通过 Harness 注册表接入，按 JSONL 终结事件回报。
+- **🧠 项目记忆与上下文** —— `ARCHITECTURE.md` 架构黑板报 + `PROJECT_NOTES.md` 经验记忆（每任务注入，满额归档到 `LONG_TERM_MEMORY.md`）、批次共享剪贴板传递临时端口/凭证、摘要式上下文裁剪让早期事实不丢、只读 `delegate_explore` 并发子代理、代码图谱（`code_map`）与提示词缓存记账，让大仓库和重复运行更省上下文/成本。
 - **任意大模型，Markdown 即任务** —— OpenAI 兼容与 Anthropic 协议均原生 function calling（DeepSeek / GLM / Kimi / 通义 / Ollama / vLLM…）；每任务一个 `.md`、每项目一份 `AGENT.md`，支持项目级专属模型。
-- **🛠️ 工具沙箱与三级审批** —— 文件工具禁锢在项目内、90+ 命令白名单（9 大生态）、三档权限 + 看板审批队列，缺工具链时按内置技能静默安装（国内自动切镜像直下）。
+- **🛠️ 工具沙箱与三级审批** —— 文件工具禁锢在项目内、90+ 命令白名单（9 大生态）、三档权限 + 看板审批队列，缺工具链时按内置技能静默安装（国内自动切镜像直下）；操作级六档风险（只读/测试/本地写入/提交/合并/部署 → 允许/询问/拒绝，deny 优先）、`run_command` 环境净化与可选 bwrap/firejail 前缀；跨平台命令引导会注入当前系统 / shell / 路径分隔符，强制 argv 语义、拦截 shell 运算符，并在失败时提示用 `where`/`which` 确认而不是盲试多个 shell。
 - **🌐 本地调试与浏览器自动化** —— 纯 Python CDP 直连 Chrome / Edge（结构化快照、按 ref 点击输入、截图、Console/Network），配合 `dev_server_*` 与 `http_request`，默认关闭、按需开启。
-- **🛡️ 默认安全** —— 密钥发送模型前本地掩除、写回文件自动还原；应用自身 HTTP 统一出网白名单；非回环监听强制登录（PBKDF2 密文存储）。
+- **🛡️ 默认安全** —— 密钥发送模型前本地掩除、写回文件自动还原；应用自身 HTTP 统一出网白名单；非回环监听强制登录（PBKDF2 密文存储）；外部工具返回（web_fetch / http_request / 浏览器 / 开发服务日志 / 会话剪贴板）统一标注为不可信数据，剥离隐藏 HTML，命中高置信注入话术会落台账并阻止高影响后续操作。
 - **📱 看板与移动端** —— 状态总览、任务增删改与拖拽排序、人工把关提交页（diff 对比）、运行日志与模型思考、用量热力图、托盘/自启/自更新/提醒；扫码连接的移动布局与 PWA 安装。
+- **🧪 盲测评测与闭环指标** —— `eval.yaml` 定义 blind/heldout 任务与验收 argv；看板预览、后台生成报告，可下载 JSON 或导出工件包（清单/策略/提示词/轨迹/校验和）。用量页提供吞吐、取消率、审查返工率、P95、单位成本、缓存命中率与 7~90 天逐日趋势，并在「吞吐上升但质量恶化」时提示非有效扩容。
 - **🧩 特殊仓库兼容** —— gitlink / 嵌套仓库自动回退主工作区串行模式；提交页按仓库分组，先提交子仓库再提交父仓库指针。
 - **技能库与 Issues** —— 一键导入 ZCode / Claude Code / Codex 等用户级技能（只注入索引，按需读全文）；绑定 GitHub / Gitee / GitLab / Gitea，open Issue 单向导入任务。
 - **开箱即用的项目接入** —— 新建/导入项目只新增 `tasks/` 与 `AGENT.md`；自动探测技术栈预填运行与测试命令。
@@ -109,6 +111,8 @@ sudo bash deploy/linux/install.sh
 
 镜像基于 Python 3.12 slim，多阶段 uv 构建、按 `uv.lock` 可复现；内置 `git` 与 tini（PID 1 转发信号），应用进程以非 root 用户（orcsy）运行，宿主挂载卷权限由入口脚本自动修正。容器内自动关闭托盘与自动开浏览器（`--no-tray --no-browser`），核心能力（看板 + 定时调度 + Agent 执行）与桌面版一致。
 
+**命令执行 Runner（Docker Compose 默认）。** `docker compose up -d` 会用同一个镜像启动两个容器：`orcsy`（看板、调度、LLM 调用、`/data`）和 `orcsy-runner`（执行 `run_command`）。Runner 只挂载 `./projects`，**不挂 `/data`**，因此 Agent 命令读不到 `config.yaml` 和 API Key。用户仍然只部署一次，不需要再手工部署 Runner。Runner 不可用时 `run_command` 会 fail closed，不会静默回退到本地执行。`run_command` 与可选的 LSP 语义层（`multilspy`，默认关闭）都已走 Runner；`dev_server_start`（默认关闭）与外部 Harness 仍在 App 内执行，不可信项目请先保持关闭，后续再迁入 Runner。凭据存储与执行隔离是两层边界，见 [design-credential-security.md](docs/design-credential-security.md)。单条 `docker run` 的旧单容器用户保持本地模式；要在 Compose 之外使用 Runner，设置 `ORCSY_RUNNER_SOCKET` 并单独启动 `orcsy runner`。
+
 > ⚠️ **容器以 `--host 0.0.0.0` 对外监听，必须设置登录密码。** 首次启动会自动生成 `/data/config.yaml` 模板，随后因「非回环绑定 + 空 `web.auth_password`」拒绝启动（日志里有一条可行动提示）。编辑 `./orcsy-data/config.yaml`，把 `web.auth_password` 设为强密码，再 `docker compose restart` 即可；之后也可在看板设置页改密码。
 
 ### 数据与挂载
@@ -117,6 +121,8 @@ sudo bash deploy/linux/install.sh
 |---|---|---|
 | `./orcsy-data` | `/data` | `config.yaml`、`skills/`、`logs/`（由环境变量 `ORCSY_DATA_DIR` 指定） |
 | `./projects` | `/projects` | 受管 git 仓库 |
+
+**从旧单容器升级：** 继续复用原来的 `./orcsy-data` 与 `./projects` 挂载即可；`runner-sock` 是新增的临时通信卷，不存用户数据。先停止并删除旧的 `docker run` 容器释放 5116 端口，再执行 `docker compose up -d`。如果原来用 named volume，Compose 里引用同一个卷名；绝对不要执行 `docker compose down -v`。
 
 **受管项目路径必须写容器内路径**：编辑 `./orcsy-data/config.yaml`（或直接在看板「项目与设置」页操作），`projects[].path` 填 `/projects/<项目名>`：
 
@@ -318,7 +324,7 @@ Agent 执行任务时通过一组**禁锢在项目内的工具**真实地工作�
 
 ### Git 集成
 
-受管项目需是 git 仓库。任务执行时：Agent 全部改动发生在独立 worktree（`.worktree-arranger/`，分支 `arranger/<项目名>`）；报告 `completed` 后系统按其 commit message 提交并 `--no-ff` 合并回主分支（配置 `origin` 则自动推送）；报告 `blocked` / `cannot_do` 或合并冲突时丢弃/保留分支、任务标 `blocked` 等人工处理。
+受管项目需是 git 仓库。任务执行时：Agent 全部改动发生在独立 worktree（`.worktree-arranger/`，分支 `arranger/<项目名>`）；报告 `completed` 后系统按其 commit message 提交并 `--no-ff` 合并回主分支（配置 `origin` 则自动推送）；报告 `blocked` / `cannot_do` 或合并冲突时丢弃/保留分支、任务标 `blocked` 等人工处理。`completed` 且 `files_changed` 为空时按只读/验证任务直接完成，即使 worktree 无改动；若声明了改动文件但 worktree 实际无改动，仍判 `blocked`，不采信自相矛盾的假完成。
 
 ## 🖥 Web 看板
 
@@ -337,7 +343,7 @@ orcsy web --host 0.0.0.0       # 允许局域网访问（注意设置登录密�
 
 | 配置 | 说明 |
 |---|---|
-| `llm.*` | provider（`openai` 兼容 / `anthropic`）、base_url / model / api_key、enable_thinking（请求侧开启模型思考） |
+| `llm.*` | provider（`openai` 兼容 / `anthropic`）、base_url / model / `api_key_ref`（明文仅用于首次迁移）、enable_thinking（请求侧开启模型思考） |
 | `scheduler.interval_seconds` / `max_parallel_agents` | 扫描间隔（默认 300 秒）/ 并行 Agent 数 |
 | `web.host / port / open_browser` | 看板监听地址 / 端口（默认 5116）/ 自动开浏览器 |
 | `logging.retention_days` / `max_total_mb` | 日志保留天数（默认 7）/ 总占用上限 MB（默认 200），任一命中即从最旧清理 |
@@ -345,7 +351,16 @@ orcsy web --host 0.0.0.0       # 允许局域网访问（注意设置登录密�
 | `env.vars` | 注入 Agent 子进程的环境变量：国内拉依赖失败时配 `GOPROXY` / `HTTP_PROXY` / `PIP_INDEX_URL` 等（不允许覆盖 PATH 等系统变量） |
 | `permissions.mode` / `timeout_minutes` | 访问权限模式（ask_on_change / autonomous / full_access）/ 审批超时分钟（默认 30） |
 | `approval_providers` / `approvers` / `risk_approval` | 高风险合入前审批：Provider 凭据（GitLab/GitHub/飞书/钉钉/fake）、email↔身份映射、策略/会签/超时；可在「设置 → 运行与成本 → 审批 Provider」可视化编辑（密钥只显示掩码，留空保持原值） |
-| `review.*` | 任务审查（Review Agent）：`llm` 绑定审查模型（**必须与任务模型不同**，默认 `~` = 审查未启用）、`max_turns` 审查轮数、`max_review_rounds` 返工次数（默认 2）、`allow_test_commands` 跑测试验证、`squash_merge` 返工通过后收敛提交；项目级 `review_enabled` / `review_llm` / `review_max_rounds` 可覆盖 |
+| `review.*` | 任务审查（Review Agent）：`llm` 绑定审查模型（**必须与任务模型不同**，默认 `~` = 审查未启用）、`max_turns` 审查轮数、`max_review_rounds` 返工次数（默认 2）、`allow_test_commands` 跑测试验证、`squash_merge` 返工通过后收敛提交；项目级 `review_enabled` / `review_llm` / `review_max_rounds` 可覆盖；结构化审查发现会核对真实文件与行号，未核实项展示但不单独强制不通过 |
+| `git.*` | Git 自动化：`commit_and_merge`（自动提交 + 合并）、`author_name` / `author_email`；项目级 `commit_and_merge` 可覆盖；看板唯一入口为「设置 → 运行与成本 → Git 自动化」 |
+| `operation_policy` | 操作级风险策略：六档（只读/测试/本地写入/提交/合并/部署）→ `allow` / `ask` / `deny`；deny 优先，`full_access` 也不能绕过；额外 deny glob；默认关闭 |
+| `exec_sandbox` | `run_command` 环境净化（KEY/TOKEN/SECRET/PASSWORD 等敏感变量）+ 保留白名单 + 可选命令前缀（bwrap/firejail）；默认关闭 |
+| `code_graph` | 代码图谱索引（文件/符号/导入，Python + JS/TS），限制文件数与单文件大小；默认关闭 |
+| `replan` | 动态重规划：计划快照、计划失效/连续同类型失败/耗时超预估三类触发、`max_replans` 与 `time_multiplier`；默认关闭 |
+| `transactional_sandbox` | 任务级事务：取消/执行异常/安全违规时回滚 worktree 文件；默认关闭 |
+| `harnesses` | 外部编码执行器注册表：绝对路径可执行文件、参数、stdin/prompt_file、JSONL 终结事件；审查/预算预检需要 `model_identity` / `reports_usage` |
+| `projects[].ci` / `quality_gate` | 合入前 CI 步骤（argv/超时/是否必需）与确定性质量门（幻觉依赖/未处理异步/密钥泄露；`fail_on`、`exclude`） |
+| `projects[].runner` / `harness` | 编码执行器 `builtin` 或 `external` + 已注册 Harness 名称；external 仅用于 Git worktree 代码任务 |
 | `masking.*` | 数据脱敏：`enabled`（默认开）/ `enhanced_rules` 键值对增强规则（默认关）/ `custom_patterns` 自定义正则，详见「看板登录鉴权」章节的数据脱敏小节 |
 | `notify.sound` / `system` | 任务结束提醒：内置提示音 / 托盘气泡通知（默认全开，手动停止不提醒） |
 | `projects[].path` / `tasks_dir` / `guide_file` | 项目根目录（建议绝对路径）/ 任务目录（默认 `tasks`）/ 指引文件（默认 `AGENT.md`） |
@@ -354,7 +369,7 @@ orcsy web --host 0.0.0.0       # 允许局域网访问（注意设置登录密�
 | `projects[].repo` | 远程仓库绑定 `{url, token?, provider?, api_base?}`；绑定后可拉取 Issues 转任务 |
 | `projects[].tools` / `allowed_commands` / `permission_mode` | 项目级工具开关 / 命令白名单（显式列表整表替换默认）/ 权限模式覆盖；缺省跟随全局 |
 | `projects[].allowed_branch` / `team` | 指定工作分支 / 多模型项目小组编排（引用全局 `agent_profiles` 预设池） |
-| `update.*` | 自更新源仓库（默认官方 Gitee 源）/ 私有令牌 / 启动自动检查 |
+| `update.*` | 自更新源仓库（默认官方 Gitee 源）/ 私有令牌 / 启动自动检查 / `channel`（`latest` = 最高版本，`stable` = 说明标注「发布通道：stable」的最新 Release） |
 | frontmatter `order` | 拖拽排序序号（优先级内决定看板显示与领取顺序；删除该行回到自动排序） |
 | frontmatter `requeue_seq` / `review_pending` / `review_round` | 系统自动维护，无需手填：重入队优先领取 / 待审查状态 / 累计返工轮数 |
 | frontmatter `review_no_tests` | 任务声明不需要测试：审查 Agent 不获得 `run_command`，不会因未运行测试判失败 |
@@ -364,6 +379,8 @@ orcsy web --host 0.0.0.0       # 允许局域网访问（注意设置登录密�
 - 控制台 + `logs/orcsy.log`（滚动，5MB × 5 份），每轮调度、每个任务的开始/结束、提交号、受阻原因均有记录；
 - **运行台账（RunLog）**：每个任务一轮执行在 `runs/`（默认与 `config.yaml` 同级，可用 `runlog.dir` 改到其它磁盘）留下事件流、diff、测试输出、审查结论与用量，看板任务详情可按 run 回放；目录可在看板「设置 → 运行台账」修改，历史记录由后台线程迁移并显示进度；
   - **降级注意**：旧版本不认识 `runlog` 配置节，降级后不要在旧版本里修改台账相关设置（保存任意设置可能把该节写丢）；run 数据文件不会被删除。降级前请备份 `config.yaml` 与台账目录；
+- **闭环指标**：`/api/metrics` 聚合运行台账、用量台账与任务快照，支持 7/14/30/90 天窗口——吞吐、取消、审查返工、P95 时长、单位成本、缓存命中率与逐日序列；对比窗口发现「吞吐上升但质量恶化」时明确提示非有效扩容；
+- **证据与安全事件**：运行台账同时记录 CI/质量门结论、`completion_evidence`、`operation_risk` 决策、`security_event` 环境净化、`code_search`、`prompt_cache`、`replan_trigger` 与 `transaction_*` 回滚；
 - 任务文件本身也是"报表"：每个执行过的任务都带「Agent 处理结果」小节；
 - 校验命令 `validate` 可在跑之前确认配置、任务格式、指引文件是否就位。
 
@@ -431,7 +448,8 @@ deploy/linux/      Linux 原生部署（systemd unit 与安装/卸载脚本）
 
 ## 🔒 安全与边界
 
-- 含 `api_key` 的 `config.yaml` 已在 `.gitignore`，不要提交或分享；安装版数据目录为 `%APPDATA%\Orcsy`（配置、技能库、日志都在这里），不在程序目录；
+API Key 首次启动会迁入 OS 凭据库（Windows 凭据管理器 / macOS Keychain / Linux Secret Service），`config.yaml` 只保留 `api_key_ref`；headless/Docker 降级到 0600 的 `secrets.json`。两处都**不要提交或分享**。安装版数据目录为 `%APPDATA%\Orcsy`（配置、技能库、日志都在这里），不在程序目录。
+
 - 看板默认只监听 `127.0.0.1`；对外暴露必须设置登录密码（见「看板登录鉴权」章节），密钥类信息在 API 中只返回掩码；
 - 敏感信息出站前本地脱敏（见「数据脱敏」小节）；文件工具禁锢在项目内、命令白名单、`web_fetch` 拒绝内网目标；
 - 应用自身 HTTP 统一经出口白名单（`egress` 节 / 设置页「出网白名单」）：白名单外主机拒绝并写审计；子进程出网不拦截，靠镜像/代理与运行台账约束；

@@ -1,0 +1,62 @@
+# LSP 语义层（multilspy）设计（POC）
+
+> 状态：**POC 已接入（默认关闭；Docker 下 LSP server 在 Runner 内）**｜2026-12-06
+> 关联：`orcsy/lsp.py`、`orcsy/tools_codegraph.py`、`docs/design-code-graph.md`
+
+## 1. 定位
+
+现有 `code_graph` 用 AST/正则做快速文件、符号、导入索引；LSP 层是可选的语义增强：
+
+- `definition`：符号定义位置
+- `references`：引用位置
+- `document_symbols`：单文件符号树
+- `workspace_symbols`：全项目符号搜索
+
+默认关闭。LSP 不可用、server 未安装、查询超时或语言未启用时，`code_map` 返回明确错误，Agent 可回退 `symbol/file/imports/dependents` 与 `grep/find_files`。
+
+## 2. 实现
+
+- 依赖：`multilspy>=0.1.1`（MIT）
+- `orcsy/lsp.py`：全局 `LspConfig` + `LspSession`；按语言懒启动 `SyncLanguageServer`，一个任务内复用，任务结束 `ToolContext.close()` 关闭子进程。配置了 Runner 时，App 侧的 `LspSession` 只是代理，查询通过 `RunnerClient.lsp()` 发到 `orcsy-runner`。
+- `code_map` 新增 `kind=definition|references|document_symbols|workspace_symbols`，并支持 `path/line/column/language`
+- 行号/列号对 Agent 使用 1-based，传给 multilspy 前转 0-based
+- 结果统一转成仓库相对路径，避免把绝对路径/URI 暴露给模型
+
+## 3. 配置
+
+```yaml
+lsp:
+  enabled: false
+  timeout_seconds: 20
+  max_results: 100
+  languages: [python]
+```
+
+可选语言：python / typescript / javascript / go / rust / java / csharp / cpp / php / ruby / kotlin / dart / elixir。
+
+multilspy 自带 Python 的 `jedi-language-server` 依赖；其他语言需要对应 server 和运行时（Node、Go、Rust、JDK、.NET、clangd、Ruby 等）。
+
+## 4. 安全边界
+
+LSP server 是子进程，会读取项目并可能执行项目相关逻辑。
+
+- Docker Compose 部署：`orcsy` 的 `LspSession` 通过共享 socket 调用 `orcsy-runner`；server 只在 Runner 容器内启动，Runner 只挂 `/projects`，看不到 `/data/config.yaml` 与 API Key。
+- 单容器/未配置 Runner 的本地模式：仍会在 App 进程内启动 server；这种模式默认关闭，只建议对可信项目启用。
+- 默认 `lsp.enabled=false`；启用前确认 Runner 已启动，Runner 不可用时 LSP 查询 fail closed，不回退 App 本地启动。
+
+## 5. 验收
+
+`tests/test_lsp.py` 覆盖 Python：
+
+- definition 返回 `a.py:1:5`
+- references 返回定义与调用位置
+- document symbols 返回 function/variable
+- workspace symbols 返回 function
+- `lsp.enabled=false` 返回明确提示，不崩溃
+
+## 6. 后续
+
+- 已完成：Docker 部署下 LSP 进程在 Runner 内启动
+- TypeScript/Go/Rust 等 server 的镜像安装与版本矩阵
+- LSP 结果缓存、文件监听、增量失效
+- diagnostics / code actions（当前不做）

@@ -152,7 +152,7 @@ const projectCount = computed(() => store.state?.projects.length ?? 0)
 </template>
 
 <style scoped>
-.skills { padding: 0 20px; max-width: 1080px; }
+.skills { padding: 0 20px; }
 .head-ops { display: flex; gap: 8px; }
 .hint { font-size: 12px; color: var(--faint); margin-bottom: 12px; word-break: break-all; }
 .sel-bar { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }

@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.config import (AppConfig, LLMConfig, ProjectConfig, ReviewConfig,
-                          UpdateConfig, load_config)
+                          UpdateConfig, load_config, resolve_review_llm)
 from orcsy.scheduler import Scheduler
 from orcsy.web import AppState, mask_secret
 
@@ -56,7 +56,9 @@ def check_project_payload_roundtrip() -> None:
             "review_max_rounds": 3,
         }, original_name="p1")
         assert p.review_enabled is True
-        assert p.review_llm == {"model": "reviewer-b", "api_key": REV_KEY}, p.review_llm
+        assert p.review_llm["model"] == "reviewer-b", p.review_llm
+        assert resolve_review_llm(
+            state.config.review, p.review_llm).api_key == REV_KEY, p.review_llm
         assert p.review_max_rounds == 3
 
         # 落入配置（模拟 save_project 已保存），后续编辑才有「原值」可继承
@@ -67,7 +69,8 @@ def check_project_payload_roundtrip() -> None:
             "name": "p1", "path": root,
             "review_llm": {"model": "reviewer-c"},
         }, original_name="p1")
-        assert keep.review_llm["api_key"] == REV_KEY, keep.review_llm
+        assert resolve_review_llm(
+            state.config.review, keep.review_llm).api_key == REV_KEY, keep.review_llm
         # 空串=清除该字段（normalize 丢弃空值 → 有效绑定只剩 model）
         cleared_key = state._project_payload({
             "name": "p1", "path": root,
@@ -189,7 +192,9 @@ def check_toggle_project_roundtrip() -> None:
             "review_max_rounds": p.review_max_rounds,
         }, original_name="p1")
         assert toggled.enabled is False
-        assert toggled.review_llm == {"model": "reviewer-b", "api_key": REV_KEY}, \
+        assert toggled.review_llm["model"] == "reviewer-b", toggled.review_llm
+        assert resolve_review_llm(
+            state.config.review, toggled.review_llm).api_key == REV_KEY, \
             "启停切换不得丢审查绑定"
         assert toggled.review_max_rounds == 3
         assert toggled.review_enabled is True

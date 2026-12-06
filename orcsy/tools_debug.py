@@ -269,9 +269,13 @@ def tool_browser_wait(ctx: ToolContext, args: dict) -> str:
 def tool_browser_screenshot(ctx: ToolContext, args: dict) -> str:
     session = _ensure_session(ctx)
     try:
-        return session.browser_screenshot(args)
+        out = session.browser_screenshot(args)
     except Exception as e:
         return f"错误：截图失败：{e}"
+    if not str(out).startswith("错误"):
+        # 完成证据：成功截图数量（不保存图片内容，图片本身在临时/工件目录）
+        ctx.evidence["screenshots"] = int(ctx.evidence.get("screenshots") or 0) + 1
+    return out
 
 
 def tool_browser_console(ctx: ToolContext, args: dict) -> str:

@@ -279,6 +279,26 @@ def create_or_update_task(agents: dict, data: dict) -> dict:
             f"指派角色 {assignee!r} 不在本项目小组内，可用角色："
             f"{', '.join(agent_cfg.members) or '（无）'}")
 
+    # OBS-01 时间戳：新任务写入 created_at；编辑已有任务保留原值（缺字段的旧
+    # 任务首次编辑时补写）。finished_at 只由执行器终态回写，编辑不覆盖。
+    now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    created_at = str(data.get("created_at") or "").strip()
+    if not created_at and old is not None:
+        created_at = old.created_at
+    if not created_at:
+        created_at = now_ts
+    finished_at = old.finished_at if old is not None else ""
+    manual_minutes = old.manual_revision_minutes if old is not None else None
+    if "manual_revision_minutes" in data:
+        raw_minutes = data.get("manual_revision_minutes")
+        if raw_minutes is None or raw_minutes == "":
+            manual_minutes = None
+        else:
+            try:
+                manual_minutes = max(0.0, float(raw_minutes))
+            except (TypeError, ValueError):
+                raise ValueError("manual_revision_minutes 必须是非负数字") from None
+
     title_yaml = (json.dumps(title, ensure_ascii=False)
                   if any(ch in title for ch in (":", "#", "[", "]", "{", "}", '"', "'"))
                   else title)
@@ -310,6 +330,11 @@ def create_or_update_task(agents: dict, data: dict) -> dict:
             fm.append(f"created_by: {old.created_by}")
     else:
         fm.append("created_by: user")
+    fm.append(f"created_at: {created_at}")
+    if finished_at:
+        fm.append(f"finished_at: {finished_at}")
+    if manual_minutes is not None:
+        fm.append(f"manual_revision_minutes: {manual_minutes:g}")
     # 新建任务排到手动序末尾（已有 order 的最大值 +1）：看板里新建的
     # 任务接在已排序列后面，而不是插队到最前；更新已有任务不动 order
     if not path.exists():
@@ -558,6 +583,9 @@ def get_task(agents: dict, params: dict) -> dict:
             "dep_tasks": read_dependency_overview(agent.tasks_dir, t.depends_on),
             "parent_id": t.parent_id,
             "qa_round": t.qa_round,
+            "created_at": t.created_at,
+            "finished_at": t.finished_at,
+            "manual_revision_minutes": t.manual_revision_minutes,
             # 执行前人工审批标注（null = 未标注，跟随全局开关）
             "requires_human_approval": t.requires_human_approval,
             "comments": comment_summary(agent.tasks_dir, t.id),

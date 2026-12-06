@@ -70,7 +70,21 @@ Orcsy 采用自顶向下的单向分层架构，各层职责明确，**严格禁
 | `orcsy/executor.py` | 编排层 | 单任务生命周期编排：调用 WorktreeManager、Agent 轮次循环、审查门对接与落地 |
 | `orcsy/config.py` | 领域模型 | 数据类（AppConfig 等 21 个 dataclass）、YAML 加载反序列化与配置解析 |
 | `orcsy/task_model.py` | 领域模型 | 任务 Markdown 文件解析、frontmatter 状态机与任务依赖 DAG 环检测 |
-| `orcsy/review.py` | 编排层 | 独立模型合并前只读审查 Agent |
+| `orcsy/review.py` | 编排层 | 独立模型合并前只读审查 Agent（三分类问题、结论矛盾守卫、上轮问题核对） |
+| `orcsy/operation_policy.py` | 编排层 | 操作级风险分级（SEC-02）：六档风险分类、allow/ask/deny 决策、deny 优先与内置高危命令拦截 |
+| `orcsy/tools_cmd.py` | 执行工具层 | 命令执行与最小权限层（SEC-03）：敏感环境变量净化、可选沙箱前缀、安全事件 |
+| `orcsy/code_graph.py` | 领域模型 | 代码图谱（CTX-01）：文件/符号/导入索引、查询与目录概览；带数量/大小上限 |
+| `orcsy/tools_codegraph.py` | 执行工具层 | `code_map` 工具：惰性构建/缓存图谱，按符号或路径锁定候选文件 |
+| `orcsy/runner.py` | 执行工具层 | 命令/LSP Runner：Unix socket 协议、argv 执行、cwd 限制、超时/取消、LSP 会话缓存与 `/data` 隔离 |
+| `orcsy/lsp.py` | 执行工具层 | 可选 LSP 语义层：multilspy 封装；Docker 下代理到 Runner，本地模式直接启动 server |
+| `orcsy/secret_store.py` | 配置/安全层 | LLM/审查密钥的 OS 凭据库适配（Keychain/Credential Manager/Secret Service）、0600 文件降级、`api_key_ref` 解析与启动迁移 |
+| `orcsy/replanning.py` | 编排层 | 动态重规划（ORC-01）：计划快照、失败签名、三类触发、下游阻断与次数上限 |
+| `orcsy/metrics.py` | 编排层 | OBS-01 闭环指标：RunLog/用量/任务快照聚合，单位成本、返工率、P95、扩容对比 |
+| `orcsy/evaluation.py` | 编排层 | ECO-01/02 盲测评测：清单校验、验收执行、成功率报告、工件包导出与脱敏 |
+| `orcsy/transaction.py` | 编排层 | 任务级事务沙盒（SEC-01 MVP）：worktree 基线、文件回滚、服务快照与 RunLog 收口 |
+| `orcsy/ci_gate.py` | 编排层 | 合入前 CI 门禁：项目 argv 命令、白名单、超时/输出上限、受版本控制文件完整性检查 |
+| `orcsy/quality_gate.py` | 编排层 | 确定性质量门（VAL-01）：幻觉依赖、未处理异步、重复代码块、复杂度跳变、离线密钥扫描；检查项状态与可复现 PASS/FAIL |
+| `orcsy/harness.py` | 编排层 | 通用 Harness M0/M1：外部 CLI 契约、JSONL 事件收敛、最小环境、超时/停止进程树、输出上限、脱敏与 fail-closed 预检；执行器 external 分支与 claims 指纹已接入 |
 | `orcsy/risk.py` | 编排层 | 合入前风险分级：路径/内容规则、原因与 digest |
 | `orcsy/risk_approval.py` | 编排层 | 高风险合入前的看板人工审批（单机单审批人）与审计 |
 | `orcsy/providers/` | 编排层 | 外部审批 Provider 出口：`base` 协议与 HMAC 回调校验、`registry` 注册表、各厂商独立模块（gitlab/github/feishu/dingtalk/fake） |
@@ -87,6 +101,11 @@ Orcsy 采用自顶向下的单向分层架构，各层职责明确，**严格禁
 | `orcsy/auth.py` | 基础设施 | PBKDF2-HMAC-SHA256 密码加盐哈希存储与安全比对 |
 | `orcsy/task_control.py` | 基础设施 | 跨线程/进程级运行任务的强制停止信号注册表 |
 | `orcsy/browser/` | 工具子包 | Chromium / CDP 直连协议驱动与无头浏览器会话管理 |
+
+> **凭据与执行隔离**：API Key 的静态保护（OS SecretStore）与
+> `run_command`/LSP 的执行隔离（单个共享 Runner）是两层不同边界，不能互相替代；
+> 组合方案与 Windows 无 Docker 取舍见
+> [`design-credential-security.md`](design-credential-security.md)。
 
 ---
 

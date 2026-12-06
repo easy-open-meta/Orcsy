@@ -27,6 +27,7 @@ import sys
 import tempfile
 import time
 import traceback
+import uuid
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -110,6 +111,33 @@ def _pick_update_asset(assets: list[dict], latest: str,
     raise UpdateError(f"Release {latest} 里没有找到 x64 更新包（orcsy-update-*.zip）。")
 
 
+_STABLE_MARKER_RE = re.compile(
+    r"(?:发布通道\s*[:：]\s*stable|channel\s*[:：]\s*stable|\[stable\]|"
+    r"orcsy-channel\s*[:：]\s*stable)", re.IGNORECASE)
+
+
+def _select_release(releases: list[dict], channel: str) -> tuple[str, dict]:
+    """按通道选择 Release：latest=最高版本；stable=带 stable 标记的最高版本。"""
+    usable = [r for r in releases
+              if isinstance(r, dict) and not r.get("draft")
+              and parse_version(str(r.get("tag_name") or ""))]
+    if not usable:
+        raise UpdateError("检查更新失败：更新源没有可用的 Release（缺少 tag_name）。")
+    if channel == "stable":
+        marked = [r for r in usable
+                  if _STABLE_MARKER_RE.search(str(r.get("body") or ""))]
+        if not marked:
+            raise UpdateError(
+                "stable 通道暂无标记版本：请在目标 Release 说明中加入"
+                "「发布通道：stable」后重试，或在设置中切换回 latest 通道。")
+        usable = marked
+    chosen = max(usable, key=lambda r: parse_version(str(r.get("tag_name") or "")))
+    tag = str(chosen.get("tag_name") or "").strip()
+    if not tag:
+        raise UpdateError("检查更新失败：Release 缺少 tag_name。")
+    return tag, chosen
+
+
 def check_update(update_cfg: dict[str, Any], current_version: str) -> dict[str, Any]:
     """查询 Gitee / GitHub Release 最新版本，与当前版本比较。
 
@@ -138,63 +166,97 @@ def check_update(update_cfg: dict[str, Any], current_version: str) -> dict[str, 
     else:
         info = detect_repo(repo_url, "gitee")
     token = str(update_cfg.get("token") or "").strip()
+    channel = str(update_cfg.get("channel") or "latest").strip().lower()
+    if channel not in ("latest", "stable"):
+        raise UpdateError("更新通道不合法：必须是 latest 或 stable")
     params: dict[str, str] | None = None
     headers = {"User-Agent": USER_AGENT}
     if info["provider"] == "github":
         # GitHub：API 独立域名（api.github.com），鉴权用 Bearer 头（Gitee 的
         # access_token 查询串它不认）；固定版本头防 API 演进造成行为突变
-        api_base = str(update_cfg.get("api_base") or "").rstrip("/") \
-            or "https://api.github.com"
-        url = f"{api_base}/repos/{info['owner']}/{info['repo']}/releases/latest"
+        api_base = str(update_cfg.get("api_base") or "").rstrip("/")             or "https://api.github.com"
+        repo_api = f"{api_base}/repos/{info['owner']}/{info['repo']}"
         if token:
             headers["Authorization"] = f"Bearer {token}"
         headers["Accept"] = "application/vnd.github+json"
         headers["X-GitHub-Api-Version"] = "2022-11-28"
+        list_url = f"{repo_api}/releases"
+        latest_url = f"{repo_api}/releases/latest"
     else:  # gitee（默认，保持既有行为）
         api_base = str(update_cfg.get("api_base") or "").rstrip("/")
-        url = f"{api_base or info['origin']}/api/v1/repos/{info['owner']}/{info['repo']}/releases/latest"
-        params = {"access_token": token} if token else None
+        repo_api = f"{api_base or info['origin']}/api/v1/repos/{info['owner']}/{info['repo']}"
+        list_url = f"{repo_api}/releases"
+        latest_url = f"{repo_api}/releases/latest"
+        params = {"access_token": token} if token else {}
 
     if info["provider"] == "github" and not update_cfg.get("api_base"):
         # GitHub 的 API 域名（api.github.com）与仓库域名（github.com）不同，
         # 而白名单只从 update.repo 推导出后者；API 地址是仓库 URL 的确定性
         # 推导结果（同源信任），按运行时放行，免得用户手工补 egress.extra_hosts
-        allow_runtime_host(url, purpose="update_check")
-    try:
-        egress_check(url, purpose="update_check")
-    except EgressDenied as e:
-        raise UpdateError(str(e)) from e
+        allow_runtime_host(list_url, purpose="update_check")
 
-    last_err: Exception | None = None
-    resp = None
-    trust_env = urlparse(url).hostname not in ("127.0.0.1", "localhost", "::1")
-    for attempt in range(5):  # 本机回环竞态重试（RST 成串出现，加深重试覆盖突发窗口）
+    def _get(url: str, extra: dict[str, str] | None = None) -> httpx.Response:
         try:
-            resp = httpx.get(url, params=params, headers=headers, timeout=30,
-                             trust_env=trust_env)
-            break
-        except httpx.HTTPError as e:
-            last_err = e
-            if attempt < 4 and isinstance(e, httpx.TransportError):
-                time.sleep(0.5 * (attempt + 1))
-                continue
-            raise UpdateError(f"检查更新失败：{e}") from e
-    if resp is None:
+            egress_check(url, purpose="update_check")
+        except EgressDenied as e:
+            raise UpdateError(str(e)) from e
+        trust_env = urlparse(url).hostname not in ("127.0.0.1", "localhost", "::1")
+        last_err: Exception | None = None
+        for attempt in range(5):
+            try:
+                query = dict(params) if params is not None else {}
+                query.update(extra or {})
+                return httpx.get(url, params=query or None, headers=headers,
+                                 timeout=30, trust_env=trust_env)
+            except httpx.HTTPError as e:
+                last_err = e
+                if attempt < 4 and isinstance(e, httpx.TransportError):
+                    time.sleep(0.5 * (attempt + 1))
+                    continue
+                raise UpdateError(f"检查更新失败：{e}") from e
         raise UpdateError(f"检查更新失败：{last_err}")
-    if resp.status_code == 401:
-        raise UpdateError("检查更新失败（401）：更新源为私有仓库，token 缺失或无效。")
-    if resp.status_code == 404:
-        raise UpdateError("检查更新失败（404）：更新仓库不存在或还没有发布过任何 Release。")
-    if resp.status_code != 200:
-        raise UpdateError(f"检查更新失败：HTTP {resp.status_code} {resp.text[:200]}")
-    try:
-        data = resp.json()
-    except ValueError as e:
-        raise UpdateError("检查更新失败：响应不是 JSON") from e
 
-    latest = str(data.get("tag_name") or "").strip()
-    if not latest:
-        raise UpdateError("检查更新失败：Release 缺少 tag_name。")
+    def _interpret(resp: httpx.Response) -> None:
+        if resp.status_code == 401:
+            raise UpdateError("检查更新失败（401）：更新源为私有仓库，token 缺失或无效。")
+        if resp.status_code not in (200, 404):
+            raise UpdateError(
+                f"检查更新失败：HTTP {resp.status_code} {resp.text[:200]}")
+
+    def _json(resp: httpx.Response) -> object:
+        try:
+            return resp.json()
+        except ValueError as e:
+            raise UpdateError("检查更新失败：响应不是 JSON") from e
+
+    releases: list[dict] = []
+    page = 1
+    while page <= 5:
+        resp = _get(list_url, {"page": str(page), "per_page": "100"})
+        _interpret(resp)
+        if resp.status_code == 404:
+            break
+        data = _json(resp)
+        items = data if isinstance(data, list) else ([data] if isinstance(data, dict) else [])
+        releases.extend(a for a in items if isinstance(a, dict))
+        if len(items) < 100:
+            break
+        page += 1
+
+    if not releases:
+        # 兼容只实现 latest 端点的旧镜像 / 老服务：仅 latest 通道回退单条查询
+        if channel == "stable":
+            raise UpdateError(
+                "stable 通道暂无可用版本：目标 Release 的说明中需要标注"
+                "「发布通道：stable」；可先切换到 latest 通道，或检查更新源。")
+        resp = _get(latest_url)
+        _interpret(resp)
+        if resp.status_code == 404:
+            raise UpdateError("检查更新失败（404）：更新仓库不存在或还没有发布过任何 Release。")
+        data = _json(resp)
+        releases = [data] if isinstance(data, dict) else []
+
+    latest, data = _select_release(releases, channel)
     assets = [a for a in (data.get("assets") or []) if isinstance(a, dict)]
     asset = _pick_update_asset(assets, latest)
     download_url = str(asset.get("browser_download_url") or "")
@@ -214,6 +276,7 @@ def check_update(update_cfg: dict[str, Any], current_version: str) -> dict[str, 
         "has_update": version_newer(latest, current_version),
         "current": current_version,
         "latest": latest,
+        "channel": channel,
         "notes": str(data.get("body") or ""),
         "asset_name": str(asset.get("name") or ""),
         "download_url": download_url,
@@ -467,27 +530,47 @@ def open_install_log(log: Path) -> None:
 
 # ---- 更新结果标记：看护脚本写、新进程启动消费（错误弹窗+开日志，成功静默） ----
 
-def update_result_path() -> Path:
-    return Path(tempfile.gettempdir()) / "orcsy-update-result.json"
-
-
 # 结果标记的时效：看护脚本写完到新进程启动只隔秒~分钟（含提权复制也以分钟计）。
-# %TEMP% 里的标记跨重启、跨安装包存活——隔了几小时/几天才被读到的只可能是
-# 历史残留（如手动安装包升级后的首次启动），不得当作本次升级结果弹窗
+# 隔了几小时/几天才被读到的只可能是历史残留（如手动安装包升级后的首次启动）。
 _RESULT_MAX_AGE_SECONDS = 30 * 60
+_RESULT_PATH: Path | None = None
 
 
-def write_update_result(res: dict) -> None:
+def configure_update_result_path(path: Path | str | None) -> None:
+    """Bind the per-instance result marker (config dir) instead of shared %TEMP%.
+
+    %TEMP% is shared by tests, other Orcsy instances and manual installs; a stale
+    marker there can be consumed by an unrelated instance and show a false
+    "upgrade failed" dialog. AppState binds this path before consuming/installing.
+    """
+    global _RESULT_PATH
+    _RESULT_PATH = Path(path) if path else None
+
+
+def _default_update_result_path() -> Path:
+    """No AppState (tests/CLI): private temp dir, never the old shared %TEMP% file."""
+    return (Path(tempfile.gettempdir()) / f"orcsy-update-{os.getpid()}"
+            / "orcsy-update-result.json")
+
+
+def update_result_path() -> Path:
+    return _RESULT_PATH or _default_update_result_path()
+
+
+def write_update_result(res: dict, path: Path | str | None = None) -> None:
     try:
-        update_result_path().write_text(json.dumps(res, ensure_ascii=False),
-                                        encoding="utf-8")
+        path = Path(path) if path else update_result_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(res, ensure_ascii=False),
+                        encoding="utf-8")
     except OSError:
         pass
 
 
-def read_update_result(max_age_seconds: float = _RESULT_MAX_AGE_SECONDS) -> dict | None:
+def read_update_result(max_age_seconds: float = _RESULT_MAX_AGE_SECONDS,
+                       path: Path | str | None = None) -> dict | None:
     try:
-        path = update_result_path()
+        path = Path(path) if path else update_result_path()
         age = time.time() - path.stat().st_mtime
         res = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -499,11 +582,91 @@ def read_update_result(max_age_seconds: float = _RESULT_MAX_AGE_SECONDS) -> dict
     return res
 
 
-def clear_update_result() -> None:
+def clear_update_result(path: Path | str | None = None) -> None:
     try:
-        update_result_path().unlink()
+        (Path(path) if path else update_result_path()).unlink()
     except OSError:
         pass
+
+
+# ---- 升级意图（install intent）：结果标记必须带本次安装的随机 ID ----
+#
+# 只有同一配置目录、同一次安装写入的 intent + result（ID 一致、app_dir 一致）
+# 才会被启动消费。测试残留、其它实例、历史文件、手工粘贴的 JSON 都无法伪造
+# 一次匹配——这是消除「升级失败」误报的最后一道门。
+
+_INTENT_NAME = "orcsy-update-intent.json"
+_LAST_INSTALL_ID = ""
+
+
+def update_intent_path() -> Path:
+    return update_result_path().with_name(_INTENT_NAME)
+
+
+def begin_update_attempt(app_dir: Path | str, log: Path | str,
+                         target_version: str | None) -> dict:
+    """Write the per-install intent and bind the result marker to config dir."""
+    state_dir = Path(log).parent.parent / "state"
+    configure_update_result_path(state_dir / "orcsy-update-result.json")
+    install_id = uuid.uuid4().hex
+    intent = {
+        "install_id": install_id,
+        "app_dir": str(Path(app_dir).resolve()),
+        "target_version": str(target_version or ""),
+        "created_at": time.time(),
+    }
+    path = update_intent_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(intent, ensure_ascii=False), encoding="utf-8")
+    except OSError as e:
+        raise UpdateError(f"无法写入升级意图文件：{e}") from e
+    global _LAST_INSTALL_ID
+    _LAST_INSTALL_ID = install_id
+    return intent
+
+
+def read_update_intent(max_age_seconds: float = _RESULT_MAX_AGE_SECONDS) -> dict | None:
+    try:
+        path = update_intent_path()
+        age = time.time() - path.stat().st_mtime
+        if age > max_age_seconds:
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def clear_update_intent() -> None:
+    global _LAST_INSTALL_ID
+    _LAST_INSTALL_ID = ""
+    try:
+        update_intent_path().unlink()
+    except OSError:
+        pass
+
+
+def active_install_id() -> str:
+    return _LAST_INSTALL_ID
+
+
+def result_matches_intent(res: dict | None, intent: dict | None,
+                          app_dir: Path | str) -> bool:
+    if not isinstance(res, dict) or not isinstance(intent, dict):
+        return False
+    rid = str(res.get("install_id") or "")
+    iid = str(intent.get("install_id") or "")
+    if not rid or not iid or rid != iid:
+        return False
+    want = str(intent.get("app_dir") or "")
+    if not want:
+        return False
+    try:
+        return os.path.normcase(str(Path(want).resolve())) == os.path.normcase(
+            str(Path(app_dir).resolve()))
+    except (OSError, RuntimeError):
+        return False
 
 
 # 看护脚本写入 result 的 reason 码 → 中文说明（新进程转述给用户/安装日志）
@@ -650,7 +813,7 @@ def stage_package(package: Path | str, app_dir: Path | str,
 
 
 def _watchdog_bat(app_dir: Path, log: Path, result: Path, tray: Path,
-                  pid: int) -> str:
+                  pid: int, install_id: str = "") -> str:
     """构建看护脚本（.bat）内容：等旧进程退出 → 清理/回滚 .old → 拉起新托盘。
 
     全程无提权（普通用户权限即可），因此零 UAC。脚本只写 ASCII 行（避免
@@ -681,6 +844,7 @@ def _watchdog_bat(app_dir: Path, log: Path, result: Path, tray: Path,
         f'set "RESULT={result_s}"',
         f'set "TRAY={tray_s}"',
         f"set PID={pid}",
+        f'set "IID={install_id}"',
         # 时间戳统一 ASCII：zh-CN 系统的 %date% 带「周一」字样、按控制台 GBK
         # 码页落盘，与 Python 写的 UTF-8 行混编后任何编辑器都只显示对一半
         'set "NOW="',
@@ -709,10 +873,10 @@ def _watchdog_bat(app_dir: Path, log: Path, result: Path, tray: Path,
         "rem result marker is written BEFORE relaunch: the new process consumes it",
         "rem on startup, so a later write would race with that read",
         'if "%ERR%"=="0" goto write_ok',
-        'echo {"ok": false, "reason": "%REASON%"} > "%RESULT%"',
+        'echo {"ok": false, "reason": "%REASON%", "install_id": "%IID%"} > "%RESULT%"',
         "goto relaunch",
         ":write_ok",
-        'echo {"ok": true} > "%RESULT%"',
+        'echo {"ok": true, "install_id": "%IID%"} > "%RESULT%"',
         ":relaunch",
         'start "" "%TRAY%" --tray',
         "rem health = the new app consumed the result marker (proves it booted);",
@@ -727,7 +891,7 @@ def _watchdog_bat(app_dir: Path, log: Path, result: Path, tray: Path,
         ":boot_failed",
         "set ERR=1",
         "set REASON=tray-died-on-start",
-        'echo {"ok": false, "reason": "tray-died-on-start"} > "%RESULT%"',
+        'echo {"ok": false, "reason": "tray-died-on-start", "install_id": "%IID%"} > "%RESULT%"',
         'echo [%NOW%] ERROR: new version never finished starting >> "%LOG%"',
         "goto finish",
         ":running",
@@ -735,13 +899,13 @@ def _watchdog_bat(app_dir: Path, log: Path, result: Path, tray: Path,
         ":notray",
         "set ERR=1",
         "set REASON=tray-missing",
-        'echo {"ok": false, "reason": "tray-missing"} > "%RESULT%"',
+        'echo {"ok": false, "reason": "tray-missing", "install_id": "%IID%"} > "%RESULT%"',
         'echo [%NOW%] ERROR: "%TRAY%" not found, cannot restart >> "%LOG%"',
         "goto finish",
         ":timeout",
         "set ERR=1",
         "set REASON=old-process-lingering",
-        'echo {"ok": false, "reason": "old-process-lingering"} > "%RESULT%"',
+        'echo {"ok": false, "reason": "old-process-lingering", "install_id": "%IID%"} > "%RESULT%"',
         'echo [%NOW%] ERROR: old process did not exit within 60s >> "%LOG%"',
         "goto finish",
         ":handle_old",
@@ -764,13 +928,15 @@ def _watchdog_bat(app_dir: Path, log: Path, result: Path, tray: Path,
     return "\r\n".join(lines)
 
 
-def write_watchdog(app_dir: Path, log: Path, pid: int | None = None) -> Path:
+def write_watchdog(app_dir: Path, log: Path, pid: int | None = None,
+                   install_id: str = "") -> Path:
     """生成看护脚本到安装目录并返回其路径（调用方负责启动）。"""
     app_dir, log = Path(app_dir), Path(log)
     bat = app_dir / "orcsy-update-watchdog.bat"
     content = _watchdog_bat(app_dir, log, update_result_path(),
                             app_dir / "orcsy-tray.exe",
-                            pid if pid is not None else os.getpid())
+                            pid if pid is not None else os.getpid(),
+                            install_id)
     bat.write_text(content, encoding="gbk")
     return bat
 
@@ -921,14 +1087,17 @@ def run_local_install(package: Path | str, app_dir: Path | str,
         raise UpdateError(apply_gate_message())
     _auto_backup_config(log)
     info = validate_package(package)
+    intent = begin_update_attempt(app_dir, log, info.get("version"))
+    install_id = str(intent["install_id"])
     if not is_writable(app_dir):
         # Program Files 等系统目录：提权兜底（一次 UAC），不再是死路报错
-        return run_elevated_install(package, app_dir, log, info)
+        return run_elevated_install(package, app_dir, log, info, install_id)
     append_install_log(log, f"==== 开始安装 {package.name}"
                             f"（目标版本 {info['version'] or '未知'}）→ {app_dir} ====")
     # 崩溃面包屑：若进程在完成前被杀，下次启动消费到「中断」并如实提示
-    write_update_result({"ok": False, "reason": "install-interrupted"})
-    bat = write_watchdog(app_dir, log)
+    write_update_result({"ok": False, "reason": "install-interrupted",
+                         "install_id": install_id})
+    bat = write_watchdog(app_dir, log, install_id=install_id)
     append_install_log(log, f"启动看护脚本 {bat.name}（等待旧进程退出后拉起新版）")
     proc = start_watchdog(bat)
     try:
@@ -940,6 +1109,7 @@ def run_local_install(package: Path | str, app_dir: Path | str,
             except OSError:
                 pass
         clear_update_result()  # 错误已在本进程即时弹窗+开日志，避免下次启动重复报
+        clear_update_intent()
         raise
     (app_dir / _SWAP_FLAG_NAME).write_text("", encoding="utf-8")
     append_install_log(log, "换名落位完成；旧进程退出后看护脚本将拉起新版（成功不打开日志）")
@@ -1023,7 +1193,7 @@ def _copier_bat(staging: Path, app_dir: Path, log: Path, marker: Path,
 
 
 def _watchdog_bat_elevated(app_dir: Path, log: Path, result: Path, tray: Path,
-                           pid: int, marker: Path) -> str:
+                           pid: int, marker: Path, install_id: str = "") -> str:
     """构建提权流程的看护脚本（普通权限）：等复制完成标记 → 写 result → 拉托盘。
 
     与零 UAC 版 _watchdog_bat 共享同一套 result/健康检查契约（结果标记先写、
@@ -1050,6 +1220,7 @@ def _watchdog_bat_elevated(app_dir: Path, log: Path, result: Path, tray: Path,
         f'set "TRAY={tray_s}"',
         f'set "MARKER={marker_s}"',
         f"set PID={pid}",
+        f'set "IID={install_id}"',
         "set ERR=0",
         "set REASON=ok",
         "rem ---- wait for the old process to exit (max ~60s) ----",
@@ -1084,10 +1255,10 @@ def _watchdog_bat_elevated(app_dir: Path, log: Path, result: Path, tray: Path,
         "rem result marker is written BEFORE relaunch: the new process consumes it",
         "rem on startup, so a later write would race with that read",
         'if "%ERR%"=="0" goto write_ok',
-        'echo {"ok": false, "reason": "%REASON%"} > "%RESULT%"',
+        'echo {"ok": false, "reason": "%REASON%", "install_id": "%IID%"} > "%RESULT%"',
         "goto relaunch",
         ":write_ok",
-        'echo {"ok": true} > "%RESULT%"',
+        'echo {"ok": true, "install_id": "%IID%"} > "%RESULT%"',
         ":relaunch",
         'start "" "%TRAY%" --tray',
         "rem health = the new app consumed the result marker (proves it booted);",
@@ -1102,7 +1273,7 @@ def _watchdog_bat_elevated(app_dir: Path, log: Path, result: Path, tray: Path,
         ":boot_failed",
         "set ERR=1",
         "set REASON=tray-died-on-start",
-        'echo {"ok": false, "reason": "tray-died-on-start"} > "%RESULT%"',
+        'echo {"ok": false, "reason": "tray-died-on-start", "install_id": "%IID%"} > "%RESULT%"',
         'echo [%NOW%] ERROR: new version never finished starting >> "%LOG%"',
         "goto finish",
         ":running",
@@ -1110,13 +1281,13 @@ def _watchdog_bat_elevated(app_dir: Path, log: Path, result: Path, tray: Path,
         ":notray",
         "set ERR=1",
         "set REASON=tray-missing",
-        'echo {"ok": false, "reason": "tray-missing"} > "%RESULT%"',
+        'echo {"ok": false, "reason": "tray-missing", "install_id": "%IID%"} > "%RESULT%"',
         'echo [%NOW%] ERROR: "%TRAY%" not found, cannot restart >> "%LOG%"',
         "goto finish",
         ":timeout",
         "set ERR=1",
         "set REASON=old-process-lingering",
-        'echo {"ok": false, "reason": "old-process-lingering"} > "%RESULT%"',
+        'echo {"ok": false, "reason": "old-process-lingering", "install_id": "%IID%"} > "%RESULT%"',
         'echo [%NOW%] ERROR: old process did not exit within 60s >> "%LOG%"',
         "goto finish",
         ":finish",
@@ -1130,7 +1301,7 @@ def _watchdog_bat_elevated(app_dir: Path, log: Path, result: Path, tray: Path,
 
 
 def run_elevated_install(package: Path, app_dir: Path, log: Path,
-                         info: dict) -> dict:
+                         info: dict, install_id: str = "") -> dict:
     """提权兜底安装：一次 UAC，管理员复制 + 普通权限看护拉起新托盘。
 
     调用前提：run_local_install 已判定 app_dir 不可写。UAC 同意框在
@@ -1138,6 +1309,9 @@ def run_elevated_install(package: Path, app_dir: Path, log: Path,
     - 批准 → 复制脚本启动，函数返回，调用方退出进程，看护接管后续；
     - 拒绝 → 终止看护、清理 temp 与面包屑，抛 UpdateError（程序继续运行）。
     """
+    if not install_id:
+        install_id = str(begin_update_attempt(
+            app_dir, log, info.get("version"))["install_id"])
     work = Path(tempfile.gettempdir()) / f"orcsy-elev-{os.getpid()}"
     staging = work / "staging"
     marker = work / "copy-done.txt"
@@ -1151,6 +1325,7 @@ def run_elevated_install(package: Path, app_dir: Path, log: Path,
     members = [n for n in sorted(info["members"]) if (staging / n).is_file()]
     if not members:
         shutil.rmtree(work, ignore_errors=True)
+        clear_update_intent()
         raise UpdateError("更新包解压后没有可安装的文件")
 
     pid = os.getpid()
@@ -1159,10 +1334,11 @@ def run_elevated_install(package: Path, app_dir: Path, log: Path,
                       encoding="gbk")
     wdog = work / "orcsy-elev-watchdog.bat"
     wdog.write_text(_watchdog_bat_elevated(app_dir, log, update_result_path(),
-                                           app_dir / "orcsy-tray.exe", pid, marker),
-                    encoding="gbk")
+                                           app_dir / "orcsy-tray.exe", pid, marker,
+                                           install_id), encoding="gbk")
     # 崩溃面包屑：提权复制完成前进程被杀，下次启动如实报「中断」
-    write_update_result({"ok": False, "reason": "install-interrupted"})
+    write_update_result({"ok": False, "reason": "install-interrupted",
+                         "install_id": install_id})
 
     # 先拉管理员复制脚本（UAC 同意框在这里弹出，阻塞到用户决定），批准成功后
     # 再启动看护——顺序不能反：看护等旧进程退出只给 60 秒，若用户迟迟不点
@@ -1182,6 +1358,7 @@ def run_elevated_install(package: Path, app_dir: Path, log: Path,
         # UAC 被拒绝/取消：清理痕迹、如实报错（程序继续运行，可重试）
         shutil.rmtree(work, ignore_errors=True)
         clear_update_result()
+        clear_update_intent()
         append_install_log(log, f"提权启动失败或被取消（returncode={rc}）：{err_text[:200]}")
         raise UpdateError(
             "用户取消了管理员授权（UAC），更新未开始，程序继续运行。可重试更新；"

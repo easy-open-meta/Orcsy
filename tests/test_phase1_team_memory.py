@@ -115,7 +115,7 @@ def check_session_bus() -> None:
             {"key": "qa_hint", "value": "先跑 pytest"}))
         assert "已共享 qa_hint" in out, out
         out = dispatch_tool(ctx, "session_read", json.dumps({"key": "qa_hint"}))
-        assert out == "先跑 pytest", out
+        assert out.endswith("先跑 pytest") and "不可信数据" in out, out
         out = dispatch_tool(ctx, "session_read", json.dumps({"key": ""}))
         assert "qa_hint" in out and "先跑 pytest" not in out, out
         missing = dispatch_tool(ToolContext(root=proj_dir), "session_read",

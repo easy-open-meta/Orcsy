@@ -1,14 +1,57 @@
 <script setup lang="ts">
 // 模型用量页：总体 + 各项目 + 近 14 天趋势 + 最近任务记录（任务/审查分类 Tab）。
 // 数据来自 /api/state 的 usage 聚合（台账 logs/usage.jsonl，任务结束即记）。
-import { NCard, NTag } from 'naive-ui'
-import { computed, ref, shallowRef } from 'vue'
-import { api, type UsageRoleEntryT } from '../api'
+import { NCard, NSelect, NTag } from 'naive-ui'
+import { computed, onMounted, ref, shallowRef, watch } from 'vue'
+import { api, type MetricsT, type UsageRoleEntryT } from '../api'
 import { store } from '../store'
 import { fmtTokens, type TokenUnit } from '../utils'
 import { tNow as t, tFmt } from '../lang'
 
 const usage = computed(() => store.state?.usage)
+
+// OBS-01 闭环指标：独立于 /api/state 的窗口聚合，进入页面时拉取一次；
+// 天数切换即重取（compare=1 同时对比前一窗口，恶化时显示警告）。
+const metrics = shallowRef<MetricsT | null>(null)
+const metricsDays = ref(30)
+const metricsError = shallowRef('')
+const metricsLoading = shallowRef(false)
+const metricsDayOptions = computed(() => [
+  { label: t('7 天'), value: 7 }, { label: t('14 天'), value: 14 },
+  { label: t('30 天'), value: 30 }, { label: t('90 天'), value: 90 },
+])
+async function loadMetrics(): Promise<void> {
+  metricsLoading.value = true
+  metricsError.value = ''
+  try {
+    const r = await api.metrics(metricsDays.value, true)
+    metrics.value = r.metrics
+  } catch (e: any) {
+    metricsError.value = e.message || String(e)
+  } finally {
+    metricsLoading.value = false
+  }
+}
+onMounted(loadMetrics)
+watch(metricsDays, loadMetrics)
+
+function pct(v: number | null | undefined): string {
+  return v == null ? '—' : `${(v * 100).toFixed(1)}%`
+}
+function secs(v: number | null | undefined): string {
+  if (v == null) return '—'
+  if (v < 60) return `${Math.round(v)}s`
+  if (v < 3600) return `${Math.round(v / 60)}m`
+  return `${(v / 3600).toFixed(1)}h`
+}
+function money(v: number | null | undefined): string {
+  return v == null ? '—' : `¥${v.toFixed(2)}`
+}
+const trendMax = computed(() => Math.max(
+  1, ...(metrics.value?.daily ?? []).map(d => Math.max(d.done, d.review_fail))))
+function trendPx(v: number): string {
+  return `${Math.max(2, Math.round(v / trendMax.value * 64))}px`
+}
 
 // tokens 单位口径：中文（万/亿）或英文（K/M/B）；选择写入 localStorage，
 // 只影响用量页展示，精确值仍在卡片副标题与 tooltip 中可见。
@@ -179,27 +222,83 @@ const heat = computed(() => {
     </div>
 
     <NCard size="small" class="scard">
+      <template #header><i class="ms">monitoring</i> {{ t('闭环指标') }}</template>
+      <template #header-extra>
+        <NSelect v-model:value="metricsDays" size="small" :options="metricsDayOptions"
+                 style="width:110px" :loading="metricsLoading" />
+      </template>
+      <div class="hint" style="margin-bottom:10px">
+        {{ t('来自 RunLog / 用量台账 / 任务快照；compare=1 对比前一窗口，吞吐上升但返工或取消恶化时会明确提示「非有效扩容」。') }}
+      </div>
+      <div class="ucards" v-if="metrics">
+        <div class="ucard"><div class="ulabel">{{ t('吞吐（done/天）') }}</div>
+          <div class="uval">{{ metrics.totals.throughput_per_day }}</div>
+          <div class="usub">{{ t('窗口内完成运行数 ÷ 天数') }}</div></div>
+        <div class="ucard"><div class="ulabel">{{ t('取消率') }}</div>
+          <div class="uval">{{ pct(metrics.totals.cancel_rate) }}</div>
+          <div class="usub">{{ metrics.totals.cancelled }} / {{ metrics.totals.runs }} {{ t('次运行') }}</div></div>
+        <div class="ucard"><div class="ulabel">{{ t('审查返工率') }}</div>
+          <div class="uval">{{ pct(metrics.totals.review_fail_rate) }}</div>
+          <div class="usub">{{ metrics.totals.review_fail }} / {{ metrics.totals.reviewed }} {{ t('次有审查结论') }}</div></div>
+        <div class="ucard"><div class="ulabel">{{ t('P95 执行时长') }}</div>
+          <div class="uval">{{ secs(metrics.totals.p95_seconds) }}</div>
+          <div class="usub">{{ t('窗口内 done 运行 95 分位') }}</div></div>
+        <div class="ucard"><div class="ulabel">{{ t('单位合格补丁成本') }}</div>
+          <div class="uval">{{ money(metrics.totals.unit_cost_cny) }}</div>
+          <div class="usub">{{ t('总成本 ÷ done 运行数；未配单价按 0') }}</div></div>
+        <div class="ucard"><div class="ulabel">{{ t('缓存命中率') }}</div>
+          <div class="uval">{{ pct(metrics.totals.usage.cache_hit_rate) }}</div>
+          <div class="usub">{{ t('cached / prompt tokens') }}</div></div>
+      </div>
+      <div v-if="metrics?.daily?.length" style="margin-top:12px">
+        <div class="hint" style="display:flex; gap:14px; align-items:center; margin-bottom:4px;">
+          <span>{{ t('每日趋势（完成 / 审查返工）') }}</span>
+          <span><i class="mlegend done"></i>{{ t('完成') }}</span>
+          <span><i class="mlegend rework"></i>{{ t('审查返工') }}</span>
+        </div>
+        <div class="mtrend">
+          <div v-for="d in metrics.daily" :key="d.date" class="mday"
+               :title="`${d.date} · ${t('完成')} ${d.done} · ${t('取消')} ${d.cancelled} · ${t('审查返工')} ${d.review_fail} · ${money(d.cost_cny)}`">
+            <div class="mbars">
+              <div class="mdbar" :style="{ height: trendPx(d.done) }"></div>
+              <div class="mdbar mrb" :style="{ height: trendPx(d.review_fail) }"></div>
+            </div>
+            <span>{{ d.date.slice(5) }}</span>
+          </div>
+        </div>
+      </div>
+      <div v-if="metrics?.comparison?.warnings?.length" class="hint"
+           style="margin-top:10px; color:#d97706">
+        <i class="ms sm">warning</i> {{ metrics.comparison.warnings.join('；') }}
+      </div>
+      <div v-else-if="metricsError" class="hint" style="margin-top:10px; color:#d97706">
+        {{ t('指标加载失败') }}：{{ metricsError }}
+      </div>
+    </NCard>
+    <NCard size="small" class="scard">
       <template #header><i class="ms">analytics</i> {{ t('各项目用量') }}</template>
       <template #header-extra>
         <span class="hint">{{ t('按总 tokens 降序；台账文件 logs/usage.jsonl，任务结束即追加') }}</span>
       </template>
-      <table class="utable" v-if="usage?.projects.length">
-        <thead><tr>
-          <th>{{ t('项目') }}</th><th>{{ t('任务数') }}</th><th>{{ t('轮数') }}</th>
-          <th>{{ t('输入 tokens') }}</th><th>{{ t('输出 tokens') }}</th><th>{{ t('合计') }}</th><th>{{ t('最近使用') }}</th>
-        </tr></thead>
-        <tbody>
-          <tr v-for="p in usage.projects" :key="p.name">
-            <td class="pname">{{ p.name }}</td>
-            <td>{{ p.tasks }}</td>
-            <td>{{ fmtFull(p.turns) }}</td>
-            <td>{{ fmt(p.prompt_tokens) }}</td>
-            <td>{{ fmt(p.completion_tokens) }}</td>
-            <td class="sum">{{ fmt(p.prompt_tokens + p.completion_tokens) }}</td>
-            <td class="dim">{{ p.last_at || '—' }}</td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="utablewrap" v-if="usage?.projects.length">
+        <table class="utable">
+          <thead><tr>
+            <th>{{ t('项目') }}</th><th>{{ t('任务数') }}</th><th>{{ t('轮数') }}</th>
+            <th>{{ t('输入 tokens') }}</th><th>{{ t('输出 tokens') }}</th><th>{{ t('合计') }}</th><th>{{ t('最近使用') }}</th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="p in usage.projects" :key="p.name">
+              <td class="pname">{{ p.name }}</td>
+              <td>{{ p.tasks }}</td>
+              <td>{{ fmtFull(p.turns) }}</td>
+              <td>{{ fmt(p.prompt_tokens) }}</td>
+              <td>{{ fmt(p.completion_tokens) }}</td>
+              <td class="sum">{{ fmt(p.prompt_tokens + p.completion_tokens) }}</td>
+              <td class="dim">{{ p.last_at || '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
       <div v-else class="uempty">{{ t('还没有用量记录——跑一轮任务后这里会按项目累计 tokens。') }}</div>
     </NCard>
 
@@ -208,6 +307,7 @@ const heat = computed(() => {
       <template #header-extra>
         <span class="hint">{{ t('按总 tokens 降序；小组模式展开成员明细（执行 + 触发的审查）') }}</span>
       </template>
+      <div class="utablewrap">
       <table class="utable">
         <thead><tr>
           <th>{{ t('角色 / 成员') }}</th><th>{{ t('任务数') }}</th><th>{{ t('轮数') }}</th>
@@ -257,6 +357,7 @@ const heat = computed(() => {
           </template>
         </tbody>
       </table>
+      </div>
     </NCard>
 
     <NCard size="small" class="scard">
@@ -301,32 +402,34 @@ const heat = computed(() => {
             {{ t('审查') }} {{ reviewCount }}</button>
         </div>
       </template>
-      <table class="utable" v-if="filteredRecent.length">
-        <thead><tr>
-          <th>{{ t('时间') }}</th><th>{{ t('项目') }}</th><th>{{ t('任务') }}</th><th>{{ t('结果') }}</th>
-          <th>{{ t('轮数') }}</th><th>{{ t('输入 / 输出') }}</th><th>{{ t('模型') }}</th>
-        </tr></thead>
-        <tbody>
-          <tr v-for="(r, i) in filteredRecent" :key="i"
-              :class="{ 'rev-row': isReview(r) }">
-            <td class="dim">{{ r.at }}</td>
-            <td class="pname">{{ r.project }}</td>
-            <td class="tid">{{ r.task_id }}</td>
-            <td><NTag size="small" :bordered="false" :type="tagOf(r).type">
-                {{ tagOf(r).name }}</NTag></td>
-            <td>{{ r.turns }}</td>
-            <td>{{ fmt(r.prompt_tokens) }} / {{ fmt(r.completion_tokens) }}</td>
-            <td class="dim">{{ r.model || '—' }}</td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="utablewrap" v-if="filteredRecent.length">
+        <table class="utable">
+          <thead><tr>
+            <th>{{ t('时间') }}</th><th>{{ t('项目') }}</th><th>{{ t('任务') }}</th><th>{{ t('结果') }}</th>
+            <th>{{ t('轮数') }}</th><th>{{ t('输入 / 输出') }}</th><th>{{ t('模型') }}</th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="(r, i) in filteredRecent" :key="i"
+                :class="{ 'rev-row': isReview(r) }">
+              <td class="dim">{{ r.at }}</td>
+              <td class="pname">{{ r.project }}</td>
+              <td class="tid">{{ r.task_id }}</td>
+              <td><NTag size="small" :bordered="false" :type="tagOf(r).type">
+                  {{ tagOf(r).name }}</NTag></td>
+              <td>{{ r.turns }}</td>
+              <td>{{ fmt(r.prompt_tokens) }} / {{ fmt(r.completion_tokens) }}</td>
+              <td class="dim">{{ r.model || '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
       <div v-else class="uempty">{{ t('该分类下暂无记录。') }}</div>
     </NCard>
   </div>
 </template>
 
 <style scoped>
-.usage { padding: 0 20px; max-width: 1080px; display: flex; flex-direction: column; gap: 14px; }
+.usage { padding: 0 20px; display: flex; flex-direction: column; gap: 14px; }
 .hint { font-size: 12px; color: var(--faint); font-weight: 400; }
 /* tokens 单位中英切换：中文万/亿 ↔ 英文 K/M/B */
 .ubar { display: flex; align-items: center; justify-content: flex-end; gap: 8px;
@@ -340,12 +443,21 @@ const heat = computed(() => {
 .useg button:hover { color: var(--text); }
 .useg button.on { background: var(--primary, #3574f0); color: #fff; }
 .ucards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.mtrend { display: flex; gap: 3px; align-items: flex-end; overflow-x: auto; padding: 4px 0 2px; }
+.mday { flex: 1 0 9px; min-width: 9px; text-align: center; font-size: 9px; color: var(--faint); }
+.mbars { display: flex; align-items: flex-end; justify-content: center; gap: 1px; height: 66px; }
+.mdbar { width: 4px; background: #5b8cff; border-radius: 2px 2px 0 0; }
+.mrb { background: #e8a23a; }
+.mlegend { display:inline-block; width:8px; height:8px; border-radius:2px; background:#5b8cff; margin-right:4px; }
+.mlegend.rework { background:#e8a23a; }
 .ucard { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
   padding: 14px 16px; }
 .ulabel { font-size: 12px; color: var(--dim); }
 .uval { font-size: 24px; font-weight: 700; margin: 2px 0; color: var(--text);
   font-variant-numeric: tabular-nums; }
 .usub { font-size: 11.5px; color: var(--faint); }
+/* 数据表列多：窄屏改为卡片内横向滚动，避免把每行压成十几行高 */
+.utablewrap { overflow-x: auto; }
 .utable { width: 100%; border-collapse: collapse; font-size: 13px; }
 .utable th, .utable td { border-bottom: 1px solid var(--line); padding: 7px 10px;
   text-align: left; color: var(--dim); font-variant-numeric: tabular-nums; }
@@ -390,4 +502,11 @@ const heat = computed(() => {
 .hm-legend .hm-cell { width: 11px; height: 11px; }
 .scard { background: var(--panel); }
 @media (max-width: 860px) { .ucards { grid-template-columns: repeat(2, 1fr); } }
+/* 手机端逐日柱只有 ~12px 宽，日期标签全显示会互相重叠：
+   只保留每周一个刻度，柱子本身仍按天排布并可横向滚动 */
+@media (max-width: 760px) {
+  .mday > span { visibility: hidden; }
+  .mday:nth-child(7n + 1) > span { visibility: visible; }
+  .utable { min-width: 560px; }
+}
 </style>

@@ -67,6 +67,21 @@ const pDraft = reactive({
   cam_enabled: false,
   premerge_test_enabled: false,
   premerge_test_command: '',
+  // 合入前 CI 门禁 + 确定性质量门（VAL-01）：默认关闭，项目级 opt-in
+  ci_enabled: false,
+  ci_steps: [] as { name: string; command: string; timeout: number; required: boolean }[],
+  quality_enabled: false,
+  quality_fail_on: 'major' as 'major' | 'blocker',
+  quality_exclude: '',
+  quality_cve_mode: 'off' as 'off' | 'auto' | 'online' | 'offline',
+  quality_cve_snapshot: '',
+  code_graph_mode: 'inherit' as 'inherit' | 'on' | 'off',
+  code_graph_max_files: null as number | null,
+  replan_mode: 'inherit' as 'inherit' | 'on' | 'off',
+  replan_max_replans: null as number | null,
+  // 编码执行器：builtin 内置 Agent；external 走 config.yaml harnesses 注册的本机 CLI
+  runner: 'builtin' as 'builtin' | 'external',
+  harness: '',
   git_author_name: '', git_author_email: '',
   team: {
     enabled: false,
@@ -94,6 +109,12 @@ const roleSelectOptions = computed(() => [
   { label: t('安全合规审计工程师'), value: 'security' },
   { label: t('自定义专职角色'), value: 'custom' },
 ])
+const runnerOptions = computed(() => [
+  { label: t('内置 Agent（builtin）'), value: 'builtin' },
+  { label: t('外部 Harness（external）'), value: 'external' },
+])
+const harnessOptions = computed(() =>
+  Object.keys(store.state?.harnesses || {}).map(name => ({ label: name, value: name })))
 
 function getMemberRoleIcon(role: string): string {
   const map: Record<string, string> = {
@@ -481,6 +502,24 @@ watch(() => ui.projectDlg, (dlg) => {
   pDraft.premerge_test_command = p?.premerge_test_command
     ? JSON.stringify(p.premerge_test_command)
     : ''
+  pDraft.ci_enabled = p?.ci?.enabled ?? false
+  pDraft.ci_steps = (p?.ci?.steps ?? []).map(s => ({
+    name: s.name,
+    command: JSON.stringify(s.command ?? []),
+    timeout: s.timeout_seconds ?? 300,
+    required: s.required !== false,
+  }))
+  pDraft.quality_enabled = p?.quality_gate?.enabled ?? false
+  pDraft.quality_fail_on = (p?.quality_gate?.fail_on as 'major' | 'blocker') ?? 'major'
+  pDraft.quality_exclude = (p?.quality_gate?.exclude ?? []).join('\n')
+  pDraft.quality_cve_mode = (p?.quality_gate?.cve_mode as any) ?? 'off'
+  pDraft.quality_cve_snapshot = p?.quality_gate?.cve_snapshot ?? ''
+  pDraft.code_graph_mode = p?.code_graph ? (p.code_graph.enabled === false ? 'off' : 'on') : 'inherit'
+  pDraft.code_graph_max_files = p?.code_graph?.max_files ?? null
+  pDraft.replan_mode = p?.replan ? (p.replan.enabled === false ? 'off' : 'on') : 'inherit'
+  pDraft.replan_max_replans = p?.replan?.max_replans ?? null
+  pDraft.runner = (p?.runner as 'builtin' | 'external') ?? 'builtin'
+  pDraft.harness = p?.harness ?? ''
 
   for (const k of Object.keys(teamMemberKeyTouched)) delete teamMemberKeyTouched[k]
   const ptTeam = p?.team ?? null
@@ -765,6 +804,51 @@ function parsePremergeTestCommand(): string[] | null {
   }
 }
 
+function addCiStep(): void {
+  pDraft.ci_steps.push({
+    name: `step-${pDraft.ci_steps.length + 1}`,
+    command: '["npm", "run", "build"]',
+    timeout: 300,
+    required: true,
+  })
+}
+
+function removeCiStep(index: number): void {
+  pDraft.ci_steps.splice(index, 1)
+}
+
+/** CI 步骤前端校验：名称唯一、argv JSON 合法、超时 1~3600；失败返回 null。 */
+function parseCiSteps(): {
+  name: string; command: string[]; timeout_seconds: number; required: boolean
+}[] | null {
+  const steps: { name: string; command: string[]; timeout_seconds: number; required: boolean }[] = []
+  const names = new Set<string>()
+  for (const s of pDraft.ci_steps) {
+    const name = s.name.trim()
+    if (!name || name.length > 40 || names.has(name)) return null
+    names.add(name)
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(s.command.trim())
+    } catch {
+      return null
+    }
+    if (!Array.isArray(parsed) || parsed.length === 0
+        || parsed.some(part => typeof part !== 'string' || !part.trim() || part.includes('\0'))) {
+      return null
+    }
+    const timeout = Number(s.timeout)
+    if (!Number.isInteger(timeout) || timeout < 1 || timeout > 3600) return null
+    steps.push({ name, command: parsed as string[], timeout_seconds: timeout,
+                 required: s.required !== false })
+  }
+  return steps
+}
+
+function qualityExcludeList(): string[] {
+  return pDraft.quality_exclude.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean)
+}
+
 async function saveProject(): Promise<void> {
   if (!ui.projectDlg) return
   if (pDraft.use_repo && !pDraft.repo_url.trim()) {
@@ -782,6 +866,19 @@ async function saveProject(): Promise<void> {
   }
   if (pDraft.premerge_test_enabled && !parsePremergeTestCommand()) {
     pDraft.err = t('已启用合并前复测，请填写有效的 JSON argv 数组，例如 ["npm", "test"]')
+    return
+  }
+  const ciSteps = parseCiSteps()
+  if (ciSteps === null) {
+    pDraft.err = t('CI 门禁步骤格式不正确：名称需唯一，命令必须是 JSON argv 数组，超时 1~3600 秒')
+    return
+  }
+  if (pDraft.ci_enabled && ciSteps.length === 0) {
+    pDraft.err = t('启用 CI 门禁时至少需要一个步骤')
+    return
+  }
+  if (pDraft.runner === 'external' && !pDraft.harness) {
+    pDraft.err = t('选择外部 Harness 时必须选择一个已在 config.yaml 注册的 Harness')
     return
   }
   try {
@@ -835,6 +932,24 @@ async function saveProject(): Promise<void> {
       commit_and_merge: pDraft.use_cam ? pDraft.cam_enabled : null,
       premerge_test_enabled: pDraft.premerge_test_enabled,
       premerge_test_command: parsePremergeTestCommand(),
+      ci: pDraft.ci_enabled || ciSteps.length
+        ? { enabled: pDraft.ci_enabled, steps: ciSteps }
+        : null,
+      quality_gate: pDraft.quality_enabled || qualityExcludeList().length || pDraft.quality_cve_mode !== 'off'
+        ? { enabled: pDraft.quality_enabled, fail_on: pDraft.quality_fail_on,
+            exclude: qualityExcludeList(), cve_mode: pDraft.quality_cve_mode,
+            cve_snapshot: pDraft.quality_cve_snapshot.trim() }
+        : null,
+      code_graph: pDraft.code_graph_mode === 'inherit' ? null : {
+        enabled: pDraft.code_graph_mode === 'on',
+        ...(pDraft.code_graph_max_files ? { max_files: pDraft.code_graph_max_files } : {}),
+      },
+      replan: pDraft.replan_mode === 'inherit' ? null : {
+        enabled: pDraft.replan_mode === 'on',
+        ...(pDraft.replan_max_replans ? { max_replans: pDraft.replan_max_replans } : {}),
+      },
+      runner: pDraft.runner,
+      harness: pDraft.runner === 'external' ? pDraft.harness : '',
       git_author_name: pDraft.git_author_name?.trim() || null,
       git_author_email: pDraft.git_author_email?.trim() || null,
       team: pDraft.team.enabled ? {
@@ -1685,6 +1800,22 @@ async function newFolder(): Promise<void> {
       </div>
     </template>
     <div class="premerge-test" style="margin-top:12px; padding:10px; border:1px solid var(--line); border-radius:6px">
+      <div class="duo">
+        <div class="f1">
+          <label>{{ t('编码执行器') }}</label>
+          <NSelect v-model:value="pDraft.runner" :options="runnerOptions" />
+        </div>
+        <div class="f1" v-if="pDraft.runner === 'external'">
+          <label>{{ t('外部 Harness（config.yaml → harnesses）') }}</label>
+          <NSelect v-model:value="pDraft.harness" :options="harnessOptions" clearable
+                   :placeholder="harnessOptions.length ? '' : t('尚未注册任何 Harness')" />
+        </div>
+      </div>
+      <div class="hint" style="margin-top:6px">
+        {{ t('builtin = 内置 Agent 工具循环；external = 使用 config.yaml 注册的本机可信 CLI。外部 Harness 仅用于已启用 Git worktree 的代码任务，PM/QA 仍走 builtin；开启审查时必须配置 model_identity，硬预算需要 reports_usage。') }}
+      </div>
+    </div>
+    <div class="premerge-test" style="margin-top:12px; padding:10px; border:1px solid var(--line); border-radius:6px">
       <label class="checkline">
         <NCheckbox v-model:checked="pDraft.premerge_test_enabled" />
         {{ t('启用合并前复测（项目级 opt-in）') }}
@@ -1696,6 +1827,108 @@ async function newFolder(): Promise<void> {
         <label>{{ t('复测命令 argv（JSON 字符串数组，不使用 shell 解析）') }}</label>
         <NInput v-model:value="pDraft.premerge_test_command" type="textarea" :rows="2"
                 placeholder="[&quot;npm&quot;, &quot;test&quot;]" />
+      </div>
+    </div>
+    <div class="premerge-test" style="margin-top:12px; padding:10px; border:1px solid var(--line); border-radius:6px">
+      <label class="checkline">
+        <NCheckbox v-model:checked="pDraft.ci_enabled" />
+        {{ t('启用合入前 CI 门禁（lint / 类型 / 构建 / 测试）') }}
+      </label>
+      <div class="hint" style="margin-top:6px">
+        {{ t('步骤在任务 worktree 的已提交成果上按顺序执行；必需步骤失败会跳过 AI 审查并转返工，可选步骤失败只记录告警。命令为 argv JSON 数组、不经 shell，且须在命令白名单内。') }}
+      </div>
+      <div v-if="pDraft.ci_enabled || pDraft.ci_steps.length" style="margin-top:8px">
+        <div v-for="(s, i) in pDraft.ci_steps" :key="i"
+             style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap; margin-bottom:8px">
+          <div style="width:130px">
+            <label>{{ t('名称') }}</label>
+            <NInput v-model:value="s.name" size="small" placeholder="lint" />
+          </div>
+          <div style="flex:1; min-width:220px">
+            <label>{{ t('命令 argv（JSON）') }}</label>
+            <NInput v-model:value="s.command" size="small" placeholder="[&quot;npm&quot;, &quot;run&quot;, &quot;lint&quot;]" />
+          </div>
+          <div style="width:96px">
+            <label>{{ t('超时（秒）') }}</label>
+            <NInputNumber v-model:value="s.timeout" size="small" :min="1" :max="3600" />
+          </div>
+          <label class="checkline" style="margin-bottom:4px">
+            <NCheckbox v-model:checked="s.required" size="small" />
+            {{ t('必需') }}
+          </label>
+          <NButton size="small" quaternary type="error" @click="removeCiStep(i)">{{ t('删除') }}</NButton>
+        </div>
+        <NButton size="small" dashed @click="addCiStep">{{ t('+ 添加步骤') }}</NButton>
+      </div>
+      <hr style="margin:12px 0; border:none; border-top:1px solid var(--line)" />
+      <label class="checkline">
+        <NCheckbox v-model:checked="pDraft.quality_enabled" />
+        {{ t('启用确定性质量门（幻觉依赖 / 未处理异步 / 退化产物）') }}
+      </label>
+      <div class="hint" style="margin-top:6px">
+        {{ t('在 LLM 审查前执行内建规则；重要问题（blocker/major）阻断并转返工，次要提示只落档。只检查本次新增的导入与异步调用；首版支持 Python 与 JS/TS。') }}
+      </div>
+      <div v-if="pDraft.quality_enabled || pDraft.quality_exclude.trim()" style="margin-top:8px">
+        <div class="frow">
+          <div class="f1">
+            <label>{{ t('阻断级别') }}</label>
+            <NSelect v-model:value="pDraft.quality_fail_on" size="small" :options="[
+              { label: t('重要问题（blocker/major）'), value: 'major' },
+              { label: t('仅 blocker'), value: 'blocker' },
+            ]" />
+          </div>
+          <div class="f1">
+            <label>{{ t('跳过路径 glob（每行一个）') }}</label>
+            <NInput v-model:value="pDraft.quality_exclude" type="textarea" :rows="2"
+                    placeholder="**/migrations/**" />
+          </div>
+        </div>
+        <div class="frow" style="margin-top:8px">
+          <div class="f1">
+            <label>{{ t('依赖 CVE 审计') }}</label>
+            <NSelect v-model:value="pDraft.quality_cve_mode" size="small" :options="[
+              { label: t('关闭 CVE 审计'), value: 'off' },
+              { label: t('自动（联网，失败不阻断）'), value: 'auto' },
+              { label: t('仅联网 OSV'), value: 'online' },
+              { label: t('仅离线快照'), value: 'offline' },
+            ]" />
+          </div>
+          <div class="f1" v-if="pDraft.quality_cve_mode === 'offline'">
+            <label>{{ t('离线 CVE 快照（项目内相对路径）') }}</label>
+            <NInput v-model:value="pDraft.quality_cve_snapshot" size="small"
+                    placeholder="security/cve-snapshot.json" />
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="frow" style="margin-top:12px">
+      <div class="f1">
+        <label>{{ t('代码图谱（项目级覆盖）') }}</label>
+        <NSelect v-model:value="pDraft.code_graph_mode" size="small" :options="[
+          { label: t('跟随全局'), value: 'inherit' },
+          { label: t('启用'), value: 'on' },
+          { label: t('关闭'), value: 'off' },
+        ]" />
+      </div>
+      <div class="f1" v-if="pDraft.code_graph_mode !== 'inherit'">
+        <label>{{ t('索引文件上限（留空 = 跟随全局）') }}</label>
+        <NInputNumber v-model:value="pDraft.code_graph_max_files" :min="100" :max="20000"
+                      size="small" style="width:100%" />
+      </div>
+    </div>
+    <div class="frow" style="margin-top:8px">
+      <div class="f1">
+        <label>{{ t('动态重规划（项目级覆盖）') }}</label>
+        <NSelect v-model:value="pDraft.replan_mode" size="small" :options="[
+          { label: t('跟随全局'), value: 'inherit' },
+          { label: t('启用'), value: 'on' },
+          { label: t('关闭'), value: 'off' },
+        ]" />
+      </div>
+      <div class="f1" v-if="pDraft.replan_mode !== 'inherit'">
+        <label>{{ t('每计划最大重规划次数（留空 = 跟随全局）') }}</label>
+        <NInputNumber v-model:value="pDraft.replan_max_replans" :min="1" :max="10"
+                      size="small" style="width:100%" />
       </div>
     </div>
     <label class="checkline" style="margin-top:12px">
@@ -1806,7 +2039,8 @@ async function newFolder(): Promise<void> {
                 </div>
                 <div>
                   <label style="font-size:11px">{{ t('API Key 覆盖') }}</label>
-                  <NInput size="small" v-model:value="m.ll_key" type="password" show-password-on="click"
+                  <NInput size="small" v-model:value="m.ll_key" type="password"
+                          :show-password-on="m.ll_key ? 'click' : undefined"
                           :placeholder="m.ll_key_masked ? tFmt('已配置({p0})', { p0: m.ll_key_masked }) : t('留空继承')"
                           @update:value="teamMemberKeyTouched[m.id] = true" />
                 </div>
@@ -1866,7 +2100,8 @@ async function newFolder(): Promise<void> {
                   ]" /></div>
 
         <div class="f1"><label>{{ t('密钥 api_key') }}</label>
-          <NInput v-model:value="pDraft.ll_key" type="password" show-password-on="click"
+          <NInput v-model:value="pDraft.ll_key" type="password"
+                  :show-password-on="pDraft.ll_key ? 'click' : undefined"
                   :placeholder="llKeyPlaceholder" @update:value="llKeyTouched = true" /></div>
       </div>
       <div class="hint" v-if="pDraft.ll_provider === 'anthropic'">
@@ -1905,7 +2140,8 @@ async function newFolder(): Promise<void> {
                   ]" /></div>
 
         <div class="f1"><label>{{ t('密钥 api_key') }}</label>
-          <NInput v-model:value="pDraft.review_ll_key" type="password" show-password-on="click"
+          <NInput v-model:value="pDraft.review_ll_key" type="password"
+                  :show-password-on="pDraft.review_ll_key ? 'click' : undefined"
                   :placeholder="reviewKeyPlaceholder" @update:value="reviewKeyTouched = true" /></div>
       </div>
       <div class="duo">
@@ -2730,6 +2966,9 @@ label, .checkline { font-size: 12.5px; color: var(--dim); display: flex; gap: 8p
   display: flex; flex-direction: column;
   height: calc(100% - 2px); overflow-y: auto; padding-bottom: 24px;
 }
+/* 抽屉内容区是定高滚动容器：子块保持自然高度，否则审查意见等带
+   overflow 的块会被 flex 压缩成一条缝（移动端复测发现） */
+.tsheet .n-card-content > * { flex: 0 0 auto; }
 /* 任务弹窗（桌面 .tdlg）：高度封顶 + 内容区独立滚动。
    注意：.tdlg / .tsheet 是 NModal 透传给内部 NCard 的类，落在 NCard 根上而非
    带 data-v 的作用域元素，scoped :deep() 编译出的 `.tdlg[data-v] …` 永远匹配不到，

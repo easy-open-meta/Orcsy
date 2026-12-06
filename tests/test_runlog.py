@@ -111,9 +111,9 @@ def check_list_and_filters() -> None:
     tmp = Path(tempfile.mkdtemp(prefix="runlog-list-"))
     try:
         store = RunStore(tmp / "runs")
-        a = store.new_run("proj-a", "T-1", role="pm")
-        b = store.new_run("proj-a", "T-2", role="backend")
-        store.new_run("proj-b", "T-1", role="qa")
+        a = store.new_run("proj-a", "T-1", role="pm", agent_name="Planner")
+        b = store.new_run("proj-a", "T-2", role="backend", agent_name="Backend Bot")
+        store.new_run("proj-b", "T-1", role="qa", agent_name="QA Bot")
         a.finish("done", "completed")
         b.finish("blocked", "review_fail")
         runs = store.list_runs()
@@ -123,7 +123,24 @@ def check_list_and_filters() -> None:
         assert len(only) == 1 and only[0]["role"] == "backend", only
         assert only[0]["exit_reason"] == "review_fail"
         assert store.list_runs(limit=1) and len(store.list_runs(limit=1)) == 1
-        print("ok: 列表/项目/任务过滤/last limit")
+        assert len(store.list_runs(agent="planner")) == 1
+        assert store.list_runs(agent="PLANNER") and store.list_runs(agent="PLANNER")[0]["role"] == "pm"
+        assert len(store.list_runs(agent="bot")) == 2
+        assert store.list_runs(agent="不存在") == []
+        before = store.load_run("proj-a", a.run_id)
+        filtered = store.load_run("proj-a", a.run_id, agent="planner")
+        assert filtered["events"] and all("planner" in e.get("actor", "").lower()
+                                          or "planner" in str(e.get("data", {})).lower()
+                                          for e in filtered["events"]), filtered
+        assert filtered["event_total"] <= before["event_total"]
+        assert store.load_run("proj-a", a.run_id, agent="nobody")["events"] == []
+        assert store.append_event("proj-a", a.run_id, "replan_trigger",
+                                  trigger="assumption_invalid", failed="T-1")
+        after = store.load_run("proj-a", a.run_id)
+        assert after["events"][-1]["type"] == "replan_trigger"
+        assert after["meta"]["event_count"] == before["meta"]["event_count"] + 1
+        assert not store.append_event("proj-a", "missing-run", "replan_trigger")
+        print("ok: 列表/项目/任务/Agent 过滤/last limit")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

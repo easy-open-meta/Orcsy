@@ -9,7 +9,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.config import AppConfig, LLMConfig, ProjectConfig, load_config
+from orcsy.config import (AppConfig, LLMConfig, ProjectConfig, load_config,
+                          resolve_llm)
 from orcsy.git_ops import Git
 from orcsy.scheduler import Scheduler
 from orcsy.web import AppState
@@ -97,8 +98,9 @@ def check_full_state_and_profiles_saving() -> None:
             }
         })
         reloaded = load_config(state.config.source_path, require_api_key=False)
-        assert reloaded.agent_profiles["pm_custom"].llm["api_key"] == "sk-pm-secret", "三态保持密钥成功"
-        assert reloaded.agent_profiles["pm_custom"].llm["model"] == "o3-mini-v2"
+        pm_llm = reloaded.agent_profiles["pm_custom"].llm
+        assert resolve_llm(reloaded.llm, pm_llm).api_key == "sk-pm-secret", "三态保持密钥成功"
+        assert pm_llm["model"] == "o3-mini-v2"
         print("ok: full_state 角色预设曝光与 H2 三态保存落盘")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

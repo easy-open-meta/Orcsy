@@ -59,6 +59,8 @@ _RESULT_HEADING = "## Agent 处理结果"
 
 # 审查结论节（通过/不通过共用；问题清单逐条列在其下）
 _REVIEW_HEADING = "## 审查结果"
+_CI_HEADING = "## CI 门禁结果"
+_QUALITY_HEADING = "## 质量门结果"
 
 # 合入前风险审批节（仅实际触发审批的任务写，避免日常噪音）
 _RISK_HEADING = "## 风险审批"
@@ -161,6 +163,12 @@ class ProjectAgent:
                  risk_approval_cfg: RiskApprovalConfig | None = None,
                  approval_providers: dict | None = None,
                  approvers: dict | None = None,
+                 operation_policy=None,
+                 exec_sandbox=None,
+                 transactional_sandbox=None,
+                 code_graph=None,
+                 replan_cfg=None,
+                 harnesses: dict | None = None,
                  *,
                  agent_profiles: dict[str, AgentProfileConfig] | None = None,
                  global_tools: ToolsConfig | None = None) -> None:
@@ -169,6 +177,12 @@ class ProjectAgent:
         self.state_dir = Path(state_dir) if state_dir else claims_state_dir()
         self.approval_providers = dict(approval_providers or {})
         self.approvers = dict(approvers or {})
+        self.operation_policy = operation_policy
+        self.exec_sandbox = exec_sandbox
+        self.transactional_sandbox = transactional_sandbox
+        self.code_graph_cfg = code_graph
+        self.replan_cfg = replan_cfg
+        self.harnesses = dict(harnesses or {})
         # 任务指纹/租约（V1-R2）：默认与 config.yaml 同级 state/，测试可传临时目录
         self.claims = ProjectClaims(project, self.state_dir)
         try:
@@ -205,6 +219,8 @@ class ProjectAgent:
                     "审查模型互斥守卫：%s（审查将跳过）", e)
                 self.review_llm = None
 
+        tx_enabled = bool(self.transactional_sandbox
+                          and getattr(self.transactional_sandbox, "enabled", False))
         self.executor = TaskExecutor(project, llm, tools=tools,
                                      permission_mode=permission_mode,
                                      permission_timeout_minutes=permission_timeout_minutes,
@@ -221,6 +237,22 @@ class ProjectAgent:
                                      approval_providers=self.approval_providers,
                                      approvers=self.approvers,
                                      risk_approval_state_dir=self.state_dir,
+                                     operation_policy=self.operation_policy,
+                                     exec_sandbox=self.exec_sandbox,
+                                     transactional_sandbox=self.transactional_sandbox,
+                                     code_graph=self.code_graph_cfg,
+                                     runner=project.runner,
+                                     harness_spec=(self.harnesses.get(project.harness)
+                                                   if project.runner == "external" else None),
+                                     harness_id=(project.harness
+                                                 if project.runner == "external" else ""),
+                                     # external / 事务沙盒必须隔离：自动开每任务
+                                     # worktree；无 Git 时运行期会明确跳过/拒绝
+                                     worktree_isolation=(
+                                         True if (project.runner == "external"
+                                                  or tx_enabled) else None),
+                                     per_task_worktree=(
+                                         project.runner == "external" or tx_enabled),
                                      skills_base=skills_base,
                                      claims=self.claims)
         self.log = get_logger(f"agent.{project.name}")
@@ -294,6 +326,15 @@ class ProjectAgent:
                     approval_providers=self.approval_providers,
                     approvers=self.approvers,
                     risk_approval_state_dir=self.state_dir,
+                    operation_policy=self.operation_policy,
+                    exec_sandbox=self.exec_sandbox,
+                    transactional_sandbox=self.transactional_sandbox,
+                    code_graph=self.code_graph_cfg,
+                    runner=m.get("runner") or "builtin",
+                    harness_spec=(self.harnesses.get(m.get("harness") or "")
+                                  if (m.get("runner") or "builtin") == "external" else None),
+                    harness_id=(m.get("harness") or ""
+                                if (m.get("runner") or "builtin") == "external" else ""),
                     worktree_isolation=True,
                     per_task_worktree=True,
                     produces_code=m["produces_code"],
@@ -562,7 +603,8 @@ class ProjectAgent:
                     try:
                         actual = self.claims.fingerprint(
                             t, model=getattr(ex.llm, "model", ""),
-                            agent_key=getattr(ex, "team_role", "") or "")
+                            agent_key=getattr(ex, "team_role", "") or "",
+                            runner=getattr(ex, "runner_key", lambda: "")())
                     except Exception:  # noqa: BLE001 — 读取失败按可归档处理
                         actual = expected
                     if actual != expected:
@@ -602,7 +644,8 @@ class ProjectAgent:
                 try:
                     fp = self.claims.fingerprint(
                         t, model=getattr(ex.llm, "model", ""),
-                        agent_key=getattr(ex, "team_role", "") or "")
+                        agent_key=getattr(ex, "team_role", "") or "",
+                        runner=getattr(ex, "runner_key", lambda: "")())
                     claim_id = self.claims.acquire(t.id, fp)
                 except Exception:  # noqa: BLE001 — 租约异常按未认领处理（宁可不跑）
                     log.warning("任务 %s 租约获取失败，跳过本轮", t.id, exc_info=True)
@@ -735,7 +778,8 @@ class ProjectAgent:
                 if expected:
                     actual = ex.claims.fingerprint(
                         task, model=getattr(ex.llm, "model", ""),
-                        agent_key=ex.team_role or "")
+                        agent_key=ex.team_role or "",
+                        runner=getattr(ex, "runner_key", lambda: "")())
                     if actual != expected:
                         set_task_file_review_pending(task.path, False)
                         msg = ("stale_lease：任务在等待审查期间被修改，"
@@ -770,8 +814,25 @@ class ProjectAgent:
         base_branch = ex._base_branch()
         result = TaskResult(task_id=task.id, outcome="blocked",
                             role=ex.team_role, agent_name=ex.agent_name)
+        # 补审重跑前先过 CI 门禁与确定性质量门：失败直接复用返工闭环
+        repo = None
+        if ex.is_git_repo:
+            from .git_ops import Git
+            repo = Git(wt_path)
+        ci_review = ex._run_ci_gate(task, wt_path, repo, result)
+        if ci_review is not None:
+            result.review = ci_review
+            set_task_file_review_pending(task.path, False)
+            return result
+        quality_review = ex._run_quality_gate(task, wt_path, repo, result, base_branch)
+        if quality_review is not None:
+            result.review = quality_review
+            set_task_file_review_pending(task.path, False)
+            return result
         review = ex._run_review(task, task.path, wt_path=wt_path,
-                                base_branch=base_branch, work_branch=branch)
+                                base_branch=base_branch, work_branch=branch,
+                                ci_summary=ex._gate_summary_text(result, "ci"),
+                                quality_summary=ex._gate_summary_text(result, "quality"))
         result.review = review
         set_task_file_review_pending(task.path, False)
         self._record_review_usage(task, review,
@@ -840,6 +901,18 @@ class ProjectAgent:
             ][0]
             if "status:" not in front_lines:
                 front_lines = front_lines.rstrip() + f"\nstatus: {status}"
+            # OBS-01 终态时间戳：done/blocked/cancelled 写 finished_at；重新入队
+            # open 时清除，避免等待时间/端到端口径把上一轮结束时间算进新轮。
+            if status in ("done", "blocked", "cancelled"):
+                finished = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                if re.search(r"^finished_at:", front_lines, flags=re.MULTILINE):
+                    front_lines = re.sub(r"^finished_at:.*$", f"finished_at: {finished}",
+                                         front_lines, flags=re.MULTILINE)
+                else:
+                    front_lines = front_lines.rstrip() + f"\nfinished_at: {finished}"
+            elif status == "open":
+                front_lines = re.sub(r"^finished_at:.*\n?", "", front_lines,
+                                     flags=re.MULTILINE).rstrip()
             text = f"---\n{front_lines}\n---\n{rest}"
 
         if result_section or extra_section:
@@ -1011,6 +1084,9 @@ class ProjectAgent:
             lines.append(f"- 摘要：{result.summary}")
         if result.files_changed:
             lines.append(f"- 变更文件：{', '.join(result.files_changed)}")
+        if getattr(result, "security", None) is not None:
+            lines.append(f"- 安全审查：{getattr(result.security, 'verdict', '')}"
+                         f"（{getattr(result.security, 'summary', '')}）")
         if result.notes:
             lines.append(f"- 备注：{result.notes.strip()}")
         if result.llm_error:
@@ -1026,6 +1102,20 @@ class ProjectAgent:
                          result_section=chr(10).join(lines),
                          extra_section=risk_extra)
 
+        if result.outcome == "blocked":
+            self._maybe_replan(task, result)
+
+        # CI / 质量门通过时也落档，替换上一轮失败证据（返工后旧节不应残留）
+        from .review import VERDICT_PASS, ReviewResult
+        for attr, source, fallback in (
+                ("ci", "ci", "CI 门禁通过"),
+                ("quality", "quality", "质量门通过")):
+            gate = getattr(result, attr, None)
+            if gate is not None and getattr(gate, "verdict", "") in ("pass", "warn", "skipped"):
+                self._write_review_section(task, ReviewResult(
+                    verdict=VERDICT_PASS, source=source,
+                    summary=getattr(gate, "summary", "") or fallback))
+
         # 审查门结论节（pass/skipped 随归档落档；fail/error 已在各自分支处理）
         if verdict in ("pass", "skipped"):
             self._write_review_section(task, review)
@@ -1033,6 +1123,41 @@ class ProjectAgent:
         # done 任务归档到 tasks/done/，保持清单整洁
         if result.outcome == "done":
             self._archive_task(task)
+
+    def _maybe_replan(self, task: Task, result: TaskResult) -> None:
+        """最终受阻后按 ORC-01 条件触发重规划（旁路，失败不影响任务结果）。"""
+        cfg = self.replan_cfg
+        if cfg is None or not getattr(cfg, "enabled", False):
+            return
+        if not getattr(task, "parent_id", ""):
+            return
+        try:
+            from .replanning import apply_replan, consider_replan
+            tasks_dir = Path(task.path).parent
+            decision = consider_replan(
+                tasks_dir, task, result,
+                max_replans=getattr(cfg, "max_replans", 2),
+                time_multiplier=getattr(cfg, "time_multiplier", 2.0))
+            if not decision:
+                return
+            replan_id = apply_replan(tasks_dir, decision)
+        except Exception:  # noqa: BLE001 — 重规划是旁路
+            self.log.warning("动态重规划触发失败（忽略）", exc_info=True)
+            return
+        downstream = decision.get("downstream") or []
+        reason = decision.get("trigger", "")
+        append_progress(
+            task.path,
+            f"🔁 触发动态重规划（{reason}）：暂停 {len(downstream)} 个下游任务，"
+            f"已创建重规划任务 {replan_id}")
+        from .runlog import get_run_store
+        get_run_store().append_event(
+            self.project.name, getattr(result, "run_id", ""), "replan_trigger",
+            trigger=reason, failed=task.id,
+            signature=decision.get("signature", ""),
+            downstream=downstream, replan_task=replan_id)
+        self.log.warning("任务 %s 触发动态重规划（%s），新任务 %s，下游 %d 个",
+                         task.id, reason, replan_id, len(downstream))
 
     def _risk_section(self, result: TaskResult, risk) -> str:
         """任务正文「## 风险审批」：等级、原因、范围与人工决定。"""
@@ -1066,14 +1191,17 @@ class ProjectAgent:
         return chr(10).join(lines)
 
     def _handle_review_fail(self, task: Task, result: TaskResult, review) -> None:
-        """审查不通过：问题清单落档 → 返工（未达上限）或受阻（达上限）。
+        """审查/CI/质量门不通过：问题清单落档 → 返工（未达上限）或受阻（达上限）。
 
         返工轮静默（不触发通知）：防骚扰由 notify 层按 outcome 判定，这里
         只负责任务文件的状态机流转。
         """
-        self._record_review_usage(task, review,
-                                  role=getattr(result, "role", ""),
-                                  agent_name=getattr(result, "agent_name", ""))
+        source = getattr(review, "source", "review")
+        label = {"ci": "CI 门禁", "quality": "质量门"}.get(source, "独立审查")
+        if source not in ("ci", "quality"):
+            self._record_review_usage(task, review,
+                                      role=getattr(result, "role", ""),
+                                      agent_name=getattr(result, "agent_name", ""))
         max_rounds = resolve_review_rounds(self.review_cfg, self.project)
         new_round = increment_task_file_review_round(task.path)
         self._write_review_section(task, review)
@@ -1082,13 +1210,13 @@ class ProjectAgent:
             # 审查意见节，_build_task_prompt 会把它带给下一轮执行 Agent
             round_str = f"第 {new_round} 轮（不设上限）" if max_rounds == -1 else f"第 {new_round}/{max_rounds} 轮"
             append_progress(task.path,
-                            f"⚠ 独立审查不通过（{round_str}）：{review.summary}")
+                            f"⚠ {label}不通过（{round_str}）：{review.summary}")
             set_task_file_status(task.path, "open")
-            self.log.info("任务 %s 审查不通过（%s），转返工：%s",
-                          task.id, round_str, review.summary[:80])
+            self.log.info("任务 %s %s不通过（%s），转返工：%s",
+                          task.id, label, round_str, review.summary[:80])
             return
         append_progress(task.path,
-                        f"⛔ 连续 {new_round} 次审查不通过，转受阻等人工裁决；"
+                        f"⛔ 连续 {new_round} 次{label}不通过，转受阻等人工裁决；"
                         f"成果保留在 arranger/{self.project.name} 分支")
         # 写明是谁把任务标为受阻：执行 Agent 的角色/成员名（TaskResult 已带）
         who = (f"{result.agent_name}（{result.role}）"
@@ -1100,9 +1228,9 @@ class ProjectAgent:
                 f"- 时间：{_now_str()}",
                 "- 结果：blocked",
                 f"- 负责角色：{who}",
-                f"- 原因：连续 {new_round} 次独立审查不通过，转人工裁决",
+                f"- 原因：连续 {new_round} 次{label}不通过，转人工裁决",
             ])).strip())
-        self.log.warning("任务 %s 连续 %d 次审查不通过，转 blocked", task.id, new_round)
+        self.log.warning("任务 %s 连续 %d 次%s不通过，转 blocked", task.id, new_round, label)
 
     def _handle_review_error(self, task: Task, result: TaskResult, review) -> None:
         """审查本身失败（LLM 错误/协议异常）：不合并不归档，保持 pending 待补审。
@@ -1110,9 +1238,12 @@ class ProjectAgent:
         连续 error 达生效返工上限 → blocked（防审查服务故障把任务挂死）。
         error 轮数与 fail 轮数共用 review_round 计数（都是「审查未放行」次数）。
         """
-        self._record_review_usage(task, review,
-                                  role=getattr(result, "role", ""),
-                                  agent_name=getattr(result, "agent_name", ""))
+        source = getattr(review, "source", "review")
+        label = {"ci": "CI 门禁", "quality": "质量门"}.get(source, "审查")
+        if source not in ("ci", "quality"):
+            self._record_review_usage(task, review,
+                                      role=getattr(result, "role", ""),
+                                      agent_name=getattr(result, "agent_name", ""))
         max_rounds = resolve_review_rounds(self.review_cfg, self.project)
         new_round = increment_task_file_review_round(task.path)
         self._write_review_section(task, review)
@@ -1120,10 +1251,10 @@ class ProjectAgent:
             set_task_file_review_pending(task.path, True)
             round_str = f"第 {new_round} 次（不设上限）" if max_rounds == -1 else f"第 {new_round}/{max_rounds} 次"
             append_progress(task.path,
-                            f"⚠ 审查失败（{round_str}）：{review.error}；"
+                            f"⚠ {label}失败（{round_str}）：{review.error}；"
                             "任务保持待审，下轮自动补审")
-            self.log.warning("任务 %s 审查失败（%s），保持 pending：%s",
-                             task.id, round_str, review.error[:80])
+            self.log.warning("任务 %s %s失败（%s），保持 pending：%s",
+                             task.id, label, round_str, review.error[:80])
             return
         set_task_file_review_pending(task.path, False)
         # 写明是谁把任务标为受阻：执行 Agent 的角色/成员名（TaskResult 已带）
@@ -1136,12 +1267,12 @@ class ProjectAgent:
                 f"- 时间：{_now_str()}",
                 "- 结果：blocked",
                 f"- 负责角色：{who}",
-                f"- 原因：审查连续失败 {new_round} 次，转人工裁决",
+                f"- 原因：{label}连续失败 {new_round} 次，转人工裁决",
             ])).strip())
         append_progress(task.path,
-                        f"⛔ 审查连续失败 {new_round} 次，转受阻等人工；"
+                        f"⛔ {label}连续失败 {new_round} 次，转受阻等人工；"
                         f"成果保留在 arranger/{self.project.name} 分支")
-        self.log.warning("任务 %s 审查连续失败 %d 次，转 blocked", task.id, new_round)
+        self.log.warning("任务 %s %s连续失败 %d 次，转 blocked", task.id, label, new_round)
 
     def _record_review_usage(self, task: Task, review,
                              role: str = "", agent_name: str = "") -> None:
@@ -1158,27 +1289,41 @@ class ProjectAgent:
                 review.prompt_tokens, review.completion_tokens,
                 review.model, kind="review",
                 role=role or executor.team_role,
-                agent_name=agent_name or executor.agent_name)
+                agent_name=agent_name or executor.agent_name,
+                cached_tokens=getattr(review, "cached_tokens", 0),
+                cache_write_tokens=getattr(review, "cache_write_tokens", 0))
         except Exception:  # noqa: BLE001 — 台账是旁路
             self.log.warning("审查用量记录失败（可忽略）", exc_info=True)
 
     def _write_review_section(self, task: Task, review) -> None:
-        """把审查结论写进任务文件的「## 审查结果」节（固定插在正文最前）。"""
+        """把审查/门禁结论写进任务正文（审查/CI/质量门各自独立节）。"""
         if review is None:
             return
+        source = getattr(review, "source", "review")
+        heading = {"ci": _CI_HEADING, "quality": _QUALITY_HEADING}.get(
+            source, _REVIEW_HEADING)
+        title = {"ci": "CI 门禁", "quality": "质量门"}.get(source, "审查")
         verdict = review.verdict
         label = {"pass": "通过", "fail": "不通过", "skipped": "未执行"}.get(verdict, verdict)
-        lines = [f"### 审查结论：{label}", ""]
+        lines = [f"### {title}结论：{label}", ""]
         if review.summary:
             lines += [review.summary, ""]
         if review.issues:
             lines.append("**问题清单：**")
             for i in review.issues:
                 loc = f"{i.file}" + (f":{i.line}" if i.line else "")
-                lines.append(f"- [{i.severity}] {loc} — {i.message}")
+                loc = loc or "（门禁输出）"
+                pre = "（改动前已存在）" if getattr(i, "pre_existing", False) else ""
+                unverified = ("" if getattr(i, "verified", True)
+                              else f"（未核实：{getattr(i, 'verification', '') or '无法定位'}）")
+                lines.append(f"- [{i.severity}] {loc} — {i.message}{pre}{unverified}")
             lines.append("")
         elif review.issues_raw:
             lines += [review.issues_raw, ""]
+        if source == "ci":
+            lines.append("- 完整输出见运行台账 `ci.json`；修复后重新完成会再次执行门禁。")
+        elif source == "quality":
+            lines.append("- 完整问题与证据见运行台账 `quality.json`；修复后重新完成会再次执行质量门。")
         if review.model:
             lines.append(f"- 审查模型：{review.model}")
         if review.turns:
@@ -1189,7 +1334,7 @@ class ProjectAgent:
         if verdict == "skipped" and review.summary:
             lines.append(f"- 原因：{review.summary}")
         self._set_status(task.path, self._current_status(task.path),
-                         result_section=None, extra_section=(_REVIEW_HEADING, "\n".join(lines)))
+                         result_section=None, extra_section=(heading, "\n".join(lines)))
 
     @staticmethod
     def _current_status(path: Path) -> str:
