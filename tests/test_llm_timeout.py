@@ -255,8 +255,24 @@ def check_probe_clamps() -> None:
     print("ok: 探活/拉模型列表 -1 时按 30s 兜底（不透传不超时）")
 
 
+def check_runtime_override() -> None:
+    """看板把全局超时从 -1 改为正数后，已在执行客户端的下一次请求也受上限。"""
+    from orcsy.llm import configure_runtime_timeout
+    c = _client(-1)
+    try:
+        assert c._request_timeout() is None, "默认 -1 应不超时"
+        configure_runtime_timeout(1800)
+        assert c._request_timeout() == 1800, "运行期上限应立即生效"
+        configure_runtime_timeout(0)
+        assert c._request_timeout() is None, "改回 -1/0 应恢复不超时"
+    finally:
+        configure_runtime_timeout(-1)
+    print("ok: 运行期超时安全上限（-1 客户端即时受全局正数超时约束）")
+
+
 def main() -> int:
     check_timeout_value()
+    check_runtime_override()
     check_stop_interrupts()
     check_worker_paths()
     check_run_task_loop_wiring()

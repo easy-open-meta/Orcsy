@@ -5,8 +5,10 @@ from __future__ import annotations
 import ipaddress
 import re
 from dataclasses import asdict, dataclass, field
+from email.utils import parseaddr
 from pathlib import Path
 from typing import Any, Callable, Literal
+from urllib.parse import urlparse
 
 import yaml
 
@@ -14,18 +16,20 @@ from .approvals import PERMISSION_MODES
 from .concurrency import configure_limiter
 from .egress import MODES as EGRESS_MODES
 from .egress import validate_extra_hosts
+from .harness import HarnessError, HarnessSpec, validate_harness_spec
 from .issues import IssueError, normalize_repo
 from .mirrors import validate_mirrors
 from .tool_specs import DEFAULT_ALLOWED_COMMANDS, validate_commands_map, validate_tools_map
+from .transaction import VALID_ROLLBACK_ON
 
 # 任务状态机：open → in_progress → done / blocked / cancelled
 TaskStatus = Literal["open", "in_progress", "done", "blocked", "cancelled"]
 
 # LLMConfig 的可覆盖字段（项目专属模型绑定按此白名单过滤）
 _LLM_FIELDS = (
-    "provider", "api_key", "base_url", "model", "temperature",
+    "provider", "api_key", "api_key_ref", "base_url", "model", "temperature",
     "max_tokens", "max_context_tokens", "enable_thinking", "timeout_seconds",
-    "extra_body", "tool_protocol",
+    "retry_count", "retry_cooldown_seconds", "extra_body", "tool_protocol",
 )
 
 
@@ -166,6 +170,199 @@ class ProjectConfig:
     commit_and_merge: bool | None = None
     # 项目小组编排配置：None 或 team.enabled=False 表示沿用传统单兵模式
     team: ProjectTeamConfig | None = None
+    # 合入前 CI 门禁（阶段②）：None/关闭 = 不执行任何步骤。步骤为 argv 数组、
+    # 不经 shell，与 premerge_test_command 同一约定。
+    ci: ProjectCIConfig | None = None
+    # 确定性质量门（VAL-01）：内建规则（幻觉依赖/未处理异步/退化产物）在 LLM
+    # 审查前执行；None/关闭 = 不检查。
+    quality_gate: ProjectQualityConfig | None = None
+    # 项目级代码图谱覆盖（CTX-01）：只写需要覆盖的键，其余继承全局 code_graph。
+    # 例：{enabled: true, max_files: 2000}
+    code_graph: dict[str, Any] | None = None
+    # 项目级动态重规划覆盖（ORC-01）：只写 enabled/max_replans/time_multiplier
+    replan: dict[str, Any] | None = None
+    # 编码执行器：builtin（默认，内部 LLM 工具循环）| external（本机可信 Harness）。
+    # external 时必须引用顶层 harnesses 注册表中的条目。
+    runner: str = "builtin"
+    harness: str = ""
+
+
+@dataclass
+class CIStepConfig:
+    """CI 门禁的单个步骤：一条 argv 命令 + 超时 + 是否阻断。"""
+
+    name: str
+    command: list[str]
+    timeout_seconds: int = 300
+    required: bool = True
+
+
+@dataclass
+class ProjectCIConfig:
+    """项目级合入前 CI 门禁配置（lint / 类型 / 构建 / 测试）。"""
+
+    enabled: bool = False
+    steps: list[CIStepConfig] = field(default_factory=list)
+
+
+@dataclass
+class ProjectQualityConfig:
+    """项目级确定性质量门配置（VAL-01）。
+
+    fail_on: major（默认，blocker/major 阻断）| blocker（仅 blocker 阻断）。
+    exclude: 相对项目根的 glob，命中文件跳过确定性检查。
+    """
+
+    enabled: bool = False
+    fail_on: str = "major"
+    exclude: list[str] = field(default_factory=list)
+    # 依赖 CVE 审计（安全审查补强）：off 默认关闭；auto/online 调 OSV，
+    # offline 只读 cve_snapshot；快照路径相对项目根，不能越界。
+    cve_mode: str = "off"
+    cve_snapshot: str = ""
+
+
+def validate_project_ci(raw: Any, *, context: str,
+                        allowed_commands: list[str] | None) -> ProjectCIConfig | None:
+    """校验并归一化项目 `ci` 配置；非法值在加载/保存时立即报错。
+
+    `allowed_commands` 为项目生效的命令白名单（None = 仅运行期校验）。
+    返回 None 表示“未配置”（空配置且未启用），以便配置文件保持干净。
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError(f"{context} 必须是字典（enabled / steps）")
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ValueError(f"{context}.enabled 必须是布尔值")
+    steps_raw = raw.get("steps", [])
+    if not isinstance(steps_raw, list):
+        raise ValueError(f"{context}.steps 必须是步骤数组")
+    if len(steps_raw) > 20:
+        raise ValueError(f"{context}.steps 最多 20 个步骤")
+    if enabled and not steps_raw:
+        raise ValueError(f"{context} 启用时必须至少配置一个步骤")
+
+    steps: list[CIStepConfig] = []
+    seen: set[str] = set()
+    for idx, item in enumerate(steps_raw, 1):
+        if not isinstance(item, dict):
+            raise ValueError(f"{context}.steps[{idx}] 必须是字典")
+        name = str(item.get("name") or "").strip()
+        if not name or len(name) > 40:
+            raise ValueError(f"{context}.steps[{idx}].name 必须是 1~40 字符的字符串")
+        if name in seen:
+            raise ValueError(f"{context}.steps 步骤名重复：{name}")
+        seen.add(name)
+        command = item.get("command")
+        if (not isinstance(command, list) or not command
+                or any(not isinstance(arg, str) or not arg.strip() or "\x00" in arg
+                       for arg in command)):
+            raise ValueError(f"{context}.steps[{idx}].command 必须是非空字符串 argv 列表")
+        timeout_raw = item.get("timeout_seconds", 300)
+        if (isinstance(timeout_raw, bool) or not isinstance(timeout_raw, int)
+                or not 1 <= timeout_raw <= 3600):
+            raise ValueError(f"{context}.steps[{idx}].timeout_seconds 应为 1~3600 的整数")
+        required = item.get("required", True)
+        if not isinstance(required, bool):
+            raise ValueError(f"{context}.steps[{idx}].required 必须是布尔值")
+        if allowed_commands is not None:
+            from .tools_cmd import check_command_allowed
+            ok, reason = check_command_allowed(command, allowed_commands)
+            if not ok:
+                raise ValueError(f"{context}.steps[{idx}].command 不在命令白名单：{reason}")
+        steps.append(CIStepConfig(name=name, command=list(command),
+                                  timeout_seconds=timeout_raw, required=required))
+
+    if not steps and not enabled:
+        return None
+    return ProjectCIConfig(enabled=enabled, steps=steps)
+
+
+def ci_to_yaml(ci: ProjectCIConfig | None) -> dict[str, Any] | None:
+    """CI 配置的序列化形态（保存配置时使用）。"""
+    if ci is None:
+        return None
+    return {
+        "enabled": ci.enabled,
+        "steps": [
+            {
+                "name": s.name,
+                "command": list(s.command),
+                "timeout_seconds": s.timeout_seconds,
+                "required": s.required,
+            }
+            for s in ci.steps
+        ],
+    }
+
+
+def validate_project_quality(raw: Any, *, context: str) -> ProjectQualityConfig | None:
+    """校验并归一化项目 `quality_gate` 配置；空配置且未启用时返回 None。"""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError(f"{context} 必须是字典（enabled / fail_on / exclude）")
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ValueError(f"{context}.enabled 必须是布尔值")
+    fail_on = str(raw.get("fail_on", "major")).strip().lower()
+    if fail_on not in ("major", "blocker"):
+        raise ValueError(f"{context}.fail_on 必须是 major 或 blocker")
+    exclude_raw = raw.get("exclude", [])
+    if not isinstance(exclude_raw, list):
+        raise ValueError(f"{context}.exclude 必须是 glob 字符串数组")
+    if len(exclude_raw) > 50:
+        raise ValueError(f"{context}.exclude 最多 50 条")
+    exclude: list[str] = []
+    for idx, item in enumerate(exclude_raw, 1):
+        pattern = str(item or "").strip()
+        if not pattern or "\x00" in pattern:
+            raise ValueError(f"{context}.exclude[{idx}] 必须是非空 glob 字符串")
+        exclude.append(pattern)
+    cve_mode = str(raw.get("cve_mode", "off")).strip().lower()
+    if cve_mode not in ("off", "auto", "online", "offline"):
+        raise ValueError(f"{context}.cve_mode 必须是 off / auto / online / offline")
+    cve_snapshot = str(raw.get("cve_snapshot") or "").strip()
+    if cve_snapshot and (cve_snapshot.startswith(("/", "\\")) or ".." in cve_snapshot.split("/")):
+        raise ValueError(f"{context}.cve_snapshot 必须是项目内相对路径")
+    if cve_mode == "offline" and not cve_snapshot:
+        raise ValueError(f"{context}.cve_mode=offline 时必须配置 cve_snapshot")
+    if not enabled and not exclude and cve_mode == "off" and not cve_snapshot:
+        return None
+    return ProjectQualityConfig(enabled=enabled, fail_on=fail_on, exclude=exclude,
+                                cve_mode=cve_mode, cve_snapshot=cve_snapshot)
+
+
+def quality_to_yaml(q: ProjectQualityConfig | None) -> dict[str, Any] | None:
+    """质量门配置的序列化形态（保存配置时使用）。"""
+    if q is None:
+        return None
+    out = {"enabled": q.enabled, "fail_on": q.fail_on, "exclude": list(q.exclude)}
+    if q.cve_mode != "off":
+        out["cve_mode"] = q.cve_mode
+    if q.cve_snapshot:
+        out["cve_snapshot"] = q.cve_snapshot
+    return out
+
+
+def validate_harnesses(raw: Any) -> dict[str, HarnessSpec]:
+    """解析顶层 harnesses 注册表；非法条目在加载/保存时立即报错。"""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("harnesses 必须是「名称 → 启动契约」字典")
+    out: dict[str, HarnessSpec] = {}
+    for raw_name, item in raw.items():
+        name = str(raw_name or "").strip()
+        if not re.fullmatch(r"[\w][\w\-]{0,40}", name):
+            raise ValueError(f"harnesses 名称不合法：{name!r}")
+        try:
+            out[name] = validate_harness_spec(item, context=f"harnesses.{name}")
+        except HarnessError as e:
+            raise ValueError(str(e)) from e
+    return out
 
 
 # ---- 多模型 Agent 项目小组（Project Team）角色体系 ----
@@ -329,6 +526,9 @@ class TeamMemberConfig:
     produces_code: bool | None = None
     allow_test_scripts: bool | None = None
     extra_prompt: str = ""
+    # 成员级执行器覆盖：空 = 继承项目；external 时必须引用顶层 harnesses 条目
+    runner: str = ""
+    harness: str = ""
 
 
 @dataclass
@@ -337,7 +537,7 @@ class ProjectTeamConfig:
 
     enabled: bool = False
     execution_mode: str = "parallel_worktree"  # parallel_worktree | sequential
-    max_qa_rounds: int = 3                     # QA 发现 Bug 后的最大回归轮次
+    max_qa_rounds: int = 3                     # QA 发现 Bug 后的最大回归轮次（-1 = 不设上限）
     max_split_depth: int = 1                   # PM 最大拆分深度
     chain_within_cycle: bool = True            # 同调度周期内依赖解锁后立即链式推进
     max_chain_steps_per_cycle: int = 10        # 单周期链式推进步数上限
@@ -351,6 +551,8 @@ class LLMConfig:
 
     provider: Literal["openai", "anthropic"] = "openai"
     api_key: str = ""
+    # OS SecretStore 引用；存在时 config.yaml 只写 ref，不写 api_key
+    api_key_ref: str = ""
     base_url: str = "https://api.openai.com/v1"
     model: str = "gpt-4o-mini"
     temperature: float = 0.2
@@ -365,6 +567,12 @@ class LLMConfig:
     # 无限等待响应，挂起时靠看板「强制停止」打断（HTTP 请求在子线程执行、
     # 主线程轮询停止信号，见 llm.py）。思考型模型/长任务建议 600~900 或 -1
     timeout_seconds: int = 300
+    # 厂商故障（429/5xx/超时/网络）原地重试次数（不含首次尝试；0 = 不重试）。
+    # 任务保持在执行中等待重试，不会因厂商瞬时故障被标 blocked 等人工重新入队。
+    retry_count: int = 5
+    # 每次重试前至少等待的冷却秒数（0 = 使用内置指数退避 2/4/8/15/30 秒）。
+    # 厂商给了 Retry-After / 配额重置窗口时取两者较大值。
+    retry_cooldown_seconds: int = 0
     # 扩展请求体（OpenAI 兼容协议）：逐键合并进 chat/completions 请求，
     # 同名键覆盖本模块生成的字段。用于中转/自建服务的兼容开关，例如
     # {"tool_choice": "required", "enable_thinking": false}——部分 vLLM 系
@@ -433,7 +641,8 @@ class BudgetConfig:
     # 单任务成本上限（人民币）；需在 prices 中配置该模型单价
     max_cost_per_task_cny: float = 0.0
     # 单价表：模型名 → 每百万 tokens 的人民币单价
-    #   {"deepseek-chat": {"prompt": 1.0, "completion": 2.0}}
+    #   {"deepseek-chat": {"prompt": 1.0, "completion": 2.0, "cache": 0.2}}
+    # cache 缺省 = 按 prompt 单价计（旧配置兼容）
     prices: dict[str, dict[str, float]] = field(default_factory=dict)
 
 
@@ -501,6 +710,9 @@ class UpdateConfig:
     repo: str = DEFAULT_UPDATE_REPO
     token: str = ""               # 私有仓库的私人令牌；公开仓库可留空
     auto_check: bool = True       # 启动后自动检查一次更新
+    # 更新通道（latest/stable）：latest 取版本号最高的 Release；stable 取说明中
+    # 标注「发布通道：stable」的最新 Release。默认 latest，兼容旧配置。
+    channel: str = "latest"
 
 
 @dataclass
@@ -509,6 +721,108 @@ class NotifyConfig:
 
     sound: bool = True            # 提示音（程序内置：完成「叮咚」/ 受阻警示音；音频缺失回退系统音）
     system: bool = True           # 系统通知（托盘气泡；--no-tray 启动时无渠道自动跳过）
+
+
+# ---- 外部告警（邮件 / Webhook）：把需要人工关注的事件推给指定通道 ----
+
+ALERT_CHANNELS = ("email", "webhook")
+ALERT_SMTP_SECURITY = ("ssl", "starttls", "none")
+
+# 规则默认值：配置缺省即按此生效；同名键覆盖。任务完成/受阻/审查/待审批
+# 默认开；可自动恢复的（补审异常、预算软停）默认关，避免刷屏。
+ALERT_RULE_DEFAULTS: dict[str, dict[str, object]] = {
+    "task_done": {
+        "enabled": True, "channels": ["email", "webhook"], "cooldown_seconds": 0,
+    },
+    "task_blocked": {
+        "enabled": True, "channels": ["email", "webhook"], "cooldown_seconds": 300,
+    },
+    "review_rejected": {
+        "enabled": True, "channels": ["email", "webhook"], "cooldown_seconds": 600,
+    },
+    "review_pending": {
+        "enabled": False, "channels": ["email"], "cooldown_seconds": 3600,
+    },
+    "approval_pending": {
+        "enabled": True, "channels": ["email", "webhook"], "cooldown_seconds": 0,
+        "repeat_interval_seconds": 1800, "max_repeats": 6,
+    },
+    "project_paused": {
+        "enabled": True, "channels": ["email", "webhook"], "cooldown_seconds": 0,
+        "repeat_interval_seconds": 3600, "max_repeats": 6,
+    },
+    "budget_paused": {
+        "enabled": False, "channels": ["email"], "cooldown_seconds": 0,
+    },
+}
+ALERT_RULE_KINDS = tuple(ALERT_RULE_DEFAULTS)
+
+
+def _default_alert_rules() -> dict[str, "AlertRuleConfig"]:
+    out: dict[str, AlertRuleConfig] = {}
+    for kind, spec in ALERT_RULE_DEFAULTS.items():
+        item = dict(spec)
+        if "channels" in item:
+            item["channels"] = list(item["channels"])  # 防默认列表被多实例共享修改
+        out[kind] = AlertRuleConfig(**item)
+    return out
+
+
+@dataclass
+class AlertEmailConfig:
+    """SMTP 邮件通道（stdlib smtplib；密码优先走 SecretStore ref）。"""
+
+    enabled: bool = False
+    smtp_host: str = ""
+    smtp_port: int = 465
+    security: str = "ssl"          # ssl | starttls | none
+    username: str = ""
+    password: str = ""             # 明文回退（无 SecretStore 时）
+    password_ref: str = ""         # secret://orcsy/alerts/smtp
+    from_addr: str = ""
+    to: list[str] = field(default_factory=list)
+    subject_prefix: str = "[Orcsy]"
+    verify_tls: bool = True
+    timeout_seconds: int = 15
+
+
+@dataclass
+class AlertWebhookConfig:
+    """HTTP Webhook 通道（POST JSON，可选 HMAC 签名）。"""
+
+    enabled: bool = False
+    url: str = ""
+    secret: str = ""               # 明文回退（无 SecretStore 时）
+    secret_ref: str = ""           # secret://orcsy/alerts/webhook
+    verify_tls: bool = True
+    timeout_seconds: int = 10
+    headers: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class AlertRuleConfig:
+    """单个告警事件的规则：开关/通道/冷却/重复提醒/过滤。"""
+
+    enabled: bool = True
+    channels: list[str] = field(default_factory=lambda: list(ALERT_CHANNELS))
+    cooldown_seconds: int = 300
+    repeat_interval_seconds: int = 0   # >0 = 未处理的状态事件按此间隔重发
+    max_repeats: int = 0               # 重复次数上限（不含首次；0 = 不重复）
+    projects: list[str] = field(default_factory=list)     # 空 = 全部项目
+    priorities: list[str] = field(default_factory=list)   # 空 = 全部优先级
+
+
+@dataclass
+class AlertConfig:
+    """外部告警总配置：默认关闭，配置并启用后才出网。"""
+
+    enabled: bool = False
+    scan_seconds: int = 30
+    max_per_minute: int = 30
+    language: str = "zh"           # v1 固定简中；预留 en
+    email: AlertEmailConfig = field(default_factory=AlertEmailConfig)
+    webhook: AlertWebhookConfig = field(default_factory=AlertWebhookConfig)
+    rules: dict[str, AlertRuleConfig] = field(default_factory=_default_alert_rules)
 
 
 @dataclass
@@ -623,6 +937,352 @@ class PermissionsConfig:
     timeout_minutes: int = 30
 
 
+OPERATION_RISKS = ("read", "test", "local_write", "commit", "merge", "deploy")
+OPERATION_DECISIONS = ("allow", "ask", "deny")
+_OPERATION_DEFAULT_RULES = {
+    "read": "allow", "test": "allow", "local_write": "allow",
+    "commit": "ask", "merge": "ask", "deploy": "deny",
+}
+
+
+@dataclass
+class OperationPolicyConfig:
+    """操作级风险策略（SEC-02）：按风险档决定 allow / ask / deny。
+
+    默认关闭；启用后 deny 规则优先于任何 allow，commit/merge 默认询问，
+    deploy 默认拒绝。策略独立于 permissions.mode（full_access 也不绕过 deny）。
+    """
+
+    enabled: bool = False
+    rules: dict[str, str] = field(default_factory=lambda: dict(_OPERATION_DEFAULT_RULES))
+    deny_patterns: list[str] = field(default_factory=list)
+
+
+@dataclass
+class TransactionalSandboxConfig:
+    """任务级事务沙盒（SEC-01 MVP）：worktree 文件回滚 + 临时服务记录。
+
+    首版只支持 worktree 模式；rollback_on 取 cancelled / execution_error /
+    security_violation。审查/CI/质量门失败默认不回滚，保留成果供返工。
+    """
+
+    enabled: bool = False
+    mode: str = "worktree"
+    rollback_on: list[str] = field(
+        default_factory=lambda: ["cancelled", "execution_error"])
+
+
+def validate_transactional_sandbox(raw: Any) -> TransactionalSandboxConfig:
+    """校验 transactional_sandbox 配置；首版只允许 worktree 模式。"""
+    if raw is None:
+        return TransactionalSandboxConfig()
+    if not isinstance(raw, dict):
+        raise ValueError("transactional_sandbox 必须是字典")
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ValueError("transactional_sandbox.enabled 必须是布尔值")
+    mode = str(raw.get("mode") or "worktree").strip().lower()
+    if mode != "worktree":
+        raise ValueError("transactional_sandbox.mode 首版只支持 worktree")
+    rollback_raw = raw.get("rollback_on", ["cancelled", "execution_error"])
+    if not isinstance(rollback_raw, list):
+        raise ValueError("transactional_sandbox.rollback_on 必须是字符串数组")
+    rollback_on: list[str] = []
+    for item in rollback_raw:
+        value = str(item or "").strip()
+        if value not in VALID_ROLLBACK_ON:
+            raise ValueError(
+                f"transactional_sandbox.rollback_on 只能是 "
+                f"{' / '.join(VALID_ROLLBACK_ON)}（当前：{value!r}）")
+        if value not in rollback_on:
+            rollback_on.append(value)
+    if len(rollback_on) > 10:
+        raise ValueError("transactional_sandbox.rollback_on 最多 10 项")
+    return TransactionalSandboxConfig(enabled=enabled, mode=mode,
+                                      rollback_on=rollback_on)
+
+
+@dataclass
+class CodeGraphConfig:
+    """代码图谱索引（CTX-01）：按任务惰性建立文件/符号/导入索引。
+
+    默认关闭；开启后 Agent 可用 code_map 工具先锁定候选文件再读取。
+    索引只读、可重建，超限截断并降级为路径索引。
+    """
+
+    enabled: bool = False
+    max_files: int = 5000
+    max_file_kb: int = 512
+
+
+def validate_code_graph(raw: Any) -> CodeGraphConfig:
+    """校验 code_graph 配置；文件数/大小上限越界加载期报错。"""
+    if raw is None:
+        return CodeGraphConfig()
+    if not isinstance(raw, dict):
+        raise ValueError("code_graph 必须是字典（enabled / max_files / max_file_kb）")
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ValueError("code_graph.enabled 必须是布尔值")
+    try:
+        max_files = int(raw.get("max_files", 5000))
+        max_kb = int(raw.get("max_file_kb", 512))
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"code_graph 上限必须是整数：{e}") from e
+    if not (100 <= max_files <= 20000):
+        raise ValueError("code_graph.max_files 应为 100~20000")
+    if not (16 <= max_kb <= 4096):
+        raise ValueError("code_graph.max_file_kb 应为 16~4096")
+    return CodeGraphConfig(enabled=enabled, max_files=max_files, max_file_kb=max_kb)
+
+
+def validate_code_graph_override(raw: Any, *, context: str) -> dict[str, Any] | None:
+    """校验项目级 code_graph 部分覆盖；空/None 返回 None。"""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError(f"{context} 必须是字典（enabled / max_files / max_file_kb）")
+    allowed = {k: raw[k] for k in ("enabled", "max_files", "max_file_kb") if k in raw}
+    if not allowed:
+        return None
+    # 用全局默认补齐后校验；只返回用户显式给出的键，保存时保持最小配置
+    merged = {"enabled": False, "max_files": 5000, "max_file_kb": 512, **allowed}
+    checked = validate_code_graph(merged)
+    out: dict[str, Any] = {}
+    if "enabled" in allowed:
+        out["enabled"] = checked.enabled
+    if "max_files" in allowed:
+        out["max_files"] = checked.max_files
+    if "max_file_kb" in allowed:
+        out["max_file_kb"] = checked.max_file_kb
+    return out or None
+
+
+def resolve_code_graph(global_cfg: CodeGraphConfig,
+                       project: ProjectConfig) -> CodeGraphConfig:
+    """全局 code_graph + 项目级部分覆盖 → 生效配置。"""
+    over = getattr(project, "code_graph", None)
+    if not over:
+        return global_cfg
+    merged = {"enabled": global_cfg.enabled,
+              "max_files": global_cfg.max_files,
+              "max_file_kb": global_cfg.max_file_kb}
+    merged.update(over)
+    return validate_code_graph(merged)
+
+
+@dataclass
+class LspConfig:
+    """LSP semantic layer (optional): multilspy + per-language servers.
+
+    Default off: language servers spawn processes and may execute project code;
+    enable only for trusted projects. ``languages`` limits which servers may be
+    started (empty = let multilspy decide by file suffix).
+    """
+
+    enabled: bool = False
+    timeout_seconds: int = 20
+    max_results: int = 100
+    languages: list[str] = field(default_factory=lambda: ["python"])
+
+
+LSP_LANGUAGES = ("python", "typescript", "javascript", "go", "rust", "java",
+                 "csharp", "cpp", "php", "ruby", "kotlin", "dart", "elixir")
+
+
+def validate_lsp(raw: Any) -> LspConfig:
+    """Validate global lsp config; keep defaults for old configs."""
+    if raw is None:
+        return LspConfig()
+    if not isinstance(raw, dict):
+        raise ValueError("lsp 必须是字典（enabled / timeout_seconds / max_results / languages）")
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ValueError("lsp.enabled 必须是布尔值")
+    try:
+        timeout = int(raw.get("timeout_seconds", 20))
+        max_results = int(raw.get("max_results", 100))
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"lsp 数值字段不合法：{e}") from e
+    if not 5 <= timeout <= 300:
+        raise ValueError("lsp.timeout_seconds 应为 5~300")
+    if not 1 <= max_results <= 500:
+        raise ValueError("lsp.max_results 应为 1~500")
+    langs_raw = raw.get("languages", ["python"])
+    if not isinstance(langs_raw, list):
+        raise ValueError("lsp.languages 必须是语言名数组")
+    languages: list[str] = []
+    for item in langs_raw:
+        lang = str(item or "").strip().lower()
+        if lang not in LSP_LANGUAGES:
+            raise ValueError(f"lsp.languages 包含不支持的语言：{lang!r}")
+        if lang not in languages:
+            languages.append(lang)
+    return LspConfig(enabled=enabled, timeout_seconds=timeout,
+                     max_results=max_results, languages=languages)
+
+
+@dataclass
+class ReplanConfig:
+    """动态重规划（ORC-01）：计划快照 + 触发条件 + 次数上限。默认关闭。"""
+
+    enabled: bool = False
+    max_replans: int = 2
+    time_multiplier: float = 2.0
+
+
+def validate_replan(raw: Any) -> ReplanConfig:
+    """校验 replan 配置；次数/倍数越界加载期报错。"""
+    if raw is None:
+        return ReplanConfig()
+    if not isinstance(raw, dict):
+        raise ValueError("replan 必须是字典（enabled / max_replans / time_multiplier）")
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ValueError("replan.enabled 必须是布尔值")
+    try:
+        max_replans = int(raw.get("max_replans", 2))
+        multiplier = float(raw.get("time_multiplier", 2.0))
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"replan 数值字段不合法：{e}") from e
+    if not 1 <= max_replans <= 10:
+        raise ValueError("replan.max_replans 应为 1~10")
+    if not 1.0 <= multiplier <= 10.0:
+        raise ValueError("replan.time_multiplier 应为 1.0~10.0")
+    return ReplanConfig(enabled=enabled, max_replans=max_replans,
+                        time_multiplier=multiplier)
+
+
+def validate_replan_override(raw: Any, *, context: str) -> dict[str, Any] | None:
+    """校验项目级 replan 部分覆盖；空/None 返回 None。"""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError(f"{context} 必须是字典（enabled / max_replans / time_multiplier）")
+    allowed = {k: raw[k] for k in ("enabled", "max_replans", "time_multiplier")
+               if k in raw}
+    if not allowed:
+        return None
+    merged = {"enabled": False, "max_replans": 2, "time_multiplier": 2.0, **allowed}
+    checked = validate_replan(merged)
+    out: dict[str, Any] = {}
+    if "enabled" in allowed:
+        out["enabled"] = checked.enabled
+    if "max_replans" in allowed:
+        out["max_replans"] = checked.max_replans
+    if "time_multiplier" in allowed:
+        out["time_multiplier"] = checked.time_multiplier
+    return out or None
+
+
+def resolve_replan(global_cfg: ReplanConfig,
+                   project: ProjectConfig) -> ReplanConfig:
+    """全局 replan + 项目级部分覆盖 → 生效配置。"""
+    over = getattr(project, "replan", None)
+    if not over:
+        return global_cfg
+    merged = {"enabled": global_cfg.enabled,
+              "max_replans": global_cfg.max_replans,
+              "time_multiplier": global_cfg.time_multiplier}
+    merged.update(over)
+    return validate_replan(merged)
+
+
+@dataclass
+class ExecSandboxConfig:
+    """最小权限执行层（SEC-03）：Agent 命令的环境净化 + 可选外壳前缀。
+
+    enabled：总开关（默认关闭）。scrub_env：移除敏感环境变量（KEY/TOKEN/
+    SECRET/PASSWORD/CREDENTIAL/AUTH），保留系统必需变量与显式 env.vars。
+    command_prefix：可选 argv 前缀（如 bwrap/firejail），用于真正的网络/文件
+    隔离；Windows 无内置隔离，未配置前缀时仅做环境净化。
+    """
+
+    enabled: bool = False
+    scrub_env: bool = True
+    env_deny_patterns: list[str] = field(default_factory=lambda: [
+        "*KEY*", "*TOKEN*", "*SECRET*", "*PASSWORD*", "*CREDENTIAL*", "*AUTH*",
+    ])
+    env_allow: list[str] = field(default_factory=list)
+    command_prefix: list[str] = field(default_factory=list)
+
+
+def validate_exec_sandbox(raw: Any) -> ExecSandboxConfig:
+    """校验 exec_sandbox 配置；非法 glob/argv 加载期报错。"""
+    if raw is None:
+        return ExecSandboxConfig()
+    if not isinstance(raw, dict):
+        raise ValueError("exec_sandbox 必须是字典（enabled / scrub_env / ...）")
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ValueError("exec_sandbox.enabled 必须是布尔值")
+    scrub = raw.get("scrub_env", True)
+    if not isinstance(scrub, bool):
+        raise ValueError("exec_sandbox.scrub_env 必须是布尔值")
+    patterns_raw = raw.get("env_deny_patterns")
+    if patterns_raw is None:
+        patterns = list(ExecSandboxConfig().env_deny_patterns)
+    elif not isinstance(patterns_raw, list):
+        raise ValueError("exec_sandbox.env_deny_patterns 必须是 glob 字符串数组")
+    else:
+        if len(patterns_raw) > 100:
+            raise ValueError("exec_sandbox.env_deny_patterns 最多 100 条")
+        patterns = []
+        for idx, item in enumerate(patterns_raw, 1):
+            pattern = str(item or "").strip()
+            if not pattern or "\x00" in pattern:
+                raise ValueError(
+                    f"exec_sandbox.env_deny_patterns[{idx}] 必须是非空 glob 字符串")
+            patterns.append(pattern)
+    allow_raw = raw.get("env_allow", [])
+    if not isinstance(allow_raw, list) or len(allow_raw) > 100:
+        raise ValueError("exec_sandbox.env_allow 必须是不超过 100 条的字符串数组")
+    allow = [str(item).strip() for item in allow_raw if str(item).strip()]
+    prefix_raw = raw.get("command_prefix", [])
+    if (not isinstance(prefix_raw, list)
+            or any(not isinstance(arg, str) or not arg.strip() or "\x00" in arg
+                   for arg in prefix_raw)):
+        raise ValueError("exec_sandbox.command_prefix 必须是非空字符串 argv 数组")
+    return ExecSandboxConfig(enabled=enabled, scrub_env=scrub,
+                             env_deny_patterns=patterns, env_allow=allow,
+                             command_prefix=[str(a) for a in prefix_raw])
+
+
+def validate_operation_policy(raw: Any) -> OperationPolicyConfig:
+    """校验 operation_policy 配置；未知风险档/决策/非法 glob 加载期报错。"""
+    if raw is None:
+        return OperationPolicyConfig()
+    if not isinstance(raw, dict):
+        raise ValueError("operation_policy 必须是字典（enabled / rules / deny_patterns）")
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ValueError("operation_policy.enabled 必须是布尔值")
+    rules = dict(_OPERATION_DEFAULT_RULES)
+    rules_raw = raw.get("rules", {})
+    if not isinstance(rules_raw, dict):
+        raise ValueError("operation_policy.rules 必须是「风险档: allow|ask|deny」字典")
+    for risk, decision in rules_raw.items():
+        key = str(risk).strip().lower()
+        if key not in OPERATION_RISKS:
+            raise ValueError(f"operation_policy.rules 含未知风险档：{risk}")
+        value = str(decision).strip().lower()
+        if value not in OPERATION_DECISIONS:
+            raise ValueError(f"operation_policy.rules.{key} 必须是 allow / ask / deny")
+        rules[key] = value
+    patterns_raw = raw.get("deny_patterns", [])
+    if not isinstance(patterns_raw, list):
+        raise ValueError("operation_policy.deny_patterns 必须是 glob 字符串数组")
+    if len(patterns_raw) > 50:
+        raise ValueError("operation_policy.deny_patterns 最多 50 条")
+    patterns: list[str] = []
+    for idx, item in enumerate(patterns_raw, 1):
+        pattern = str(item or "").strip()
+        if not pattern or "\x00" in pattern:
+            raise ValueError(f"operation_policy.deny_patterns[{idx}] 必须是非空 glob 字符串")
+        patterns.append(pattern)
+    return OperationPolicyConfig(enabled=enabled, rules=rules, deny_patterns=patterns)
+
+
 @dataclass
 class MirrorsConfig:
     """镜像源管理：用户在内置源之外追加的自定义源 + 禁用源清单。
@@ -663,6 +1323,9 @@ class ReviewConfig:
     # 返工任务（review_round>0）通过审查后 merge --squash 收敛 WIP 提交为
     # 单提交；false = 一律 --no-ff
     squash_merge: bool = True
+    # 独立安全审查轮（确定性）：AI 审查前先跑密钥扫描 + 可选依赖 CVE。
+    # 默认开启；不额外调用模型，不通过时阻断并保留成果供返工。
+    security_enabled: bool = True
 
 
 LOCAL_DEBUG_BROWSERS = ("auto", "chrome", "edge")
@@ -1365,6 +2028,202 @@ def parse_task_comments_config(raw: Any) -> TaskCommentsConfig:
     )
 
 
+# ---- 外部告警配置解析（load_config 与看板保存共用） ----
+
+def _alert_text(value: Any, context: str, *, limit: int = 500,
+                allow_newlines: bool = False) -> str:
+    text = str(value or "").strip()
+    if not allow_newlines and any(ch in text for ch in "\r\n"):
+        raise ValueError(f"{context} 不能包含换行")
+    if len(text) > limit:
+        raise ValueError(f"{context} 超过 {limit} 字符")
+    return text
+
+
+def _alert_list(value: Any, context: str, *, limit: int = 50,
+                item_limit: int = 200) -> list[str]:
+    if value is None or value == "":
+        return []
+    if isinstance(value, str):
+        items = [x.strip() for x in value.split(",")]
+    elif isinstance(value, (list, tuple)):
+        items = [str(x).strip() for x in value]
+    else:
+        raise ValueError(f"{context} 必须是列表或逗号分隔字符串")
+    out: list[str] = []
+    for item in items:
+        if not item:
+            continue
+        if len(item) > item_limit:
+            raise ValueError(f"{context} 单项超过 {item_limit} 字符")
+        if item not in out:
+            out.append(item)
+    if len(out) > limit:
+        raise ValueError(f"{context} 最多 {limit} 项")
+    return out
+
+
+def _parse_alert_rule(kind: str, raw: Any, base: AlertRuleConfig) -> AlertRuleConfig:
+    ctx = f"alerts.rules.{kind}"
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"{ctx} 必须是字典（键值对）。")
+    channels_raw = raw.get("channels", base.channels)
+    if isinstance(channels_raw, str):
+        channels_raw = [x.strip() for x in channels_raw.split(",") if x.strip()]
+    if not isinstance(channels_raw, (list, tuple)):
+        raise ValueError(f"{ctx}.channels 必须是列表")
+    channels: list[str] = []
+    for item in channels_raw:
+        name = str(item or "").strip().lower()
+        if name not in ALERT_CHANNELS:
+            raise ValueError(f"{ctx}.channels 只支持 {' / '.join(ALERT_CHANNELS)}")
+        if name not in channels:
+            channels.append(name)
+    return AlertRuleConfig(
+        enabled=_cfg_bool(raw, "enabled", base.enabled, ctx),
+        channels=channels,
+        cooldown_seconds=_cfg_int(
+            raw, "cooldown_seconds", base.cooldown_seconds, 0, 86400, ctx),
+        repeat_interval_seconds=_cfg_int(
+            raw, "repeat_interval_seconds", base.repeat_interval_seconds, 0, 86400, ctx),
+        max_repeats=_cfg_int(raw, "max_repeats", base.max_repeats, 0, 100, ctx),
+        projects=_alert_list(raw.get("projects", base.projects), f"{ctx}.projects"),
+        priorities=_alert_list(raw.get("priorities", base.priorities), f"{ctx}.priorities"),
+    )
+
+
+def _parse_alert_email(raw: Any, base: AlertEmailConfig) -> AlertEmailConfig:
+    ctx = "alerts.email"
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"{ctx} 必须是字典（键值对）。")
+    enabled = _cfg_bool(raw, "enabled", base.enabled, ctx)
+    host = _alert_text(raw.get("smtp_host", base.smtp_host), f"{ctx}.smtp_host", limit=255)
+    security = str(raw.get("security", base.security) or "ssl").strip().lower()
+    if security not in ALERT_SMTP_SECURITY:
+        raise ValueError(f"{ctx}.security 只支持 {' / '.join(ALERT_SMTP_SECURITY)}")
+    username = _alert_text(raw.get("username", base.username), f"{ctx}.username", limit=320)
+    password = str(raw.get("password", base.password) or "")
+    password_ref = str(raw.get("password_ref", base.password_ref) or "").strip()
+    from_addr = _alert_text(
+        raw.get("from", raw.get("from_addr", base.from_addr)),
+        f"{ctx}.from", limit=320)
+    to = _alert_list(raw.get("to", base.to), f"{ctx}.to", limit=20, item_limit=320)
+    for addr in to:
+        parsed = parseaddr(addr)[1]
+        if not parsed or "@" not in parsed or any(ch.isspace() for ch in parsed):
+            raise ValueError(f"{ctx}.to 含非法邮箱地址：{addr}")
+    subject_prefix = _alert_text(
+        raw.get("subject_prefix", base.subject_prefix), f"{ctx}.subject_prefix",
+        limit=40) or "[Orcsy]"
+    if enabled:
+        if not host:
+            raise ValueError(f"{ctx}.smtp_host 不能为空（启用邮件告警时必填）")
+        if not to:
+            raise ValueError(f"{ctx}.to 至少配置一个收件人（启用邮件告警时必填）")
+        if not (from_addr or username):
+            raise ValueError(f"{ctx}.from 不能为空（启用邮件告警时必填）")
+    return AlertEmailConfig(
+        enabled=enabled,
+        smtp_host=host,
+        smtp_port=_cfg_int(raw, "smtp_port", base.smtp_port, 1, 65535, ctx),
+        security=security,
+        username=username,
+        password=password,
+        password_ref=password_ref,
+        from_addr=from_addr,
+        to=to,
+        subject_prefix=subject_prefix,
+        verify_tls=_cfg_bool(raw, "verify_tls", base.verify_tls, ctx),
+        timeout_seconds=_cfg_int(
+            raw, "timeout_seconds", base.timeout_seconds, 1, 120, ctx),
+    )
+
+
+def _parse_alert_webhook(raw: Any, base: AlertWebhookConfig) -> AlertWebhookConfig:
+    ctx = "alerts.webhook"
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"{ctx} 必须是字典（键值对）。")
+    enabled = _cfg_bool(raw, "enabled", base.enabled, ctx)
+    url = _alert_text(raw.get("url", base.url), f"{ctx}.url", limit=2000)
+    if url:
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError(f"{ctx}.url 必须以 http(s):// 开头且包含主机名")
+        if any(ch.isspace() for ch in url):
+            raise ValueError(f"{ctx}.url 不能包含空白字符")
+    if enabled and not url:
+        raise ValueError(f"{ctx}.url 不能为空（启用 Webhook 告警时必填）")
+    headers_raw = raw.get("headers", base.headers)
+    if headers_raw is None:
+        headers_raw = {}
+    if not isinstance(headers_raw, dict):
+        raise ValueError(f"{ctx}.headers 必须是字典（键值对）。")
+    if len(headers_raw) > 30:
+        raise ValueError(f"{ctx}.headers 最多 30 项")
+    headers: dict[str, str] = {}
+    for key, value in headers_raw.items():
+        name = _alert_text(key, f"{ctx}.headers 的键", limit=100)
+        if not name:
+            raise ValueError(f"{ctx}.headers 的键不能为空")
+        headers[name] = _alert_text(value, f"{ctx}.headers.{name}", limit=1000)
+    return AlertWebhookConfig(
+        enabled=enabled,
+        url=url,
+        secret=str(raw.get("secret", base.secret) or ""),
+        secret_ref=str(raw.get("secret_ref", base.secret_ref) or "").strip(),
+        verify_tls=_cfg_bool(raw, "verify_tls", base.verify_tls, ctx),
+        timeout_seconds=_cfg_int(
+            raw, "timeout_seconds", base.timeout_seconds, 1, 120, ctx),
+        headers=headers,
+    )
+
+
+def parse_alerts_config(raw: Any, *, current: AlertConfig | None = None) -> AlertConfig:
+    """解析/校验 alerts 配置（load_config 与看板保存共用；缺键沿用当前值）。"""
+    base = current or AlertConfig()
+    if raw is None:
+        return base
+    if not isinstance(raw, dict):
+        raise ValueError("alerts 配置必须是字典（键值对）。")
+    language = str(raw.get("language", base.language) or "zh").strip().lower()
+    if language not in ("zh", "en"):
+        raise ValueError("alerts.language 只支持 zh / en")
+    raw_rules = raw.get("rules")
+    if raw_rules is None:
+        rules = dict(base.rules)
+    elif not isinstance(raw_rules, dict):
+        raise ValueError("alerts.rules 必须是字典（键值对）。")
+    else:
+        rules = dict(base.rules)
+        defaults = _default_alert_rules()
+        for kind in ALERT_RULE_KINDS:
+            default_rule = rules.get(kind) or defaults[kind]
+            rules[kind] = _parse_alert_rule(
+                kind, raw_rules.get(kind), default_rule)
+        # 预留/未来事件：保留配置原样，避免保存时被静默丢弃（当前无发送源）
+        for kind, rule_raw in raw_rules.items():
+            if kind in ALERT_RULE_KINDS:
+                continue
+            rules[str(kind)] = _parse_alert_rule(
+                str(kind), rule_raw, AlertRuleConfig())
+    return AlertConfig(
+        enabled=_cfg_bool(raw, "enabled", base.enabled, "alerts"),
+        scan_seconds=_cfg_int(raw, "scan_seconds", base.scan_seconds, 10, 300, "alerts"),
+        max_per_minute=_cfg_int(
+            raw, "max_per_minute", base.max_per_minute, 1, 600, "alerts"),
+        language=language,
+        email=_parse_alert_email(raw.get("email"), base.email),
+        webhook=_parse_alert_webhook(raw.get("webhook"), base.webhook),
+        rules=rules,
+    )
+
+
 @dataclass
 class AppConfig:
     llm: LLMConfig = field(default_factory=LLMConfig)
@@ -1380,7 +2239,15 @@ class AppConfig:
     commands: CommandsConfig = field(default_factory=CommandsConfig)
     env: EnvConfig = field(default_factory=EnvConfig)
     permissions: PermissionsConfig = field(default_factory=PermissionsConfig)
+    operation_policy: OperationPolicyConfig = field(default_factory=OperationPolicyConfig)
+    exec_sandbox: ExecSandboxConfig = field(default_factory=ExecSandboxConfig)
+    transactional_sandbox: TransactionalSandboxConfig = field(
+        default_factory=TransactionalSandboxConfig)
+    code_graph: CodeGraphConfig = field(default_factory=CodeGraphConfig)
+    lsp: LspConfig = field(default_factory=LspConfig)
+    replan: ReplanConfig = field(default_factory=ReplanConfig)
     notify: NotifyConfig = field(default_factory=NotifyConfig)
+    alerts: AlertConfig = field(default_factory=AlertConfig)
     masking: MaskingConfig = field(default_factory=MaskingConfig)
     mirrors: MirrorsConfig = field(default_factory=MirrorsConfig)
     review: ReviewConfig = field(default_factory=ReviewConfig)
@@ -1396,6 +2263,8 @@ class AppConfig:
     task_comments: TaskCommentsConfig = field(default_factory=TaskCommentsConfig)
     storage_targets: dict[str, StorageTargetConfig] = field(default_factory=dict)
     agent_profiles: dict[str, AgentProfileConfig] = field(default_factory=dict)
+    # 通用 Harness 注册表（M1）：名字 → 启动契约；默认空 = 全部 builtin
+    harnesses: dict[str, HarnessSpec] = field(default_factory=dict)
     projects: list[ProjectConfig] = field(default_factory=list)
     source_path: Path | None = None   # 配置文件来源（web 界面提示用户编辑位置）
 
@@ -1432,9 +2301,24 @@ def _coerce_llm(data: dict[str, Any], *, require_api_key: bool = False,
         if protocol not in ("native", "text"):
             raise ValueError(
                 f"{context}.tool_protocol 只能是 native 或 text（当前：{protocol}）。")
+        raw_retry = data.get("retry_count", LLMConfig.retry_count)
+        if isinstance(raw_retry, bool):
+            raise ValueError(f"{context}.retry_count 必须是整数")
+        retry_count = int(raw_retry)
+        if not 0 <= retry_count <= 19:
+            raise ValueError(f"{context}.retry_count 应为 0~19（0 = 不重试）")
+        raw_cooldown = data.get("retry_cooldown_seconds",
+                                LLMConfig.retry_cooldown_seconds)
+        if isinstance(raw_cooldown, bool):
+            raise ValueError(f"{context}.retry_cooldown_seconds 必须是整数")
+        retry_cooldown = int(raw_cooldown)
+        if not 0 <= retry_cooldown <= 3600:
+            raise ValueError(
+                f"{context}.retry_cooldown_seconds 应为 0~3600 秒（0 = 内置退避）")
         cfg = LLMConfig(
             provider=provider,  # type: ignore[arg-type]
             api_key=str(data.get("api_key") or ""),
+            api_key_ref=str(data.get("api_key_ref") or "").strip(),
             base_url=base_url,
             model=str(data.get("model") or LLMConfig.model),
             temperature=float(data.get("temperature", 0.2)),
@@ -1442,12 +2326,14 @@ def _coerce_llm(data: dict[str, Any], *, require_api_key: bool = False,
             max_context_tokens=int(data.get("max_context_tokens", 131072)),
             enable_thinking=bool(data.get("enable_thinking", False)),
             timeout_seconds=timeout,
+            retry_count=retry_count,
+            retry_cooldown_seconds=retry_cooldown,
             extra_body=dict(raw_extra),
             tool_protocol=protocol,  # type: ignore[arg-type]
         )
     except (TypeError, ValueError) as e:
         raise ValueError(f"{context} 配置项类型有误：{e}") from e
-    if require_api_key and not cfg.api_key:
+    if require_api_key and not cfg.api_key and not cfg.api_key_ref:
         raise ValueError(f"{context}.api_key 未配置。")
     return cfg
 
@@ -1463,6 +2349,12 @@ def resolve_llm(global_llm: LLMConfig, override: dict[str, Any] | None,
     if not override:
         return global_llm
     merged: dict[str, Any] = asdict(global_llm)
+    # 项目/预设只给 api_key_ref 时不得继承全局明文 key；只给 api_key 时
+    # 也不得把全局 ref 带进结果（显式 key 优先）。
+    if override.get("api_key_ref") and not override.get("api_key"):
+        merged["api_key"] = ""
+    if override.get("api_key") and not override.get("api_key_ref"):
+        merged["api_key_ref"] = ""
     applied = False
     for key in _LLM_FIELDS:
         value = override.get(key)
@@ -1472,7 +2364,9 @@ def resolve_llm(global_llm: LLMConfig, override: dict[str, Any] | None,
         applied = True
     if not applied:
         return global_llm  # 全空绑定等价于未绑定：保持对象同一性
-    return _coerce_llm(merged, require_api_key=False, context=context)
+    result = _coerce_llm(merged, require_api_key=False, context=context)
+    from .secret_store import resolve_llm_secret
+    return resolve_llm_secret(result)
 
 
 def normalize_llm_override(data: dict[str, Any]) -> dict[str, Any]:
@@ -1501,6 +2395,10 @@ def resolve_review_llm(global_review: ReviewConfig,
         return global_review.llm
     merged: dict[str, Any] = asdict(global_review.llm) if global_review.llm \
         else asdict(LLMConfig())
+    if override.get("api_key_ref") and not override.get("api_key"):
+        merged["api_key"] = ""
+    if override.get("api_key") and not override.get("api_key_ref"):
+        merged["api_key_ref"] = ""
     applied = False
     for key in _REVIEW_LLM_FIELDS:
         value = override.get(key)
@@ -1510,7 +2408,9 @@ def resolve_review_llm(global_review: ReviewConfig,
         applied = True
     if not applied:
         return global_review.llm
-    return _coerce_llm(merged, require_api_key=False, context=context)
+    result = _coerce_llm(merged, require_api_key=False, context=context)
+    from .secret_store import resolve_llm_secret
+    return resolve_llm_secret(result)
 
 
 def normalize_review_llm(data: dict[str, Any]) -> dict[str, Any]:
@@ -1710,6 +2610,7 @@ def validate_project_team(
     profiles: dict[str, AgentProfileConfig],
     global_llm: LLMConfig,
     context: str = "team",
+    harnesses: dict[str, HarnessSpec] | None = None,
 ) -> ProjectTeamConfig | None:
     """解析并校验项目级小组编排配置。"""
     if data is None:
@@ -1729,8 +2630,9 @@ def validate_project_team(
         max_chain = int(data.get("max_chain_steps_per_cycle", 10))
     except (TypeError, ValueError) as e:
         raise ValueError(f"{context} 数值字段有误：{e}") from e
-    if not (1 <= max_qa <= 10):
-        raise ValueError(f"{context}.max_qa_rounds 应为 1~10（当前：{max_qa}）")
+    if max_qa != -1 and not (1 <= max_qa <= 100):
+        raise ValueError(
+            f"{context}.max_qa_rounds 应为 -1（不设上限）或 1~100（当前：{max_qa}）")
     if not (1 <= max_split <= 5):
         raise ValueError(f"{context}.max_split_depth 应为 1~5（当前：{max_split}）")
     if not (1 <= max_chain <= 50):
@@ -1792,6 +2694,21 @@ def validate_project_team(
         if allow_ts_raw is not None and not isinstance(allow_ts_raw, bool):
             raise ValueError(f"{context}.members.{mid}.allow_test_scripts 必须是布尔值或 null")
 
+        m_runner = str(item.get("runner") or "").strip().lower()
+        if m_runner not in ("", "builtin", "external"):
+            raise ValueError(
+                f"{context}.members.{mid}.runner 只能是 builtin / external（当前：{m_runner}）")
+        m_harness = str(item.get("harness") or "").strip()
+        if m_runner == "external":
+            if not m_harness:
+                raise ValueError(f"{context}.members.{mid} 选择 external 时必须配置 harness")
+            if m_harness not in (harnesses or {}):
+                raise ValueError(
+                    f"{context}.members.{mid}.harness 引用了不存在的注册项：{m_harness!r}")
+        elif m_harness:
+            raise ValueError(
+                f"{context}.members.{mid}.harness 仅在 runner=external 时可用")
+
         members.append(TeamMemberConfig(
             id=mid,
             profile=prof_key,
@@ -1805,6 +2722,8 @@ def validate_project_team(
             produces_code=prod_raw,
             allow_test_scripts=allow_ts_raw,
             extra_prompt=str(item.get("extra_prompt") or "").strip(),
+            runner=m_runner,
+            harness=m_harness,
         ))
 
     if enabled and not any(m.enabled for m in members):
@@ -1881,6 +2800,11 @@ def resolve_team_member(
         or project.max_agent_turns
     )
     extra_parts = [p for p in ((prof.extra_prompt if prof else ""), member.extra_prompt) if p]
+    eff_runner = member.runner or project.runner
+    eff_harness = member.harness or project.harness
+    if eff_runner == "external" and not produces_code:
+        # 只读/验证角色（PM、默认 QA 等）不走外部编码器，避免把规划/评审交给 CLI
+        eff_runner, eff_harness = "builtin", ""
     return {
         "id": member.id,
         "role": eff_role,
@@ -1895,6 +2819,8 @@ def resolve_team_member(
         "produces_code": produces_code,
         "allow_test_scripts": bool(allow_test_scripts),
         "extra_prompt": "\n".join(extra_parts),
+        "runner": eff_runner,
+        "harness": eff_harness,
     }
 
 
@@ -1940,7 +2866,10 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
     # S1 稳定化：旧世代配置先走注册表迁移到当前世代（含 config_version 登记）
     raw = migrate_config_raw(raw, context=str(path))
 
-    llm = _coerce_llm(raw.get("llm") or {}, require_api_key=require_api_key)
+    from .secret_store import configure_secret_store, resolve_llm_secret
+    configure_secret_store(path.parent)
+    llm = resolve_llm_secret(_coerce_llm(
+        raw.get("llm") or {}, require_api_key=require_api_key))
 
     sched_raw = raw.get("scheduler") or {}
     scheduler = SchedulerConfig(
@@ -1985,18 +2914,21 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
     prices: dict[str, dict[str, float]] = {}
     prices_raw = budget_raw.get("prices") or {}
     if not isinstance(prices_raw, dict):
-        raise ValueError("budget.prices 必须是「模型名 → {prompt, completion}」字典")
+        raise ValueError("budget.prices 必须是「模型名 → {prompt, completion, cache}」字典")
     for model_name, price in prices_raw.items():
         if not isinstance(price, dict):
             raise ValueError(f"budget.prices.{model_name} 必须是字典")
         try:
             p_prompt = float(price.get("prompt", 0) or 0)
             p_completion = float(price.get("completion", 0) or 0)
+            p_cache = float(price.get("cache", p_prompt) or 0)
         except (TypeError, ValueError) as e:
             raise ValueError(f"budget.prices.{model_name} 单价必须是数字：{e}") from e
-        if not (0 <= p_prompt <= 1_000_000 and 0 <= p_completion <= 1_000_000):
+        if not (0 <= p_prompt <= 1_000_000 and 0 <= p_completion <= 1_000_000
+                and 0 <= p_cache <= 1_000_000):
             raise ValueError(f"budget.prices.{model_name} 单价超出合理范围")
-        prices[str(model_name)] = {"prompt": p_prompt, "completion": p_completion}
+        prices[str(model_name)] = {"prompt": p_prompt, "completion": p_completion,
+                                   "cache": p_cache}
     budget = BudgetConfig(
         enabled=bool(budget_raw.get("enabled", False)),
         max_tokens_per_task=b_task,
@@ -2092,11 +3024,15 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
     validate_web_security(web.host, web.auth_password, context="配置文件", api_keys=web.api_keys)
 
     upd_raw = raw.get("update") or {}
+    upd_channel = str(upd_raw.get("channel") or "latest").strip().lower()
+    if upd_channel not in ("latest", "stable"):
+        raise ValueError("update.channel 必须是 latest 或 stable")
     update = UpdateConfig(
         # 缺失/留空都回退官方源：老配置文件（没有 update 节）也享受零配置检查更新
         repo=str(upd_raw.get("repo") or DEFAULT_UPDATE_REPO).strip() or DEFAULT_UPDATE_REPO,
         token=str(upd_raw.get("token") or ""),
         auto_check=bool(upd_raw.get("auto_check", True)),
+        channel=upd_channel,
     )
 
     # 全局工具开关：加载期即校验（未知工具名/禁用 finish 立刻暴露，风格同 llm）
@@ -2137,8 +3073,9 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
     rev_llm_raw = rev_raw.get("llm")
     if rev_llm_raw is not None and not isinstance(rev_llm_raw, dict):
         raise ValueError("review.llm 必须是键值对字典或 null。")
-    rev_llm = _coerce_llm(rev_llm_raw, require_api_key=False, context="review.llm") \
-        if rev_llm_raw else None
+    rev_llm = (resolve_llm_secret(_coerce_llm(
+        rev_llm_raw, require_api_key=False, context="review.llm"))
+        if rev_llm_raw else None)
     try:
         rev_rounds = int(rev_raw.get("max_review_rounds", 2))
         rev_turns = int(rev_raw.get("max_turns", 10))
@@ -2155,6 +3092,7 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
         max_review_rounds=rev_rounds,
         allow_test_commands=bool(rev_raw.get("allow_test_commands", True)),
         squash_merge=bool(rev_raw.get("squash_merge", True)),
+        security_enabled=bool(rev_raw.get("security_enabled", True)),
     )
 
     # 子代理并发预算：厂商并发上限既不公开也无法查询，只能按 429 反馈自适应。
@@ -2238,6 +3176,13 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
         mode=validate_permission_mode(perm_raw.get("mode", "full_access")),
         timeout_minutes=perm_timeout,
     )
+    operation_policy = validate_operation_policy(raw.get("operation_policy"))
+    exec_sandbox = validate_exec_sandbox(raw.get("exec_sandbox"))
+    transactional_sandbox = validate_transactional_sandbox(
+        raw.get("transactional_sandbox"))
+    code_graph = validate_code_graph(raw.get("code_graph"))
+    lsp = validate_lsp(raw.get("lsp"))
+    replan = validate_replan(raw.get("replan"))
 
     # 任务结束提醒开关：布尔直取，缺失/非法一律回退默认（旁路功能不做强校验）
     not_raw = raw.get("notify") or {}
@@ -2247,6 +3192,8 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
         sound=bool(not_raw.get("sound", True)),
         system=bool(not_raw.get("system", True)),
     )
+    # 外部告警（邮件 / Webhook）：整节解析/校验；缺省关闭，不影响历史行为
+    alerts_cfg = parse_alerts_config(raw.get("alerts"))
 
     # 数据脱敏：发送模型厂商前本地掩除（默认开启高置信规则）；自定义正则
     # 加载期即校验（条数/长度/可编译），写错立刻暴露而不是等首个任务
@@ -2274,6 +3221,7 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
     agent_profiles = validate_agent_profiles(
         raw.get("agent_profiles"), llm, context="agent_profiles"
     )
+    harnesses = validate_harnesses(raw.get("harnesses"))
 
     projects: list[ProjectConfig] = []
     for i, item in enumerate(raw.get("projects") or []):
@@ -2349,6 +3297,33 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
                 else resolve_commands(commands, ProjectConfig(name=p_name, path=p_path)))
             if not allowed:
                 raise ValueError(f"项目 {p_name} 的合入前重测命令不允许：{reason}")
+        # 合入前 CI 门禁 / 确定性质量门：加载期校验结构、argv 与命令白名单
+        p_ci_allowed = (item.get("allowed_commands")
+                        if isinstance(item.get("allowed_commands"), list) else None)
+        p_ci = validate_project_ci(
+            item.get("ci"), context=f"项目 {p_name} 的 ci",
+            allowed_commands=(p_ci_allowed if p_ci_allowed is not None
+                              else resolve_commands(commands,
+                                                    ProjectConfig(name=p_name, path=p_path))))
+        p_quality = validate_project_quality(
+            item.get("quality_gate"), context=f"项目 {p_name} 的 quality_gate")
+        p_code_graph = validate_code_graph_override(
+            item.get("code_graph"), context=f"项目 {p_name} 的 code_graph")
+        p_replan = validate_replan_override(
+            item.get("replan"), context=f"项目 {p_name} 的 replan")
+        p_runner = str(item.get("runner") or "builtin").strip().lower()
+        if p_runner not in ("builtin", "external"):
+            raise ValueError(
+                f"项目 {p_name} 的 runner 只能是 builtin / external（当前：{p_runner}）")
+        p_harness = str(item.get("harness") or "").strip()
+        if p_runner == "external":
+            if not p_harness:
+                raise ValueError(f"项目 {p_name} 选择 external runner 时必须配置 harness")
+            if p_harness not in harnesses:
+                raise ValueError(
+                    f"项目 {p_name} 的 harness 引用了不存在的注册项：{p_harness!r}")
+        elif p_harness:
+            raise ValueError(f"项目 {p_name} 的 harness 仅在 runner=external 时可用")
         projects.append(
             ProjectConfig(
                 name=p_name,
@@ -2365,6 +3340,12 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
                 ),
                 premerge_test_enabled=premerge_enabled,
                 premerge_test_command=list(premerge_command) if premerge_command else None,
+                ci=p_ci,
+                quality_gate=p_quality,
+                code_graph=p_code_graph,
+                replan=p_replan,
+                runner=p_runner,
+                harness=p_harness,
                 llm=p_llm or None,
                 repo=p_repo or None,
                 tools=p_tools,
@@ -2390,6 +3371,7 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
                     agent_profiles,
                     llm,
                     context=f"项目 {p_name} 的 team",
+                    harnesses=harnesses,
                 ),
             )
         )
@@ -2447,6 +3429,13 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
                     egress=egress, web=web,
                     update=update, tools=tools, commands=commands, env=env,
                     permissions=permissions, notify=notify, masking=masking_cfg,
+                    alerts=alerts_cfg,
+                    operation_policy=operation_policy,
+                    exec_sandbox=exec_sandbox,
+                    transactional_sandbox=transactional_sandbox,
+                    code_graph=code_graph,
+                    lsp=lsp,
+                    replan=replan,
                     mirrors=mirrors,
                     review=review_cfg, subagent=subagent_cfg,
                     local_debug=local_debug_cfg,
@@ -2456,6 +3445,7 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
                     task_approval=parse_task_approval_config(raw.get("task_approval")),
                     task_comments=parse_task_comments_config(raw.get("task_comments")),
                     storage_targets=storage_targets, agent_profiles=agent_profiles,
+                    harnesses=harnesses,
                     projects=projects, source_path=path.resolve())
     # 厂商配额池是进程级单例：加载即生效（看板保存走 web.py 的同一入口）
     configure_limiter(cfg.subagent.max_parallel, cfg.subagent.adaptive)
@@ -2508,6 +3498,10 @@ def team_to_yaml(team: ProjectTeamConfig) -> dict:
             md["allow_test_scripts"] = m.allow_test_scripts
         if m.extra_prompt:
             md["extra_prompt"] = m.extra_prompt
+        if m.runner:
+            md["runner"] = m.runner
+        if m.harness:
+            md["harness"] = m.harness
         members.append(md)
     out: dict = {
         "enabled": team.enabled,
@@ -2523,6 +3517,81 @@ def team_to_yaml(team: ProjectTeamConfig) -> dict:
     return out
 
 
+def _llm_to_yaml(llm: LLMConfig | None) -> dict[str, Any] | None:
+    """Serialize LLM config; never write api_key when an OS secret ref exists."""
+    if llm is None:
+        return None
+    out = {
+        "provider": llm.provider,
+        "base_url": llm.base_url, "model": llm.model,
+        "temperature": llm.temperature, "max_tokens": llm.max_tokens,
+        "max_context_tokens": llm.max_context_tokens,
+        "enable_thinking": llm.enable_thinking,
+        "timeout_seconds": llm.timeout_seconds,
+        "retry_count": llm.retry_count,
+        "retry_cooldown_seconds": llm.retry_cooldown_seconds,
+        "extra_body": dict(llm.extra_body),
+        "tool_protocol": llm.tool_protocol,
+    }
+    if llm.api_key_ref:
+        out["api_key_ref"] = llm.api_key_ref
+    else:
+        out["api_key"] = llm.api_key
+    return out
+
+
+def alert_to_yaml(a: AlertConfig) -> dict[str, Any]:
+    """外部告警 → YAML 字典（写盘用；有 secret ref 时不写明文密码）。"""
+    email: dict[str, Any] = {
+        "enabled": a.email.enabled,
+        "smtp_host": a.email.smtp_host,
+        "smtp_port": a.email.smtp_port,
+        "security": a.email.security,
+        "username": a.email.username,
+        "from": a.email.from_addr,
+        "to": list(a.email.to),
+        "subject_prefix": a.email.subject_prefix,
+        "verify_tls": a.email.verify_tls,
+        "timeout_seconds": a.email.timeout_seconds,
+    }
+    if a.email.password_ref:
+        email["password_ref"] = a.email.password_ref
+    elif a.email.password:
+        email["password"] = a.email.password
+    webhook: dict[str, Any] = {
+        "enabled": a.webhook.enabled,
+        "url": a.webhook.url,
+        "verify_tls": a.webhook.verify_tls,
+        "timeout_seconds": a.webhook.timeout_seconds,
+        "headers": dict(a.webhook.headers),
+    }
+    if a.webhook.secret_ref:
+        webhook["secret_ref"] = a.webhook.secret_ref
+    elif a.webhook.secret:
+        webhook["secret"] = a.webhook.secret
+    rules = {
+        kind: {
+            "enabled": r.enabled,
+            "channels": list(r.channels),
+            "cooldown_seconds": r.cooldown_seconds,
+            "repeat_interval_seconds": r.repeat_interval_seconds,
+            "max_repeats": r.max_repeats,
+            "projects": list(r.projects),
+            "priorities": list(r.priorities),
+        }
+        for kind, r in a.rules.items()
+    }
+    return {
+        "enabled": a.enabled,
+        "scan_seconds": a.scan_seconds,
+        "max_per_minute": a.max_per_minute,
+        "language": a.language,
+        "email": email,
+        "webhook": webhook,
+        "rules": rules,
+    }
+
+
 def save_config(cfg: AppConfig) -> None:
     """把配置对象写回 config.yaml（保留注释做不到，字段顺序固定）。"""
     src = cfg.source_path
@@ -2530,17 +3599,8 @@ def save_config(cfg: AppConfig) -> None:
         raise ValueError("配置文件来源未知，无法保存")
     doc = {
         "config_version": CONFIG_VERSION,
-        "llm": {
-            "provider": cfg.llm.provider, "api_key": cfg.llm.api_key,
-            "base_url": cfg.llm.base_url, "model": cfg.llm.model,
-            "temperature": cfg.llm.temperature, "max_tokens": cfg.llm.max_tokens,
-            "max_context_tokens": cfg.llm.max_context_tokens,
-            "enable_thinking": cfg.llm.enable_thinking,
-            "timeout_seconds": cfg.llm.timeout_seconds,
-            # 扩展请求体：整体写回，漏写会在看板任意保存时静默重置回空
-            "extra_body": dict(cfg.llm.extra_body),
-            "tool_protocol": cfg.llm.tool_protocol,
-        },
+        # LLM 配置；存在 api_key_ref 时不写明文 api_key
+        "llm": _llm_to_yaml(cfg.llm),
         "scheduler": {
             "interval_seconds": cfg.scheduler.interval_seconds,
             "max_parallel_agents": cfg.scheduler.max_parallel_agents,
@@ -2603,13 +3663,52 @@ def save_config(cfg: AppConfig) -> None:
                     "disabled": list(cfg.mirrors.disabled)},
         "permissions": {"mode": cfg.permissions.mode,
                         "timeout_minutes": cfg.permissions.timeout_minutes},
+        # 操作级风险策略（SEC-02）：整体写回，漏写会在看板保存时重置为默认
+        "operation_policy": {
+            "enabled": cfg.operation_policy.enabled,
+            "rules": dict(cfg.operation_policy.rules),
+            "deny_patterns": list(cfg.operation_policy.deny_patterns),
+        },
+        # 最小权限执行层（SEC-03）：环境净化 + 可选沙箱前缀
+        "exec_sandbox": {
+            "enabled": cfg.exec_sandbox.enabled,
+            "scrub_env": cfg.exec_sandbox.scrub_env,
+            "env_deny_patterns": list(cfg.exec_sandbox.env_deny_patterns),
+            "env_allow": list(cfg.exec_sandbox.env_allow),
+            "command_prefix": list(cfg.exec_sandbox.command_prefix),
+        },
+        "transactional_sandbox": {
+            "enabled": cfg.transactional_sandbox.enabled,
+            "mode": cfg.transactional_sandbox.mode,
+            "rollback_on": list(cfg.transactional_sandbox.rollback_on),
+        },
+        "code_graph": {
+            "enabled": cfg.code_graph.enabled,
+            "max_files": cfg.code_graph.max_files,
+            "max_file_kb": cfg.code_graph.max_file_kb,
+        },
+        "lsp": {
+            "enabled": cfg.lsp.enabled,
+            "timeout_seconds": cfg.lsp.timeout_seconds,
+            "max_results": cfg.lsp.max_results,
+            "languages": list(cfg.lsp.languages),
+        },
+        "replan": {
+            "enabled": cfg.replan.enabled,
+            "max_replans": cfg.replan.max_replans,
+            "time_multiplier": cfg.replan.time_multiplier,
+        },
         # 自更新源必须一起写回：此前漏写，看板任意一次保存都会把
         # 用户填的 update.repo/token 从 config.yaml 里静默抹掉
         "update": {"repo": cfg.update.repo, "token": cfg.update.token,
-                   "auto_check": cfg.update.auto_check},
+                   "auto_check": cfg.update.auto_check,
+                   "channel": cfg.update.channel},
         # 任务结束提醒开关必须一起写回：漏写会在看板任意保存时静默
         # 重置为默认全开（同 update 节漏写的教训）
         "notify": {"sound": cfg.notify.sound, "system": cfg.notify.system},
+        # 外部告警（邮件 / Webhook）整体写回：漏写会在看板任意保存时静默
+        # 重置为默认关闭（同 update/notify 教训）
+        "alerts": alert_to_yaml(cfg.alerts),
         # 数据脱敏配置整体写回（同 update/notify 教训：漏写会被看板任意
         # 保存静默重置回默认）
         "masking": {
@@ -2621,22 +3720,12 @@ def save_config(cfg: AppConfig) -> None:
         # 静默重置（llm=None = 审查未启用默认态；同 update/notify 教训）
         "review": {
             "enabled": cfg.review.enabled,
-            "llm": ({"provider": cfg.review.llm.provider,
-                     "api_key": cfg.review.llm.api_key,
-                     "base_url": cfg.review.llm.base_url,
-                     "model": cfg.review.llm.model,
-                     "temperature": cfg.review.llm.temperature,
-                     "max_tokens": cfg.review.llm.max_tokens,
-                     "max_context_tokens": cfg.review.llm.max_context_tokens,
-                     "enable_thinking": cfg.review.llm.enable_thinking,
-                     "timeout_seconds": cfg.review.llm.timeout_seconds,
-                     "extra_body": dict(cfg.review.llm.extra_body),
-                     "tool_protocol": cfg.review.llm.tool_protocol}
-                    if cfg.review.llm else None),
+            "llm": _llm_to_yaml(cfg.review.llm),
             "max_turns": cfg.review.max_turns,
             "max_review_rounds": cfg.review.max_review_rounds,
             "allow_test_commands": cfg.review.allow_test_commands,
             "squash_merge": cfg.review.squash_merge,
+            "security_enabled": cfg.review.security_enabled,
         },
         # 子代理并发预算（漏写会被看板任意保存静默重置回默认 4/自适应开）
         "subagent": {
@@ -2718,6 +3807,10 @@ def save_config(cfg: AppConfig) -> None:
         "agent_profiles": {
             pid: profile_to_yaml(prof) for pid, prof in cfg.agent_profiles.items()
         },
+        # 通用 Harness 注册表：整体写回（漏写会在看板保存时静默清空）
+        "harnesses": {
+            name: spec.to_dict() for name, spec in cfg.harnesses.items()
+        },
         "projects": [
             {
                 "name": p.name, "path": str(p.path), "enabled": p.enabled,
@@ -2729,6 +3822,11 @@ def save_config(cfg: AppConfig) -> None:
                 **({"premerge_test_enabled": True} if p.premerge_test_enabled else {}),
                 **({"premerge_test_command": p.premerge_test_command}
                    if p.premerge_test_command else {}),
+                **({"ci": ci_to_yaml(p.ci)} if p.ci and (p.ci.enabled or p.ci.steps) else {}),
+                **({"quality_gate": quality_to_yaml(p.quality_gate)}
+                   if p.quality_gate and (p.quality_gate.enabled or p.quality_gate.exclude) else {}),
+                **({"code_graph": p.code_graph} if p.code_graph else {}),
+                **({"replan": p.replan} if p.replan else {}),
                 **({"llm": p.llm} if p.llm else {}),
                 **({"review_enabled": p.review_enabled}
                    if p.review_enabled is not None else {}),
@@ -2746,6 +3844,8 @@ def save_config(cfg: AppConfig) -> None:
                 **({"repo": p.repo} if p.repo else {}),
                 **({"tools": p.tools} if p.tools else {}),
                 **({"permission_mode": p.permission_mode} if p.permission_mode else {}),
+                **({"runner": p.runner} if p.runner != "builtin" else {}),
+                **({"harness": p.harness} if p.harness else {}),
                 **({"team": team_to_yaml(p.team)} if p.team else {}),
             }
             for p in cfg.projects
@@ -2761,6 +3861,7 @@ def save_config(cfg: AppConfig) -> None:
 __all__ = [
     "TaskStatus",
     "ProjectConfig",
+    "LspConfig",
     "LLMConfig",
     "SchedulerConfig",
     "LoggingConfig",
@@ -2790,6 +3891,13 @@ __all__ = [
     "save_config",
     "resolve_llm",
     "resolve_commands",
+    "resolve_code_graph",
+    "resolve_replan",
+    "validate_lsp",
+    "validate_code_graph",
+    "validate_code_graph_override",
+    "validate_replan",
+    "validate_replan_override",
     "resolve_permission_mode",
     "resolve_storage_target",
 ]

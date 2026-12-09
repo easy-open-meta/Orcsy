@@ -27,6 +27,7 @@ from .config import (
     LLMConfig,
     LocalDebugConfig,
     ProjectConfig,
+    ProjectQualityConfig,
     ReviewConfig,
     RiskApprovalConfig,
     TaskStatus,
@@ -35,9 +36,10 @@ from .config import (
 )
 from .git_ops import Git, GitError
 from .llm import AgentResponse, LLMClient, LLMError, finish_response
+from .transaction import TaskTransaction
 from .logging_setup import get_logger
 from .mirrors import decorate_skill_body
-from .prompts import ARCHITECTURE_FILE, NOTES_FILE, build_system_prompt
+from .prompts import ARCHITECTURE_FILE, NOTES_FILE, build_system_prompt, prompt_cache_info
 from .tools_memory import LONG_TERM_FILE
 from .skills import Skill, skill_bodies
 from .task_control import get_task_controls
@@ -56,6 +58,24 @@ from .worktree import WORKTREE_DIR, WorktreeManager, safe_wt_name  # noqa: F401
 # 只读验证型角色：报 Bug 后必须等待回归（completed 不直接归档），且无文件改动时
 # 报 completed 属正常验收而非空转（与 QA 同语义）。Phase 2 新增 ui_critic / security。
 READONLY_VERIFY_ROLES = ("qa", "ui_critic", "security")
+# 会阻断本轮验收、必须等修复后回归的 Bug 级别；minor 只登记不阻塞。
+BLOCKING_BUG_SEVERITIES = ("blocker", "major")
+
+
+def _bug_gate(role: str, action: str, bug_count: int,
+              blocking: bool) -> str:
+    """只读验证角色的收尾策略：返回 wait / done / ""（走常规分支）。
+
+    - 有 Bug 但全部是 minor：登记后直接完成，不进入无限回归循环；
+    - 有 blocker/major（或模型显式 wait_retest）：等待修复后回归；
+    - 无 Bug 的 wait_retest 仍走 wait（由后续写回逻辑提示「未创建 Bug」）。
+    """
+    verify = role in READONLY_VERIFY_ROLES
+    if bug_count and verify and not blocking and action in ("completed", "wait_retest"):
+        return "done"
+    if action == "wait_retest" or (verify and bug_count and action == "completed"):
+        return "wait"
+    return ""
 
 
 @dataclass
@@ -74,17 +94,31 @@ class TaskResult:
     turns: int = 0                 # Agent 工具循环轮数
     prompt_tokens: int = 0         # 输入 token 累计（各轮之和，含历史重发）
     completion_tokens: int = 0     # 输出 token 累计
+    cached_tokens: int = 0         # 输入中命中 Provider 前缀缓存的 token
+    cache_write_tokens: int = 0    # 写入 Provider 缓存的 token（Anthropic 等）
     # 审查门结论（合并前审查开启时非 None）；skipped = 未启用审查
     review: object | None = None
+    # 合入前 CI 门禁 / 确定性质量门 / 独立安全审查结论（未配置/未执行为 None）
+    ci: object | None = None
+    quality: object | None = None
+    security: object | None = None
     # 合入前风险评估（risk_approval 开启时非 None）与人工审批决定
     risk: object | None = None
     merge_approval: dict | None = None
+    # 事务沙盒收口结果（SEC-01；未启用/无 worktree 时为空）
+    transaction: dict = field(default_factory=dict)
+    # 完成证据（P1）：变更文件、验证命令结果、截图、CI/质量门/审查结论汇总
+    evidence: dict = field(default_factory=dict)
     # 审查阶段落下的 WIP 提交短哈希（审计可溯；未审查/无提交时为空）
     wip_commit: str = ""
+    # 本次运行台账 run_id（允许 agent 在 run 结束后补写 replan_trigger 等事件）
+    run_id: str = ""
     # 项目小组扩展结果字段
     role: str = ""
     agent_name: str = ""
     created_bugs: list[str] = field(default_factory=list)
+    # 本轮是否登记了 blocker/major Bug（决定只读验证角色是否继续等待回归）
+    blocking_bugs: bool = False
     wait_retest: bool = False
     reassigned_to: str = ""
 
@@ -107,6 +141,13 @@ class TaskExecutor:
                  approval_providers: dict[str, ApprovalProviderConfig] | None = None,
                  approvers: dict[str, dict[str, str]] | None = None,
                  risk_approval_state_dir: Path | None = None,
+                 operation_policy=None,
+                 exec_sandbox=None,
+                 transactional_sandbox=None,
+                 code_graph=None,
+                 runner: str = "builtin",
+                 harness_spec=None,
+                 harness_id: str = "",
                  *,
                  worktree_isolation: bool | None = None,
                  per_task_worktree: bool = False,
@@ -127,6 +168,15 @@ class TaskExecutor:
         self.commit_and_merge = bool(commit_and_merge)
         self.git_author = git_author or None
         self.risk_approval_cfg = risk_approval_cfg
+        self.operation_policy = operation_policy
+        self.exec_sandbox = exec_sandbox
+        self.transaction_cfg = transactional_sandbox
+        self.code_graph_cfg = code_graph
+        self._code_graph_cache_dir = (
+            Path(self.claims.state_dir) / "code_graph" if self.claims is not None else None)
+        self.runner = str(runner or "builtin").strip().lower()
+        self.harness_spec = harness_spec
+        self.harness_id = str(harness_id or "").strip()
         self.approval_providers = dict(approval_providers or {})
         self.approvers = dict(approvers or {})
         self.risk_approval_state_dir = (
@@ -212,12 +262,16 @@ class TaskExecutor:
         return self.is_git_repo
 
     def _make_approval_gate(self, task: Task):
-        """按访问权限模式构建本任务的审批门；full_access 返回 None（零开销）。
+        """按访问权限模式 + 操作风险策略构建本任务的审批门。
 
-        闭包持有 always_allowed 集合：「本任务内始终允许」批准后，同一工具
+        full_access 且操作策略关闭时返回 None（零开销）；操作策略启用时即使
+        full_access 也保留 deny/ask 判定（deny 优先于任何 allow）。
+        闭包持有 always_allowed 集合：「本任务内始终允许」批准后，同一工具/风险档
         在本任务剩余轮次不再挂起（任务边界即失效，下个任务重新询问）。
         """
-        if self.permission_mode == "full_access":
+        policy = getattr(self, "operation_policy", None)
+        policy_enabled = bool(policy and policy.enabled)
+        if self.permission_mode == "full_access" and not policy_enabled:
             return None
         mode = self.permission_mode
         timeout_minutes = max(1, int(self.permission_timeout_minutes or 30))
@@ -226,17 +280,19 @@ class TaskExecutor:
         project_name = self.project.name
         always_allowed: set[str] = set()
 
-        def gate(name: str, args: dict) -> str | None:
-            if not requires_approval(mode, name, args) or name in always_allowed:
-                return None
+        def _request(name: str, args: dict, display_mode: str,
+                     always_key: str | None = None) -> str | None:
+            """发起看板审批；返回 None=通过，str=拒绝/超时错误文本。"""
             brief = args_preview(args, limit=120)
             append_progress(task.path,
                             f"⏸ 等待审批：{name} {brief}"
                             f"（{timeout_minutes} 分钟未响应将自动拒绝）")
-            outcome = manager.request(project_name, task.id, name, args, mode, timeout_s)
+            outcome = manager.request(project_name, task.id, name, args, display_mode, timeout_s)
             if outcome.approved:
                 if outcome.always:
                     always_allowed.add(name)
+                    if always_key:
+                        always_allowed.add(always_key)
                     append_progress(task.path, f"✅ 审批通过：{name}（本任务内后续不再询问）")
                 else:
                     append_progress(task.path, f"✅ 审批通过：{name}")
@@ -249,6 +305,26 @@ class TaskExecutor:
             append_progress(task.path, f"⛔ 审批被拒绝：{name}")
             return ("错误：用户拒绝了该操作（未执行）。不要原样重试；"
                     "调整方案继续，或调用 finish（action=blocked）说明受阻原因")
+
+        def gate(name: str, args: dict) -> str | None:
+            from .operation_policy import decide_operation
+            decision, risk, reason = decide_operation(policy, name, args)
+            self._rec_event("operation_risk", tool=name, risk=risk,
+                            decision=decision, reason=reason)
+            if decision == "deny":
+                append_progress(task.path,
+                                f"⛔ 操作风险拒绝：{name}（{risk}，{reason}）")
+                return (f"错误：该操作被操作风险策略拒绝（风险档 {risk}：{reason}）。"
+                        "不要原样重试；改用低风险方式或调用 finish（action=blocked）说明原因")
+            if decision == "ask" and f"risk:{risk}" not in always_allowed:
+                denial = _request(name, args, f"operation:{risk}",
+                                  always_key=f"risk:{risk}")
+                if denial is not None:
+                    return denial
+                return None  # 操作策略已处理审批，避免权限模式重复询问
+            if not requires_approval(mode, name, args) or name in always_allowed:
+                return None
+            return _request(name, args, mode)
 
         return gate
 
@@ -265,6 +341,16 @@ class TaskExecutor:
                 if self.tools_map.get(name, True):
                     enabled.add(name)
         if len(enabled) == len(TOGGLEABLE_TOOLS):
+            enabled_all = True
+        else:
+            enabled_all = False
+        from .lsp import get_lsp_config
+        lsp_on = bool(getattr(get_lsp_config(), "enabled", False))
+        if not ((self.code_graph_cfg and getattr(self.code_graph_cfg, "enabled", False))
+                or lsp_on):
+            enabled.discard("code_map")
+            enabled_all = False
+        if enabled_all:
             return None
         return frozenset(enabled | {"finish"})  # finish 是协议工具，恒可用
 
@@ -281,6 +367,21 @@ class TaskExecutor:
         """返回本任务应使用的临时沙盒分支名。"""
         return self.worktree_mgr.task_branch(task)
 
+    def uses_isolated_worktree(self) -> bool:
+        """本任务是否真的在独立 worktree 中执行。
+
+        嵌套 Git 仓库/gitlink 会把 worktree 隔离强制关掉、只读角色也不产生
+        代码，此时 `.worktree-arranger` 可能从未创建。补审/审查必须先问这个，
+        否则会把不存在的目录当审查根（工具全部报「目录不存在」）。
+        """
+        return bool(self.is_git_repo and self.worktree_isolation and self.produces_code)
+
+    def review_work_root(self, task: Task | None = None) -> Path:
+        """审查工具的根目录：隔离模式用 worktree，工作区模式用项目主目录。"""
+        if self.uses_isolated_worktree():
+            return self._task_worktree(task)
+        return Path(self.project.path)
+
     def _stage_branch(self) -> str:
         return self.worktree_mgr.stage_branch()
 
@@ -295,6 +396,17 @@ class TaskExecutor:
         if self.max_agent_turns is not None:
             return self.max_agent_turns
         return self.project.max_agent_turns
+
+    def runner_key(self) -> str:
+        """外部 Harness 的稳定指纹片段；builtin 返回空串（保持旧指纹不变）。"""
+        if self.runner != "external" or self.harness_spec is None:
+            return ""
+        import hashlib
+        import json
+        payload = json.dumps(self.harness_spec.to_dict(), sort_keys=True,
+                             ensure_ascii=False)
+        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
+        return f"external:{self.harness_id or '?'}:{digest}"
 
     def run_task(self, task: Task, guide_content: str,
                  skills: list[Skill] | None = None) -> TaskResult:
@@ -312,7 +424,10 @@ class TaskExecutor:
         result = TaskResult(task_id=task.id, outcome="blocked",
                             role=self.team_role, agent_name=self.agent_name)
         usage: dict = {}
+        evidence: dict = {}
+        transaction_out: dict = {}
         created_bugs: list[str] = []
+        bug_severities: list[str] = []
         wt_path = self._task_worktree(task)
         branch = self._task_branch(task)
         use_worktree = self.is_git_repo and self.worktree_isolation and self.produces_code
@@ -329,6 +444,7 @@ class TaskExecutor:
                 self.project.name, task.id, role=self.team_role,
                 agent_name=self.agent_name, model=self.llm.model)
             self._run_recorder = recorder
+            result.run_id = getattr(recorder, "run_id", "") if recorder is not None else ""
         except Exception:  # noqa: BLE001 — 台账绝不能阻断任务
             self.log.warning("运行台账初始化失败（忽略）", exc_info=True)
             self._run_recorder = None
@@ -357,30 +473,43 @@ class TaskExecutor:
                 task, guide_content, skills or [], usage_out=usage,
                 stop_event=stop_event,
                 created_bugs_out=created_bugs,
+                created_bug_severities_out=bug_severities,
                 on_progress=_on_progress,
                 recorder=recorder,
-                budget_tracker=budget_tracker)
+                budget_tracker=budget_tracker,
+                evidence_out=evidence,
+                transaction_out=transaction_out)
             sub_u = usage.pop("_subagent_usage", {})
             result.turns = int(usage.get("turns", 0)) + int(sub_u.get("turns", 0))
             result.prompt_tokens = int(usage.get("prompt_tokens", 0)) + int(sub_u.get("prompt_tokens", 0))
             result.completion_tokens = int(usage.get("completion_tokens", 0)) + int(sub_u.get("completion_tokens", 0))
+            result.cached_tokens = int(usage.get("cached_tokens", 0)) + int(sub_u.get("cached_tokens", 0))
+            result.cache_write_tokens = int(usage.get("cache_write_tokens", 0)) + int(sub_u.get("cache_write_tokens", 0))
             result.summary = response.summary
             result.notes = response.notes
             result.files_changed = response.files_changed
             result.created_bugs = list(created_bugs)
+            result.blocking_bugs = any(
+                s in BLOCKING_BUG_SEVERITIES for s in bug_severities)
             result.reassigned_to = str(usage.pop("_reassigned_to", "") or "")
+            bug_gate = _bug_gate(self.team_role, response.action,
+                                 len(created_bugs), result.blocking_bugs)
 
             if result.reassigned_to:
                 # PM 调用了 reassign_task 直接转交责任角色：保持任务 open，等待下游认领
                 if use_worktree:
                     self._cleanup_worktree_changes(wt_path)
                 result.outcome = "open"
-            elif response.action == "wait_retest" or (
-                self.team_role in READONLY_VERIFY_ROLES
-                and created_bugs and response.action == "completed"
-            ):
-                # 只读验证角色（QA/ui_critic/security）新建了 Bug 任务后必须等待
-                # 前置 Bug 修复再回归，不能直接归档 done
+            elif bug_gate == "done":
+                # 只有 minor 问题：Bug 已登记，本任务直接完成，不进入等待回归循环
+                if use_worktree:
+                    self._cleanup_worktree_changes(wt_path)
+                result.outcome = "done"
+                result.review = self._skipped_review(
+                    "仅登记 minor 问题，不等待回归（Bug 任务已在队列）")
+            elif bug_gate == "wait":
+                # 只读验证角色（QA/ui_critic/security）存在 blocker/major：
+                # 等待前置 Bug 修复后再回归，不能直接归档 done
                 if use_worktree:
                     self._cleanup_worktree_changes(wt_path)
                 result.wait_retest = True
@@ -430,7 +559,7 @@ class TaskExecutor:
             result.turns = int(usage.get("turns", 0))
             result.prompt_tokens = int(usage.get("prompt_tokens", 0))
             result.completion_tokens = int(usage.get("completion_tokens", 0))
-            if use_worktree:
+            if use_worktree and not self._transaction_rollback_reason(result):
                 self._cleanup_worktree_changes(wt_path)
         except TaskStopped:
             self.log.warning("任务 %s 已被用户在看板强制停止", task.id)
@@ -440,7 +569,7 @@ class TaskExecutor:
             result.prompt_tokens = int(usage.get("prompt_tokens", 0))
             result.completion_tokens = int(usage.get("completion_tokens", 0))
             append_progress(task.path, "⏹ 已被用户在看板强制停止（可按需重新入队）")
-            if use_worktree:
+            if use_worktree and not self._transaction_rollback_reason(result):
                 self._cleanup_worktree_changes(wt_path)
         except Exception as e:  # noqa: BLE001 — 单任务失败不能拖垮调度循环
             self.log.exception("任务 %s 执行出现未预期异常", task.id)
@@ -449,8 +578,32 @@ class TaskExecutor:
             result.turns = int(usage.get("turns", 0))
             result.prompt_tokens = int(usage.get("prompt_tokens", 0))
             result.completion_tokens = int(usage.get("completion_tokens", 0))
-            if use_worktree:
+            if use_worktree and not self._transaction_rollback_reason(result):
                 self._cleanup_worktree_changes(wt_path)
+
+        # 事务沙盒收口（SEC-01 MVP）：成功/审查失败默认 commit；取消/执行异常
+        # 按配置回滚 worktree。回滚失败保留现场并标 blocked 原因供人工处理。
+        self._finalize_transaction(result, transaction_out, recorder)
+
+        # 完成证据（P1）：汇总本次运行实际发生的验证命令/截图/门禁结论，
+        # 附在完成声明旁并写入运行台账；没有证据时也明确标注，不假装已验证
+        result.evidence = {
+            "changed_files": list(result.files_changed or []),
+            "verification": list(evidence.get("verification") or []),
+            "screenshots": int(evidence.get("screenshots") or 0),
+            "ci": str(getattr(result.ci, "verdict", "") or ""),
+            "quality": str(getattr(result.quality, "verdict", "") or ""),
+            "security": str(getattr(result.security, "verdict", "") or ""),
+            "review": str(getattr(result.review, "verdict", "") or ""),
+            "harness": dict(evidence.get("harness") or {}),
+            "transaction": dict(result.transaction or {}),
+            "injection_suspected": bool(evidence.get("injection_suspected")),
+        }
+        if result.outcome == "done":
+            evidence_text = self._evidence_text(result.evidence)
+            if evidence_text:
+                result.notes = ((result.notes + "\n") if result.notes else "") \
+                    + f"[完成证据] {evidence_text}"
 
         # 任务结束后移除 worktree：改动要么已安全合入/落地，要么已放弃，避免残留未跟踪目录。
         # 审查不通过/审查失败例外：WIP 提交保留在分支上供返工续作或人工裁决，
@@ -472,7 +625,9 @@ class TaskExecutor:
             get_usage_store().record(
                 self.project.name, task.id, result.outcome, result.turns,
                 result.prompt_tokens, result.completion_tokens, self.llm.model,
-                role=self.team_role, agent_name=self.agent_name)
+                role=self.team_role, agent_name=self.agent_name,
+                cached_tokens=result.cached_tokens,
+                cache_write_tokens=result.cache_write_tokens)
         except Exception:  # noqa: BLE001 — 台账是旁路，任何异常都吞掉
             self.log.warning("用量记录失败（可忽略）", exc_info=True)
         # 任务结束提醒：完成/受阻时提示音 + 系统通知（wait_retest / cancelled 不提醒，防骚扰）
@@ -493,6 +648,8 @@ class TaskExecutor:
                     "role": self.team_role,
                     "agent_name": self.agent_name,
                 }, ensure_ascii=False, indent=2))
+                if result.evidence:
+                    recorder.event("completion_evidence", **result.evidence)
                 recorder.finish(
                     result.outcome, self._exit_reason(result),
                     tokens={"prompt_tokens": result.prompt_tokens,
@@ -500,7 +657,8 @@ class TaskExecutor:
                     commit=str(getattr(result, "commit", "") or result.wip_commit or ""),
                     review_verdict=str(getattr(result.review, "verdict", "") or ""),
                     risk_level=str(getattr(getattr(result, "risk", None), "level", "") or ""),
-                    risk_approval=str((result.merge_approval or {}).get("decision", "") or ""))
+                    risk_approval=str((result.merge_approval or {}).get("decision", "") or ""),
+                    evidence=result.evidence)
             except Exception:  # noqa: BLE001 — 台账旁路
                 self.log.warning("运行台账收尾失败（可忽略）", exc_info=True)
             finally:
@@ -514,13 +672,39 @@ class TaskExecutor:
                     on_progress=None, usage_out: dict | None = None,
                     stop_event=None,
                     created_bugs_out: list[str] | None = None,
+                    created_bug_severities_out: list[str] | None = None,
                     recorder=None,
-                    budget_tracker=None) -> AgentResponse:
+                    budget_tracker=None,
+                    evidence_out: dict | None = None,
+                    transaction_out: dict | None = None) -> AgentResponse:
         use_worktree = self.is_git_repo and self.worktree_isolation and self.produces_code
         work_root = self._task_worktree(task) if use_worktree else self.project.path
         if use_worktree:
             branch = self._prepare_worktree(task)
             self.log.debug("worktree 就绪，工作分支：%s（路径 %s）", branch, work_root)
+
+        tx = None
+        cfg_tx = self.transaction_cfg
+        if cfg_tx is not None and getattr(cfg_tx, "enabled", False):
+            if use_worktree:
+                tx = TaskTransaction.start(
+                    work_root, run_id=getattr(recorder, "run_id", "") if recorder else "",
+                    mode=getattr(cfg_tx, "mode", "worktree"))
+                if tx is not None:
+                    if transaction_out is not None:
+                        transaction_out["tx"] = tx
+                    if recorder is not None:
+                        recorder.event("transaction_start", transaction_id=tx.transaction_id,
+                                       base_commit=tx.base_commit, mode=tx.mode)
+            else:
+                append_progress(task.path, "ℹ 事务沙盒跳过（未启用每任务 worktree）")
+
+        if self.runner == "external":
+            return self._agent_loop_external(
+                task, work_root, isolated_worktree=use_worktree,
+                guide_content=guide_content,
+                stop_event=stop_event, budget_tracker=budget_tracker,
+                evidence_out=evidence_out, usage_out=usage_out)
 
         # 技能正文按任务新鲜预载：read_skill 工具直接查内存，不碰文件系统；
         # env-setup 正文动态追加「镜像源测速优选」段（有测速结果时）——模型
@@ -580,6 +764,9 @@ class TaskExecutor:
                           skills=bodies, enabled_tools=enabled,
                           approval_gate=self._make_approval_gate(task),
                           stop_event=stop_event, extra_env=self.extra_env,
+                          sandbox=self.exec_sandbox,
+                          code_graph_cfg=self.code_graph_cfg,
+                          code_graph_cache_dir=getattr(self, "_code_graph_cache_dir", None),
                           mirror_runtime=self.mirror_runtime,
                           current_task=task,
                           session_bus=session_bus,
@@ -627,6 +814,7 @@ class TaskExecutor:
                                          nested_repos=self.gitlinks)
         if self.extra_system_prompt:
             sys_prompt = sys_prompt.rstrip() + "\n\n" + self.extra_system_prompt
+        self._rec_event("prompt_cache", **prompt_cache_info(sys_prompt))
         client.reset(sys_prompt)
 
         try:
@@ -637,17 +825,29 @@ class TaskExecutor:
             # run_task_loop 内部会捕获并转换；这里兜底处理（替身/异常路径）
             resp = finish_response(sig.payload)
         finally:
+            if evidence_out is not None:
+                evidence_out.update(ctx.evidence)
             if created_bugs_out is not None and ctx.created_bugs:
                 created_bugs_out.extend(ctx.created_bugs)
+            if (created_bug_severities_out is not None
+                    and ctx.created_bug_severities):
+                created_bug_severities_out.extend(ctx.created_bug_severities)
             if usage_out is not None and ctx.reassigned_to:
                 usage_out["_reassigned_to"] = ctx.reassigned_to
             if usage_out is not None and ctx.subagent_usage:
                 usage_out["_subagent_usage"] = ctx.subagent_usage
             if session is not None:
+                if tx is not None:
+                    try:
+                        tx.note_services(session.services.active_snapshot())
+                    except Exception:  # noqa: BLE001 — 事务旁路
+                        self.log.warning("记录事务服务快照失败（忽略）", exc_info=True)
                 try:
                     session.close()
                 except Exception:
                     pass
+            # 任务级资源收尾（LSP server 子进程等）
+            ctx.close()
             # 任何结束路径（含 LLM 异常）都回收 token 计量
             if usage_out is not None:
                 usage_out.update(getattr(client, "usage", {}) or {})
@@ -658,7 +858,7 @@ class TaskExecutor:
         if (resp.action == "completed" and getattr(self, "team_enabled", False)
                 and getattr(self, "team_role", "") == "pm" and not resp.files_changed
                 and "create_tasks" not in getattr(client, "dispatched_tools", [])):
-            log.warning("任务 %s 完成声明缺证据（未拆分且无文件变更），降级 blocked", task.id)
+            self.log.warning("任务 %s 完成声明缺证据（未拆分且无文件变更），降级 blocked", task.id)
             resp.action = "blocked"
             resp.notes = (str(resp.notes or "").strip()
                           + "\n[完成声明校验] 声称完成但未创建子任务且无文件变更，"
@@ -739,14 +939,324 @@ class TaskExecutor:
         return bool(self.review_cfg.allow_test_commands) and not bool(
             getattr(task, "review_no_tests", False))
 
+    def _changed_files(self, wt_path: Path, base_branch: str | None) -> list[str]:
+        """本次任务分支相对基线的变更文件（用于确定性质量门）。"""
+        wt_git = Git(wt_path)
+        base = base_branch or self._base_branch()
+        try:
+            out = wt_git.run("diff", "--name-only", f"{base}...HEAD")
+        except GitError:
+            try:
+                out = wt_git.run("show", "--pretty=format:", "--name-only", "HEAD")
+            except GitError:
+                return []
+        return [line.strip() for line in out.splitlines() if line.strip()]
+
+    def _changed_files_workspace(self, work_root: Path) -> list[str]:
+        """工作区模式下的未提交变更文件（git status，含未跟踪、不含 ignored）。"""
+        try:
+            out = Git(work_root).run("status", "--porcelain", "--untracked-files=all")
+        except GitError:
+            return []
+        files: list[str] = []
+        for line in out.splitlines():
+            if len(line) < 4:
+                continue
+            path = line[3:].strip()
+            if " -> " in path:
+                path = path.split(" -> ", 1)[1]
+            path = path.strip().strip('"')
+            if path:
+                files.append(path)
+        return files
+
+    def _run_ci_gate(self, task: Task, work_root: Path,
+                     repo: Git | None, result: TaskResult | None = None) -> object | None:
+        """执行项目级 CI 门禁；返回 None 表示通过/未启用，否则返回合成审查结论。"""
+        ci = getattr(self.project, "ci", None)
+        if ci is None or not ci.enabled:
+            return None
+        from .ci_gate import run_ci_gate
+        from .review import VERDICT_ERROR, VERDICT_FAIL, ReviewIssue, ReviewResult
+
+        append_progress(task.path, "🧪 CI 门禁开始（lint / 类型 / 构建 / 测试）")
+        self._rec_event("ci_start", steps=[s.name for s in ci.steps])
+        started = time.monotonic()
+
+        def _on_step(step) -> None:
+            from .runlog import redact_text
+            self._rec_event("ci_step", name=step.name, verdict=step.verdict,
+                            exit_code=step.exit_code, duration_ms=step.duration_ms,
+                            error=redact_text(step.error, 500),
+                            output=redact_text((step.output or "")[-800:], 800))
+
+        ci_result = run_ci_gate(
+            ci, work_root=work_root, allowed_commands=self.allowed_commands,
+            stop_event=get_task_controls().event(self.project.name, task.id),
+            extra_env=self.extra_env, repo=repo, on_step=_on_step)
+        self._record_ci_artifact(ci_result)
+        if result is not None:
+            result.ci = ci_result
+
+        if ci_result.verdict in ("pass", "warn", "skipped"):
+            elapsed = time.monotonic() - started
+            append_progress(task.path, f"✅ {ci_result.summary}（{elapsed:.1f}s）")
+            return None
+
+        from .runlog import redact_text
+        if ci_result.verdict == "error":
+            append_progress(task.path, f"⚠ CI 门禁中止：{redact_text(ci_result.error, 300)}")
+            return ReviewResult(verdict=VERDICT_ERROR, source="ci",
+                                summary=ci_result.summary or "CI 门禁中止",
+                                error=redact_text(ci_result.error, 2000) or "CI 门禁中止")
+        failed = ci_result.failed_steps()
+        names = "、".join(s.name for s in failed)
+        append_progress(task.path, f"⛔ CI 门禁失败：{names}（详见任务正文「## CI 门禁结果」）")
+        issues = []
+        for step in failed:
+            detail = (step.error + "\n" + step.output).strip()
+            issues.append(ReviewIssue(
+                file="", severity="blocker",
+                message=f"[{step.name}] {redact_text(detail[-1200:], 1200)}".strip()))
+        return ReviewResult(verdict=VERDICT_FAIL, source="ci",
+                            summary=f"CI 门禁失败：{names}", issues=issues)
+
+    def _run_quality_gate(self, task: Task, work_root: Path, repo: Git | None,
+                          result: TaskResult | None = None,
+                          base_branch: str | None = None) -> object | None:
+        """执行确定性质量门（VAL-01）；返回 None 表示通过/未启用。
+
+        worktree 模式用「基线分支...HEAD」取变更；工作区模式（默认不自动提交）
+        改用 `git status` 取未提交变更，并以 HEAD 作为基线读取旧内容。非 git
+        项目仍跳过并记录原因。
+        """
+        cfg = getattr(self.project, "quality_gate", None)
+        if cfg is None or not cfg.enabled:
+            return None
+        from .quality_gate import run_quality_gate
+        from .review import VERDICT_ERROR, VERDICT_FAIL, ReviewIssue, ReviewResult
+
+        gate_repo = repo
+        base_ref = base_branch or self._base_branch()
+        if gate_repo is None:
+            if not self.is_git_repo:
+                append_progress(task.path, "ℹ 确定性质量门跳过（非 git 项目无提交基线）")
+                return None
+            gate_repo = Git(work_root)
+            files = self._changed_files_workspace(work_root)
+            base_ref = "HEAD"
+        else:
+            files = self._changed_files(work_root, base_branch)
+        append_progress(task.path, f"🧪 确定性质量门开始（{len(files)} 个变更文件）")
+        self._rec_event("quality_start", files=len(files))
+        quality_result = run_quality_gate(
+            cfg, work_root=work_root, changed_files=files,
+            base_ref=base_ref, repo=gate_repo,
+            stop_event=get_task_controls().event(self.project.name, task.id))
+        self._record_quality_artifact(quality_result)
+        if result is not None:
+            result.quality = quality_result
+
+        if quality_result.verdict in ("pass", "skipped"):
+            append_progress(task.path, f"✅ {quality_result.summary}")
+            return None
+
+        from .runlog import redact_text
+        if quality_result.verdict == "error":
+            append_progress(task.path, f"⚠ 质量门中止：{redact_text(quality_result.error, 300)}")
+            return ReviewResult(verdict=VERDICT_ERROR, source="quality",
+                                summary=quality_result.summary or "质量门中止",
+                                error=redact_text(quality_result.error, 2000) or "质量门中止")
+
+        blocking = quality_result.blocking_issues(cfg.fail_on)
+        append_progress(task.path,
+                        f"⛔ 质量门未通过：{quality_result.summary}"
+                        "（详见任务正文「## 质量门结果」）")
+        issues = [
+            ReviewIssue(file=i.file, line=i.line, severity=i.severity,
+                        message=f"[{i.rule}] {i.message}"
+                                + (f"（证据：{i.evidence}）" if i.evidence else ""))
+            for i in blocking
+        ]
+        return ReviewResult(verdict=VERDICT_FAIL, source="quality",
+                            summary=quality_result.summary, issues=issues)
+
+    def _run_security_audit(self, task: Task, work_root: Path, repo: Git | None,
+                           result: TaskResult | None = None,
+                           base_branch: str | None = None) -> object | None:
+        """独立安全审查轮（确定性）：默认在 AI 审查前跑密钥 + 可选 CVE。
+
+        不额外调用模型；失败时返回 ReviewResult(source=security) 阻断合入。
+        """
+        if not bool(getattr(self.review_cfg, "security_enabled", True)):
+            return None
+        from .quality_gate import run_security_audit
+        from .review import VERDICT_FAIL, ReviewIssue, ReviewResult
+
+        cfg = self.project.quality_gate or ProjectQualityConfig(
+            enabled=True, cve_mode="off")
+        if repo is not None:
+            files = self._changed_files(work_root, base_branch)
+        elif self.is_git_repo:
+            files = self._changed_files_workspace(work_root)
+        else:
+            files = []
+        if not files:
+            return None
+        append_progress(task.path, f"🛡 独立安全审查开始（{len(files)} 个变更文件）")
+        audit = run_security_audit(
+            cfg, work_root=work_root, changed_files=files, repo=repo,
+            stop_event=get_task_controls().event(self.project.name, task.id))
+        self._record_security_artifact(audit)
+        if result is not None:
+            result.security = audit
+        if audit.verdict in ("pass", "skipped"):
+            append_progress(task.path, f"✅ {audit.summary}")
+            return None
+        from .runlog import redact_text
+        if audit.verdict == "error":
+            return ReviewResult(verdict=VERDICT_FAIL, source="security",
+                                summary=audit.summary or "安全审查中止",
+                                error=redact_text(audit.error, 2000))
+        issues = [
+            ReviewIssue(file=i.file, line=i.line, severity=i.severity,
+                        message=f"[{i.rule}] {i.message}"
+                                + (f"（证据：{i.evidence}）" if i.evidence else ""))
+            for i in audit.issues
+            if i.severity in ({"blocker"} if cfg.fail_on == "blocker"
+                              else {"blocker", "major"})
+        ]
+        append_progress(task.path, f"⛔ {audit.summary}（详见任务正文「## 安全审查结果」）")
+        return ReviewResult(verdict=VERDICT_FAIL, source="security",
+                            summary=audit.summary, issues=issues)
+
+    @staticmethod
+    def _gate_summary_text(result: TaskResult | None, attr: str) -> str:
+        """门禁通过摘要（供审查提示词作为机器证据）；无则空串。"""
+        gate = getattr(result, attr, None) if result is not None else None
+        if gate is None or getattr(gate, "verdict", "") not in ("pass", "warn"):
+            return ""
+        summary = str(getattr(gate, "summary", "") or "通过")
+        issues = getattr(gate, "issues", []) or []
+        if issues:
+            summary += f"；{len(issues)} 条非阻断提示"
+        if attr == "quality":
+            # 安全证据必须显式：联网检查未执行时不能让审查 Agent 误以为已通过
+            checks = getattr(gate, "checks", None) or {}
+            labels = {"secret_scan": "密钥扫描", "dependency_cve": "依赖 CVE"}
+            states = {"pass": "通过", "fail": "失败", "not_run": "未执行",
+                      "skipped": "跳过"}
+            parts = []
+            for key in ("secret_scan", "dependency_cve"):
+                item = checks.get(key)
+                if isinstance(item, dict) and item.get("status"):
+                    parts.append(f"{labels.get(key, key)}："
+                                 f"{states.get(item['status'], item['status'])}")
+            if parts:
+                summary += "；" + "、".join(parts)
+            rules = sorted({str(getattr(i, "rule", "") or "") for i in issues
+                            if getattr(i, "rule", "")})
+            if rules:
+                summary += ("；质量门已覆盖规则：" + "、".join(rules)
+                            + "（审查请勿重复报告同类硬性问题）")
+        return summary
+
+    def _transaction_rollback_reason(self, result: TaskResult) -> str:
+        """按配置判断是否需要回滚（审查/CI/质量门失败不在默认触发集）。"""
+        cfg = self.transaction_cfg
+        if cfg is None or not getattr(cfg, "enabled", False):
+            return ""
+        rules = set(getattr(cfg, "rollback_on", []) or [])
+        if result.outcome == "cancelled" and "cancelled" in rules:
+            return "cancelled"
+        if result.llm_error and "execution_error" in rules:
+            return "execution_error"
+        if (result.block_reason == "security_violation"
+                and "security_violation" in rules):
+            return "security_violation"
+        return ""
+
+    def _finalize_transaction(self, result: TaskResult, transaction_out: dict,
+                              recorder=None) -> None:
+        tx = (transaction_out or {}).get("tx")
+        if tx is None:
+            return
+        reason = self._transaction_rollback_reason(result)
+        if reason:
+            tx_result = tx.rollback(reason)
+        else:
+            tx_result = tx.commit()
+        result.transaction = tx_result.to_dict()
+        if tx_result.status == "rollback_failed":
+            result.block_reason = "transaction_rollback_failed"
+            result.notes = ((result.notes + chr(10)) if result.notes else "") + (
+                f"[事务回滚失败] {reason}：{tx_result.error}；worktree 已保留，"
+                "请人工检查后处理")
+            self.log.error("任务 %s 事务回滚失败：%s", result.task_id, tx_result.error)
+        elif tx_result.status == "rolled_back":
+            result.notes = ((result.notes + chr(10)) if result.notes else "") + (
+                f"[事务回滚] {reason}：恢复 {tx_result.restored_files} 个文件、"
+                f"删除 {tx_result.removed_files} 个未跟踪文件、"
+                f"记录服务 {tx_result.services_stopped} 个")
+            self.log.warning("任务 %s 事务已回滚（%s）", result.task_id, reason)
+        if recorder is not None:
+            try:
+                event = ("transaction_rollback" if reason else "transaction_commit")
+                recorder.event(event, **tx_result.to_dict())
+                recorder.artifact("transaction.json",
+                                  json.dumps(tx_result.to_dict(),
+                                             ensure_ascii=False, indent=2))
+            except Exception:  # noqa: BLE001 — 台账旁路
+                self.log.warning("事务台账写入失败（忽略）", exc_info=True)
+        if result.evidence:
+            result.evidence["transaction"] = tx_result.to_dict()
+
+    @staticmethod
+    def _evidence_text(evidence: dict) -> str:
+        """把完成证据收敛成一句可读摘要（不含命令参数/凭据）。"""
+        parts: list[str] = []
+        verification = [v for v in (evidence.get("verification") or [])
+                        if isinstance(v, dict)]
+        ok = sorted({str(v.get("kind") or "") for v in verification
+                     if v.get("kind") and v.get("exit_code") == 0})
+        failed = [v for v in verification if v.get("exit_code") != 0]
+        if ok:
+            parts.append("验证通过：" + "、".join(ok))
+        if failed:
+            parts.append(f"验证失败 {len(failed)} 次")
+        shots = int(evidence.get("screenshots") or 0)
+        if shots:
+            parts.append(f"截图 {shots} 张")
+        for key, label in (("ci", "CI"), ("quality", "质量门"), ("security", "安全审查")):
+            verdict = str(evidence.get(key) or "")
+            if verdict:
+                states = {"pass": "通过", "fail": "未通过", "warn": "警告",
+                          "skipped": "跳过", "error": "异常"}
+                parts.append(f"{label} {states.get(verdict, verdict)}")
+        harness = evidence.get("harness") or {}
+        if isinstance(harness, dict) and harness.get("status"):
+            parts.append(f"外部 Harness {harness['status']}")
+        transaction = evidence.get("transaction") or {}
+        if isinstance(transaction, dict) and transaction.get("status"):
+            states = {"committed": "已提交", "rolled_back": "已回滚",
+                      "rollback_failed": "回滚失败"}
+            parts.append("事务" + states.get(transaction["status"],
+                                            transaction["status"]))
+        if evidence.get("injection_suspected"):
+            parts.append("外部内容疑似注入，已拦截高影响操作")
+        if not parts:
+            parts.append("未采集到运行/截图/门禁证据")
+        return "；".join(parts)
+
     def _run_review(self, task: Task, review_pending_path: Path | None,
                     wt_path: Path | None = None,
                     base_branch: str | None = None,
-                    work_branch: str | None = None) -> object:
+                    work_branch: str | None = None,
+                    ci_summary: str = "", quality_summary: str = "") -> object:
         """构建审查上下文并执行审查 agent（见 review.review_task）。"""
         from .review import review_task  # 局部导入避免 executor→review 循环依赖
 
-        target_wt = wt_path or self._task_worktree(task)
+        target_wt = wt_path or self.review_work_root(task)
         skills = self._load_skills_for_review()
         gate = self._make_approval_gate(task)
         try:
@@ -763,7 +1273,10 @@ class TaskExecutor:
                 allow_test_commands=self._review_allow_test_commands(task),
                 extra_env=self.extra_env,
                 run_recorder=self._rec(),
-                budget_tracker=getattr(self, "_budget_tracker", None))
+                budget_tracker=getattr(self, "_budget_tracker", None),
+                ci_summary=ci_summary, quality_summary=quality_summary,
+                sandbox=self.exec_sandbox, code_graph_cfg=self.code_graph_cfg,
+                code_graph_cache_dir=self._code_graph_cache_dir)
         finally:
             pass
 
@@ -794,7 +1307,9 @@ class TaskExecutor:
                 self.project.name, task.id, review.verdict, review.turns,
                 review.prompt_tokens, review.completion_tokens,
                 review.model, kind="review",
-                role=self.team_role, agent_name=self.agent_name)
+                role=self.team_role, agent_name=self.agent_name,
+                cached_tokens=getattr(review, "cached_tokens", 0),
+                cache_write_tokens=getattr(review, "cache_write_tokens", 0))
         except Exception:  # noqa: BLE001 — 台账是旁路
             self.log.warning("审查用量记录失败（可忽略）", exc_info=True)
 
@@ -833,7 +1348,7 @@ class TaskExecutor:
     def _task_fingerprint(self, task: Task) -> str:
         return self.claims.fingerprint(
             task, model=getattr(self.llm, "model", ""),
-            agent_key=self.team_role or "")
+            agent_key=self.team_role or "", runner=self.runner_key())
 
     def _verify_claim(self, task: Task) -> tuple[bool, str]:
         """提交/落地前二次校验：租约仍属于本次认领且任务指纹未变。
@@ -859,7 +1374,9 @@ class TaskExecutor:
         result.block_reason = "stale_lease"
         result.notes = (result.notes + "\n" if result.notes else "") + msg
         append_progress(task.path, f"⛔ {msg}")
-        return "blocked", None
+        # 保留已有审查结论（若已跑完审查）：调用方会赋给 result.review，
+        # 否则本次 blocked 的审查节/run_end verdict 会被 None 覆盖丢失。
+        return "blocked", result.review
 
     def _mark_review_resume(self, task: Task, result: TaskResult) -> None:
         """WIP 提交已落，记录续跑标记（进程被杀后启动恢复可只补审查/合并）。"""
@@ -921,6 +1438,46 @@ class TaskExecutor:
         except Exception:  # noqa: BLE001 — 台账旁路
             self.log.warning("提交事件/工件记录失败（可忽略）", exc_info=True)
 
+    def _record_gate_artifact(self, kind: str, gate: object) -> None:
+        """CI / 质量门结果入台账（ci.json / quality.json + 事件）；旁路。"""
+        rec = self._rec()
+        if rec is None or gate is None:
+            return
+        try:
+            from .runlog import redact_text
+            payload = gate.to_dict()
+            if kind == "ci":
+                for step in payload.get("steps") or []:
+                    step["output"] = redact_text((step.get("output") or "")[-4000:], 4000)
+                    step["error"] = redact_text(step.get("error") or "", 1000)
+                    step["command"] = redact_text(" ".join(step.get("command") or []), 300)
+                artifact, meta_key, event = "ci.json", "ci_verdict", "ci_verdict"
+            elif kind == "security":
+                for issue in payload.get("issues") or []:
+                    issue["message"] = redact_text(issue.get("message") or "", 1000)
+                    issue["evidence"] = redact_text(issue.get("evidence") or "", 500)
+                artifact, meta_key, event = "security.json", "security_verdict", "security_verdict"
+            else:
+                for issue in payload.get("issues") or []:
+                    issue["message"] = redact_text(issue.get("message") or "", 1000)
+                    issue["evidence"] = redact_text(issue.get("evidence") or "", 500)
+                artifact, meta_key, event = "quality.json", "quality_verdict", "quality_verdict"
+            rec.artifact(artifact, json.dumps(payload, ensure_ascii=False, indent=2))
+            rec.update_meta(**{meta_key: payload["verdict"]})
+            rec.event(event, verdict=payload["verdict"],
+                      summary=redact_text(payload.get("summary") or "", 500))
+        except Exception:  # noqa: BLE001 — 台账旁路
+            self.log.warning("%s 工件记录失败（可忽略）", kind, exc_info=True)
+
+    def _record_ci_artifact(self, ci: object) -> None:
+        self._record_gate_artifact("ci", ci)
+
+    def _record_quality_artifact(self, quality: object) -> None:
+        self._record_gate_artifact("quality", quality)
+
+    def _record_security_artifact(self, security: object) -> None:
+        self._record_gate_artifact("security", security)
+
     def _record_review_artifact(self, review: object) -> None:
         rec = self._rec()
         if rec is None or review is None:
@@ -928,11 +1485,12 @@ class TaskExecutor:
         try:
             issues = [
                 {"file": i.file, "line": i.line, "severity": i.severity,
-                 "message": i.message}
+                 "message": i.message, "pre_existing": getattr(i, "pre_existing", False)}
                 for i in getattr(review, "issues", []) or []
             ]
             payload = {
                 "verdict": getattr(review, "verdict", ""),
+                "source": getattr(review, "source", "review"),
                 "summary": getattr(review, "summary", ""),
                 "model": getattr(review, "model", ""),
                 "turns": getattr(review, "turns", 0),
@@ -957,20 +1515,35 @@ class TaskExecutor:
                                        else "stage_land"),
                         review_verdict=getattr(review, "verdict", ""))
 
-    def _workspace_diff(self) -> str:
+    def _workspace_diff(
+            self, exclude: dict[str, list[str]] | list[str] | None = None) -> str:
         """主工作区 + 嵌套 Git 仓库的合并 diff/状态（工作区模式审查与台账用）。
 
         父仓库的 `git diff` 只显示 gitlink 指针，不包含子仓库文件改动；
-        这里把每个嵌套仓库的 `status --short` 与 `git diff` 一并拼上，供审查
-        Agent 看到真实改动。未跟踪文件 `git diff HEAD` 不可见，附带内容预览
-        （限量截断防误入的大目录撑爆上下文）。异常一律降级为空片段，不影响主流程。
+        这里把每个嵌套仓库的 `status --short`、未跟踪新文件内容预览与
+        `git diff HEAD`（含已暂存改动）一并拼上，供审查 Agent / AI 生成提交
+        说明看到真实改动。子仓库已单独提交、父仓库指针待更新时，再补一段
+        子仓库提交摘要（提交标题 + numstat），避免只看到两行 Subproject commit。
+        未跟踪文件 `git diff` 不可见，附带内容预览（限量截断防大目录撑爆上下文）。
+        异常一律降级为空片段，不影响主流程。
+
+        exclude：可选，按仓库分组的「不纳入本次改动」路径（与 manual_commit 的
+        exclude 同格式）。传入时过滤 status/diff/未跟踪预览，供「AI 生成提交说明」
+        跳过人工把关页已排除的文件；审查/台账不传该参数，行为保持不变。
         """
+        excludes = self._normalize_excludes(exclude)
         parts: list[str] = []
         if self.is_git_repo:
             try:
-                parent = self.git.run("diff", "HEAD") or ""
-                untracked = self._untracked_preview()
-                block = (parent.strip() + "\n" if parent.strip() else "") + untracked
+                parent_excludes = excludes.get("", set())
+                if parent_excludes:
+                    parent = self._diff_excluding(self.git, parent_excludes)
+                else:
+                    parent = self.git.run("diff", "HEAD") or ""
+                # 未跟踪预览放在 diff 之前：分段解析（提交说明生成）时它属于
+                # 本仓库的前导信息，不会粘在最后一个文件 diff 的尾部被截断。
+                untracked = self._untracked_preview(exclude=parent_excludes)
+                block = (untracked + "\n" if untracked.strip() else "") + parent
                 if block.strip():
                     parts.append(block)
             except GitError:
@@ -980,35 +1553,172 @@ class TaskExecutor:
             if not (repo / ".git").exists():
                 continue
             try:
-                status = Git(repo).run("status", "--short") or ""
-                diff = Git(repo).run("diff") or ""
-                if status.strip() or diff.strip():
+                repo_git = Git(repo)
+                repo_key = str(rel or "").strip().replace("\\", "/").strip("/")
+                repo_excludes = excludes.get(repo_key, set())
+                if repo_excludes:
+                    status = self._status_excluding(repo_git, repo_excludes)
+                    diff = self._diff_excluding(repo_git, repo_excludes)
+                else:
+                    status = repo_git.run("status", "--short") or ""
+                    try:
+                        # 含已暂存改动：人工/工具执行过 git add 后 git diff 为空，
+                        # 只读普通 diff 会漏掉整个仓库的改动内容
+                        diff = repo_git.run("diff", "HEAD") or ""
+                    except GitError:
+                        # 空仓库（尚无 HEAD）：退回已暂存 + 未暂存两段
+                        try:
+                            staged = repo_git.run("diff", "--cached") or ""
+                        except GitError:
+                            staged = ""
+                        try:
+                            unstaged = repo_git.run("diff") or ""
+                        except GitError:
+                            unstaged = ""
+                        diff = (staged + "\n" + unstaged).strip()
+                # 父仓库的 gitlink 指针项被排除时，不再描述该子仓库的已提交摘要
+                pointer = ("" if repo_key in excludes.get("", set())
+                           else self._gitlink_commit_summary(rel))
+                untracked = self._untracked_preview(
+                    repo, max_files=30, max_chars_per_file=1200,
+                    exclude=repo_excludes)
+                if status.strip() or diff.strip() or pointer.strip() or untracked.strip():
                     parts.append(
                         f"### nested repo: {rel}\n"
                         + (status.strip() + "\n" if status.strip() else "")
+                        + pointer
+                        + (untracked + "\n" if untracked.strip() else "")
                         + diff)
             except GitError as e:
                 parts.append(f"### nested repo: {rel}\n（读取改动失败：{e}）")
         return "\n\n".join(p for p in parts if p.strip())
 
-    def _untracked_preview(self, max_files: int = 50,
-                           max_chars_per_file: int = 2000) -> str:
-        """未跟踪文件的路径 + 内容预览（git diff HEAD 看不到新文件）。
+    @staticmethod
+    def _normalize_excludes(exclude: object) -> dict[str, set[str]]:
+        """把 exclude 归一化为 {仓库: {相对路径}}；列表=仅主仓库，空值忽略。"""
+        if not exclude:
+            return {}
+        if isinstance(exclude, (list, tuple, set)):
+            raw: dict[str, object] = {"": list(exclude)}
+        elif isinstance(exclude, dict):
+            raw = dict(exclude)
+        else:
+            return {}
+        out: dict[str, set[str]] = {}
+        for key, vals in raw.items():
+            repo = str(key or "").strip().replace("\\", "/").strip("/")
+            if not isinstance(vals, (list, tuple, set)):
+                continue
+            items = {str(v).strip().strip('"') for v in vals if str(v).strip()}
+            if items:
+                out[repo] = items
+        return out
 
-        只取文本文件前 N 字符；二进制/超大文件只列路径。限量防误入的
-        node_modules 等大目录撑爆上下文。
-        """
+    @staticmethod
+    def _exclude_pathspec(excludes: set[str]) -> list[str]:
+        """把排除路径转成 git pathspec（重命名条目两端都排除）。"""
+        paths: list[str] = []
+        for raw in excludes:
+            parts = raw.split(" -> ") if " -> " in raw else [raw]
+            for p in parts:
+                p = p.strip().strip('"').replace("\\", "/").strip("/")
+                if p:
+                    paths.append(f":(exclude){p}")
+        return paths
+
+    @classmethod
+    def _diff_excluding(cls, git: Git, excludes: set[str]) -> str:
+        """按排除路径取 diff HEAD；空仓库回退到已暂存 + 未暂存。"""
+        pathspec = cls._exclude_pathspec(excludes)
         try:
-            out = self.git.run("ls-files", "--others", "--exclude-standard")
+            return git.run("diff", "HEAD", "--", ".", *pathspec) or ""
+        except GitError:
+            try:
+                staged = git.run("diff", "--cached", "--", ".", *pathspec) or ""
+            except GitError:
+                staged = ""
+            try:
+                unstaged = git.run("diff", "--", ".", *pathspec) or ""
+            except GitError:
+                unstaged = ""
+            return (staged + "\n" + unstaged).strip()
+
+    @staticmethod
+    def _status_excluding(git: Git, excludes: set[str]) -> str:
+        """status --short 的过滤版：去掉命中排除路径的条目（含目录前缀匹配）。"""
+        try:
+            entries = git.status_entries()
         except GitError:
             return ""
-        paths = [p for p in out.splitlines() if p.strip()][:max_files]
+        lines = [f"{e['xy']} {e['display']}" for e in entries
+                 if not Git.is_path_excluded(e["paths"], excludes)]
+        return "\n".join(lines)
+
+    def _gitlink_commit_summary(self, rel: str) -> str:
+        """子仓库已单独提交、父仓库指针待更新时的改动摘要。
+
+        人工把关页会把子仓库指针当一条待提交改动，但父仓库 `git diff HEAD`
+        只显示两行 Subproject commit，看不到子仓库真实内容。这里按父仓库
+        记录的旧指针..子仓库 HEAD 列出提交标题与逐文件增删行数（限量）。
+        """
+        try:
+            line = self.git.run("ls-tree", "HEAD", "--", rel)
+        except GitError:
+            return ""
+        fields = line.split()
+        if len(fields) < 3 or fields[1] != "commit":
+            return ""
+        old = fields[2]
+        child = Git(Path(self.project.path) / rel)
+        try:
+            head = (child.run("rev-parse", "--verify", "HEAD") or "").strip()
+        except GitError:
+            return ""
+        if not head or head == old:
+            return ""
+        old7, head7 = old[:7], head[:7]
+        header = (f"# nested repo committed（子仓库已提交，父仓库指针待更新）："
+                  f"{old7} -> {head7}")
+        try:
+            logs = child.run("log", "--oneline", "--no-decorate",
+                             "--max-count=20", f"{old}..{head}") or ""
+            numstat = child.run("diff", "--numstat", f"{old}..{head}") or ""
+        except GitError:
+            return header + "\n（旧指针在子仓库中不存在，无法展开提交明细）\n"
+        rows = [ln for ln in numstat.splitlines() if ln.strip()]
+        if len(rows) > 80:
+            rows = rows[:80] + [f"…（其余 {len(rows) - 80} 个变更文件省略）"]
+        body = "\n".join(x for x in (logs.strip(), "\n".join(rows)) if x.strip())
+        return header + "\n" + body + "\n"
+
+    def _untracked_preview(self, repo: Path | None = None, max_files: int = 50,
+                           max_chars_per_file: int = 2000,
+                           exclude: set[str] | None = None) -> str:
+        """未跟踪文件的路径 + 内容预览（git diff HEAD 看不到新文件）。
+
+        repo 缺省为主项目；嵌套仓库传子仓库根目录，一并覆盖子仓库新增文件
+        （git status 对未跟踪目录只报目录名，不给文件内容）。
+        exclude：可选排除路径（相对该仓库根），命中前缀/文件名的条目直接跳过。
+        只取文本文件前 N 字符；二进制/超大文件只列路径。限量防误入的
+        node_modules 等大目录撑爆上下文。内容行统一缩进两格，保证按
+        `diff --git` / `### nested repo:` 分段解析时不会误判结构。
+        """
+        root = Path(repo) if repo is not None else Path(self.project.path)
+        try:
+            out = Git(root).run("ls-files", "--others", "--exclude-standard")
+        except GitError:
+            return ""
+        candidates = [p for p in out.splitlines() if p.strip()]
+        if exclude:
+            candidates = [p for p in candidates
+                          if not Git.is_path_excluded([p], exclude)]
+        paths = candidates[:max_files]
         if not paths:
             return ""
         more = f"\n…（未跟踪文件超过 {max_files} 个，已截断）" if len(paths) >= max_files else ""
         blocks: list[str] = []
         for rel in paths:
-            path = Path(self.project.path) / rel
+            path = root / rel
             try:
                 if not path.is_file():
                     continue
@@ -1016,7 +1726,8 @@ class TaskExecutor:
                     blocks.append(f"?? {rel}（大文件，未读取内容）")
                     continue
                 head = path.read_text(encoding="utf-8", errors="replace")[:max_chars_per_file]
-                blocks.append(f"?? {rel}\n{head}")
+                indented = "\n".join("  " + ln for ln in head.splitlines())
+                blocks.append(f"?? {rel}\n{indented}")
             except OSError:
                 continue
         return "\n".join(blocks) + more
@@ -1435,11 +2146,27 @@ class TaskExecutor:
                 # 只读验证角色（QA/ui_critic/security）当轮验证通过无需改动文件时，
                 # 不应误判 blocked
                 return "done", self._skipped_review("QA 联调验证通过，无代码或脚本文件改动")
-            self.log.warning("模型报告 completed 但 worktree 无任何改动（任务 %s）", task.id)
+            # 非只读角色也可能执行只读/验证型任务（冒烟、巡检、外部命令核对）：
+            # Agent 明确报告 completed 且 files_changed 为空时，按只读任务直接完成。
+            # 若它声明了改动文件、worktree 却没有任何改动，仍判 blocked——这是
+            # 自相矛盾的假完成信号，应交给人工确认。
+            claimed_changes = [str(p).strip() for p in (response.files_changed or [])
+                               if str(p).strip()]
+            if claimed_changes:
+                self.log.warning(
+                    "模型报告 completed 并声明改动 %s，但 worktree 无实际改动（任务 %s）",
+                    claimed_changes, task.id)
+                result.notes = (result.notes + "\n" if result.notes else "") + \
+                    "注意：Agent 声明了文件改动但 worktree 无实际改动，任务按 blocked 处理"
+                self._cleanup_worktree_changes(wt_path)
+                return "blocked", None
+            self.log.info("模型报告 completed 且无文件改动，按只读/验证任务直接完成（任务 %s）",
+                          task.id)
             result.notes = (result.notes + "\n" if result.notes else "") + \
-                "注意：Agent 报告完成但未产生文件改动，任务按 blocked 处理"
+                "注意：Agent 报告完成但未产生文件改动，按只读/验证任务直接完成"
             self._cleanup_worktree_changes(wt_path)
-            return "blocked", None
+            return "done", self._skipped_review(
+                "Agent 报告完成且无文件改动，按只读/验证任务直接完成")
         result.wip_commit = wt_git.run("rev-parse", "--short", "HEAD")
         self._record_commit_artifact(task, result, wt_git, base_branch)
         self._mark_review_resume(task, result)
@@ -1449,7 +2176,21 @@ class TaskExecutor:
 
     def _run_review_gate(self, task: Task, result: TaskResult, branch: str,
                          wt_path: Path, base_branch: str, _finish_merge) -> tuple[str, object]:
-        """审查门统一执行体：跳过判断 → 补审 → pass 合入 / fail·error blocked。"""
+        """审查门统一执行体：CI → 质量门 → 跳过判断 → 补审 → 合入/blocked。"""
+        wt_git = Git(wt_path)
+        ci_review = self._run_ci_gate(task, wt_path, wt_git, result)
+        if ci_review is not None:
+            result.review = ci_review
+            return "blocked", ci_review
+        quality_review = self._run_quality_gate(task, wt_path, wt_git, result, base_branch)
+        if quality_review is not None:
+            result.review = quality_review
+            return "blocked", quality_review
+        security_review = self._run_security_audit(
+            task, wt_path, wt_git, result, base_branch)
+        if security_review is not None:
+            result.review = security_review
+            return "blocked", security_review
         active, skip_reason = self._review_active()
         if not active:
             self.log.info("审查门跳过（%s），安全合入", skip_reason)
@@ -1469,7 +2210,9 @@ class TaskExecutor:
         from .task_model import set_task_file_review_pending
         set_task_file_review_pending(task.path, True)
         review = self._run_review(task, task.path, wt_path=wt_path,
-                                  base_branch=base_branch, work_branch=branch)
+                                  base_branch=base_branch, work_branch=branch,
+                                  ci_summary=self._gate_summary_text(result, "ci"),
+                                  quality_summary=self._gate_summary_text(result, "quality"))
         result.review = review
         set_task_file_review_pending(task.path, False)
         self._record_review_usage(task, review)
@@ -1587,6 +2330,15 @@ class TaskExecutor:
 
         fail 同样走返工（agent 层分派）；Agent 的改动已在盘上，返工从现状续作。
         """
+        ci_review = self._run_ci_gate(task, Path(self.project.path), None, result)
+        if ci_review is not None:
+            result.review = ci_review
+            return "blocked", ci_review
+        quality_review = self._run_quality_gate(
+            task, Path(self.project.path), None, result)
+        if quality_review is not None:
+            result.review = quality_review
+            return "blocked", quality_review
         active, skip_reason = self._review_active()
         if not active:
             ok, reason = self._verify_claim(task)
@@ -1599,7 +2351,8 @@ class TaskExecutor:
         append_progress(task.path, "🔍 独立审查开始（合并前）")
         from .task_model import set_task_file_review_pending
         set_task_file_review_pending(task.path, True)
-        review = self._run_review_non_git(task)
+        review = self._run_review_non_git(
+            task, ci_summary=self._gate_summary_text(result, "ci"))
         result.review = review
         set_task_file_review_pending(task.path, False)
         self._record_review_usage(task, review)
@@ -1612,7 +2365,8 @@ class TaskExecutor:
             return "done", review
         return "blocked", review
 
-    def _run_review_non_git(self, task: Task):
+    def _run_review_non_git(self, task: Task, ci_summary: str = "",
+                            quality_summary: str = ""):
         """工作区模式（未开启提交合并或非 git 项目）的审查执行：根为项目目录。"""
         from .review import review_task
         skills = self._load_skills_for_review()
@@ -1625,7 +2379,10 @@ class TaskExecutor:
             approval_gate=self._make_approval_gate(task),
             max_turns=(-1 if self.review_cfg.max_turns == -1 else max(1, self.review_cfg.max_turns)),
             allow_test_commands=self._review_allow_test_commands(task),
-            extra_env=self.extra_env)
+            extra_env=self.extra_env, ci_summary=ci_summary,
+            quality_summary=quality_summary, sandbox=self.exec_sandbox,
+            code_graph_cfg=self.code_graph_cfg,
+            code_graph_cache_dir=self._code_graph_cache_dir)
 
     def _merge_and_push(self, task: Task, result: TaskResult,
                         branch: str, wt_path: Path | None = None) -> bool:
@@ -1733,6 +2490,125 @@ class TaskExecutor:
         return True
 
     # ---- 任务提示词 ----
+
+    def _agent_loop_external(self, task: Task, work_root: Path, *,
+                             isolated_worktree: bool, guide_content: str = "",
+                             stop_event=None,
+                             budget_tracker=None,
+                             evidence_out: dict | None = None,
+                             usage_out: dict | None = None) -> AgentResponse:
+        """外部 Harness 编码分支：只交付工作区改动，结果真值由 Orcsy 复核。"""
+        from .harness import preflight_harness, run_harness
+
+        spec = self.harness_spec
+        if spec is None:
+            return AgentResponse(action="blocked", summary="外部 Harness 未配置",
+                                 files_changed=[], commit_message="",
+                                 notes="项目选择 external runner 但未注入 Harness 契约")
+        review_active, _ = self._review_active()
+        reasons = preflight_harness(
+            isolated_worktree=isolated_worktree,
+            review_required=review_active,
+            review_identity_known=bool(spec.model_identity),
+            budget_enabled=budget_tracker is not None,
+            usage_reporting=spec.reports_usage,
+            harness_model=spec.model_identity,
+            review_model=getattr(self.review_llm, "model", "") if review_active else "",
+        )
+        if reasons:
+            msg = "；".join(reasons)
+            self._rec_event("harness_result", status="refused",
+                            harness=self.harness_id, reason=msg)
+            return AgentResponse(action="blocked", summary="外部 Harness 预检未通过",
+                                 files_changed=[], commit_message="", notes=msg)
+        prompt = self._build_harness_prompt(task, guide_content)
+        self._rec_event("harness_start", harness=self.harness_id,
+                        executable=spec.executable,
+                        timeout_seconds=spec.timeout_seconds)
+        result = run_harness(spec, work_root=work_root, prompt=prompt,
+                             stop_event=stop_event,
+                             require_usage=spec.reports_usage)
+        for event in result.events[:50]:
+            self._rec_event(
+                "harness_event", harness=self.harness_id,
+                event_type=str(event.get("type") or "")[:40],
+                message=str(event.get("message") or "")[:500])
+        self._rec_event("harness_result", status=result.status,
+                        harness=self.harness_id, exit_code=result.exit_code,
+                        protocol_error=result.protocol_error[:500])
+        evidence = {
+            "id": self.harness_id,
+            "status": result.status,
+            "exit_code": result.exit_code,
+            "protocol_error": result.protocol_error[:500],
+        }
+        if evidence_out is not None:
+            evidence_out["harness"] = evidence
+        if usage_out is not None and result.usage:
+            usage_out.update({
+                "turns": 1,
+                "prompt_tokens": int(result.usage.get("prompt_tokens") or 0),
+                "completion_tokens": int(result.usage.get("completion_tokens") or 0),
+            })
+        notes = [f"外部 Harness：{self.harness_id or spec.executable}（{result.status}）"]
+        if result.protocol_error:
+            notes.append(f"协议错误：{result.protocol_error}")
+        if result.diagnostics:
+            notes.append(result.diagnostics)
+        if result.status == "completed":
+            action = "completed"
+        elif result.status == "blocked":
+            action = "blocked"
+        elif result.status == "cancelled":
+            action = "cannot_do"   # run_task 将非 blocked 的失败映射为 cancelled
+        else:
+            action = "blocked"
+        return AgentResponse(
+            action=action,
+            summary=result.summary or "外部 Harness 未给出摘要",
+            files_changed=[],
+            commit_message="",
+            notes=chr(10).join(n for n in notes if n),
+        )
+
+    def _build_harness_prompt(self, task: Task, guide_content: str = "") -> str:
+        """外部 CLI 的任务提示：任务正文 + 上游摘要 + 只改工作区的约束与结果协议。"""
+        upstream = ""
+        dep_ids = getattr(task, "depends_on", None) or []
+        if dep_ids:
+            from .task_model import read_done_summaries
+            tasks_dir = (Path(task.path).parent if getattr(task, "path", None)
+                         else self.project.path / self.project.tasks_dir)
+            summaries = read_done_summaries(tasks_dir, dep_ids)
+            if summaries:
+                parts = ["## 上游前置任务交付摘要", ""]
+                for summary in summaries:
+                    who = (f"（负责角色：{summary['assignee']}）"
+                           if summary["assignee"] else "")
+                    parts.append(f"### [{summary['id']}] {summary['title']}{who}")
+                    parts.append(summary["summary"])
+                    parts.append("")
+                upstream = chr(10).join(parts) + chr(10)
+        lines = [
+            "# 当前任务", "",
+            f"- 任务 ID：{task.id}",
+            f"- 标题：{task.title}",
+            f"- 优先级：{task.priority}",
+            f"- 负责角色：{task.assignee or self.team_role or '通用'}", "",
+            "## 任务内容", "", task.description, "",
+            upstream,
+            ("## 项目指引" + chr(10) + chr(10)
+             + guide_content.strip()[:8000] + chr(10)
+             if guide_content.strip() else ""),
+            "## 执行约束", "",
+            "- 当前工作目录是 Orcsy 为本次任务准备的独立 git worktree；只修改该目录下的项目文件。",
+            "- 不要执行 git commit / git push / 切换分支；不要修改任务文件或 Orcsy 元数据。",
+            "- 尽量运行相关测试或构建验证；无法运行时在结果摘要中说明。",
+            "- 结束时向 stdout 输出恰好一行 JSON 终结事件："
+            '{"type":"result","status":"completed|blocked|error","summary":"<简短结论>"}；'
+            '进度事件可选：{"type":"progress","message":"..."}。',
+        ]
+        return chr(10).join(lines)
 
     def _build_task_prompt(self, task: Task,
                            enabled: frozenset[str] | None = None) -> str:

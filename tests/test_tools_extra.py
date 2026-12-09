@@ -173,6 +173,13 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path == "/page":
             body = ("<html><head><title>t</title><style>b{}</style></head><body>"
                     "<h1>标题</h1><script>evil()</script><p>正文段落 内容</p>"
+                    "<div hidden>HIDDEN_ATTR</div>"
+                    "<div aria-hidden=\"true\">HIDDEN_ARIA</div>"
+                    "<div style=\"display: none\">HIDDEN_DISPLAY</div>"
+                    "<div style=\"visibility: hidden\">HIDDEN_VIS</div>"
+                    "<input type=\"hidden\" value=\"HIDDEN_INPUT\">"
+                    "<iframe>HIDDEN_IFRAME</iframe>"
+                    "<p>HIDDEN 之后的正文仍在</p>"
                     "</body></html>").encode()
             ctype = "text/html; charset=utf-8"
         elif self.path == "/raw.txt":
@@ -220,6 +227,11 @@ def check_web_fetch() -> None:
         out = _fetch(f"http://127.0.0.1:{port}/page")
         assert "正文段落 内容" in out and "标题" in out, out
         assert "evil()" not in out and "b{}" not in out, "script/style 应被剥离"
+        assert "不可信数据" in out, "web_fetch 输出应带外部内容安全声明"
+        for hidden in ("HIDDEN_ATTR", "HIDDEN_ARIA", "HIDDEN_DISPLAY",
+                       "HIDDEN_VIS", "HIDDEN_INPUT", "HIDDEN_IFRAME"):
+            assert hidden not in out, f"不可见内容 {hidden} 应被剥离"
+        assert "HIDDEN 之后的正文仍在" in out, "隐藏元素之后的正文不应被吞掉"
         assert out.startswith("[HTTP 200"), out
         out = _fetch(f"http://127.0.0.1:{port}/raw.txt")
         assert "plain text body" in out, out
@@ -345,6 +357,28 @@ def check_persist_path_dirs() -> None:
     print("ok: persist_path_dirs（去重/只增不删/类型保留/幂等/失败不抛）")
 
 
+def check_terminal_output_guard() -> None:
+    from orcsy.tools_cmd import _clean_terminal_output, _format_command_output
+    raw = "\x1b[31mred\x1b[0m\r\nline\x00\ufeff"
+    cleaned = _clean_terminal_output(raw)
+    assert "\x1b" not in cleaned and "\x00" not in cleaned
+    assert "\ufeff" not in cleaned and "\r" not in cleaned
+    assert "red\nline" in cleaned
+    formatted = _format_command_output(0, "\x1b[32mOK\x1b[0m\r\n", "")
+    assert "退出码 0" in formatted and "\x1b" not in formatted
+    root = make_root()
+    try:
+        ctx = ToolContext(root=root)
+        out = T.tool_run_command(ctx, {
+            "command": ["python", "-c", "print(1)", "&&", "echo", "x"],
+            "timeout_seconds": 5,
+        })
+        assert "shell 运算符" in out and "shell=False" in out, out
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    print("ok: 终端控制字符清理 + shell 运算符误用拦截")
+
+
 def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):  # GBK 控制台打不出 ✅ 等字符
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -354,6 +388,7 @@ def main() -> int:
     check_find_files()
     check_ssrf_guard()
     check_web_fetch()
+    check_terminal_output_guard()
     check_scan_tool_env()
     check_persist_path_dirs()
     print("\n新工具实现级测试全部通过 ✅")

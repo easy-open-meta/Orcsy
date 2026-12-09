@@ -2,9 +2,9 @@
 // 项目页：只显示全部受管项目；页码分页懒加载（每页渲染少数卡片，翻页才渲染）。
 // 卡片交互（启停/任务列表/拖拽/批量操作/归档查看）与看板页同款，此处不重复
 // 看板顶部的调度状态条与运行日志。
-import { NButton, NCard, NCheckbox, NEmpty, NInput, NPagination, NSelect, NSwitch, NTag } from 'naive-ui'
+import { NButton, NCard, NCheckbox, NEmpty, NInput, NModal, NPagination, NSelect, NSwitch, NTag } from 'naive-ui'
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
-import { api, type ProjectT, type TaskT } from '../api'
+import { api, type ProjectT, type ReplanHistoryT, type TaskT } from '../api'
 import DagView from '../components/DagView.vue'
 import ProjectChat from '../components/ProjectChat.vue'
 import { openCommitDlg, openGroupChat, openGuide, openProjectEdit, openTaskNew, openTaskView, refresh, store, ui } from '../store'
@@ -16,11 +16,24 @@ const PAGE_SIZE = 6
 const page = shallowRef(1)
 const projects = computed<ProjectT[]>(() => store.state?.projects ?? [])
 const total = computed(() => projects.value.length)
-const pageCount = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
+
+// ---- 项目搜索：按名称/路径过滤，多项目时快速定位 ----
+const kw = shallowRef('')
+const filteredProjects = computed<ProjectT[]>(() => {
+  const q = kw.value.trim().toLowerCase()
+  if (!q) return projects.value
+  return projects.value.filter(p =>
+    p.name.toLowerCase().includes(q) || (p.path || '').toLowerCase().includes(q))
+})
+const matched = computed(() => filteredProjects.value.length)
+// 搜索词变化时回到第一页，避免停在过滤后的空页
+watch(kw, () => { page.value = 1 })
+
+const pageCount = computed(() => Math.max(1, Math.ceil(matched.value / PAGE_SIZE)))
 // 数据变少（移除项目）时收敛到合法页码，避免停在空页
 const safePage = computed(() => Math.min(page.value, pageCount.value))
 const pagedProjects = computed(() =>
-  projects.value.slice((safePage.value - 1) * PAGE_SIZE, safePage.value * PAGE_SIZE))
+  filteredProjects.value.slice((safePage.value - 1) * PAGE_SIZE, safePage.value * PAGE_SIZE))
 function onPageChange(pg: number): void {
   page.value = pg
 }
@@ -44,8 +57,8 @@ function setViewMode(mode: 'cards' | 'chat'): void {
 function selectChat(name: string): void {
   chatProject.value = name
 }
-// 选中群组被移除时回退到第一个
-watch(projects, (list) => {
+// 选中群组被移除（或搜索后不在结果里）时回退到第一个可见项目
+watch(filteredProjects, (list) => {
   if (chatProject.value && !list.some(p => p.name === chatProject.value)) {
     chatProject.value = list[0]?.name || ''
   }
@@ -158,6 +171,26 @@ function toggleDag(p: { name: string }): void {
 }
 function isDagOpen(p: { name: string }): boolean {
   return !!dagOpen.value[p.name]
+}
+
+// ---- 重规划历史（ORC-01）：计划快照与触发记录只读弹窗 ----
+const replanOpen = shallowRef(false)
+const replanProject = shallowRef('')
+const replanPlans = shallowRef<ReplanHistoryT[]>([])
+const replanLoading = shallowRef(false)
+async function openReplanHistory(p: ProjectT): Promise<void> {
+  replanProject.value = p.name
+  replanOpen.value = true
+  replanLoading.value = true
+  try {
+    const r = await api.replanHistory(p.name)
+    replanPlans.value = r.plans || []
+  } catch (e) {
+    window.$message?.((e as Error).message, 'error')
+    replanPlans.value = []
+  } finally {
+    replanLoading.value = false
+  }
 }
 const taskListOpen = reactive<Record<string, boolean>>({})
 function isTaskListOpen(p: ProjectT): boolean {
@@ -398,7 +431,12 @@ async function quickAdd(p: ProjectT): Promise<void> {
 <template>
   <div class="projpage">
     <div class="head" v-if="store.state">
-      <span class="hint">{{ tFmt('共 {p0} 个受管项目 · 每页 {p1} 个，翻页按需渲染', { p0: total, p1: PAGE_SIZE }) }}</span>
+      <span v-if="!kw.trim()" class="hint">{{ tFmt('共 {p0} 个受管项目 · 每页 {p1} 个，翻页按需渲染', { p0: total, p1: PAGE_SIZE }) }}</span>
+      <span v-else class="hint">{{ tFmt('匹配 {p0} / {p1} 个项目', { p0: matched, p1: total }) }}</span>
+      <NInput v-model:value="kw" class="proj-search" size="small" clearable
+              :placeholder="it('搜索项目名称或路径')">
+        <template #prefix><i class="ms sm">search</i></template>
+      </NInput>
       <div class="viewmode">
         <NButton size="tiny" :type="viewMode === 'cards' ? 'primary' : 'default'" @click="setViewMode('cards')">
           <i class="ms sm">grid_view</i> {{ it('卡片') }}
@@ -410,6 +448,9 @@ async function quickAdd(p: ProjectT): Promise<void> {
     </div>
     <div v-if="store.state && !total" class="empty">
       <NEmpty :description="it('还没有项目，点右上「＋ 新建项目」添加')" />
+    </div>
+    <div v-else-if="store.state && viewMode === 'cards' && !matched" class="empty">
+      <NEmpty :description="tFmt('没有匹配「{p0}」的项目', { p0: kw.trim() })" />
     </div>
 
     <template v-if="viewMode === 'cards'">
@@ -631,6 +672,12 @@ async function quickAdd(p: ProjectT): Promise<void> {
           <DagView :tasks="p.tasks" @open="(id: string) => openTaskView(p.name, id)" />
         </template>
 
+        <button type="button" class="tasklist-toggle" @click="openReplanHistory(p)">
+          <i class="ms sm">history</i>
+          <span class="tasklist-title">{{ it('重规划历史') }}</span>
+          <span class="tasklist-hint">{{ it('查看') }}</span>
+        </button>
+
         <details v-if="p.archived.length" class="arch">
           <summary>
             <span class="arch-title">{{ it('已归档') }}</span>
@@ -659,7 +706,7 @@ async function quickAdd(p: ProjectT): Promise<void> {
     <template v-else>
       <div class="chatlayout">
         <aside class="chatside">
-          <button v-for="p in projects" :key="p.name" type="button" class="chatgroup"
+          <button v-for="p in filteredProjects" :key="p.name" type="button" class="chatgroup"
                   :class="{ active: p.name === chatProject }" @click="selectChat(p.name)">
             <span class="cg-head">
               <i class="ms sm">chat</i>
@@ -668,6 +715,9 @@ async function quickAdd(p: ProjectT): Promise<void> {
             </span>
             <span class="cg-preview">{{ p.chat?.last_body || it('暂无消息') }}</span>
           </button>
+          <div v-if="!filteredProjects.length && kw.trim()" class="chatside-empty">
+            {{ it('没有匹配的项目') }}
+          </div>
         </aside>
         <main class="chatmain">
           <ProjectChat v-if="chatProject" :project="chatProject" />
@@ -675,12 +725,49 @@ async function quickAdd(p: ProjectT): Promise<void> {
         </main>
       </div>
     </template>
+
+    <NModal v-model:show="replanOpen" preset="card" style="max-width: 820px"
+            :title="`${it('重规划历史')} · ${replanProject}`">
+      <div v-if="replanLoading" class="hint">{{ it('加载中') }}…</div>
+      <NEmpty v-else-if="!replanPlans.length" :description="it('暂无重规划记录')" />
+      <div v-else class="replan-list">
+        <div v-for="plan in replanPlans" :key="plan.parent_id" class="replan-plan">
+          <div class="replan-head">
+            <strong>{{ plan.parent_id }}</strong>
+            <span class="hint">{{ plan.created_at }}</span>
+          </div>
+          <div class="hint">
+            {{ it('规划任务数') }} {{ plan.tasks }} · {{ it('规划失败数') }} {{ plan.failures }}
+            · {{ it('重规划次数') }} {{ plan.replan_count }}
+          </div>
+          <details v-if="plan.history.length">
+            <summary>{{ it('触发记录') }}（{{ plan.history.length }}）</summary>
+            <div v-for="(h, i) in plan.history" :key="i" class="replan-hit">
+              {{ h.at }} · {{ h.trigger }}
+              <template v-if="h.replan_task"> · {{ h.replan_task }}</template>
+              <template v-if="h.result"> · {{ h.result }}</template>
+            </div>
+          </details>
+          <details>
+            <summary>{{ it('计划任务') }}（{{ plan.task_list.length }}）</summary>
+            <div v-for="t in plan.task_list" :key="t.id" class="replan-hit">
+              {{ t.id }} · {{ t.assignee || '-' }} · {{ t.title }}
+            </div>
+          </details>
+        </div>
+      </div>
+    </NModal>
   </div>
 </template>
 
 <style scoped>
 .projpage { padding: 0 20px; overflow-x: clip; }
-.head { margin-bottom: 12px; display: flex; align-items: center; gap: 12px; }
+.head { margin-bottom: 12px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+/* 项目搜索：固定在顶部工具行，窄屏独占一行 */
+.proj-search { width: 260px; flex: none; }
+@media (max-width: 768px) {
+  .proj-search { width: 100%; order: 10; }
+}
 .viewmode { display: flex; gap: 6px; margin-left: auto; }
 .hint { font-size: 12px; color: var(--faint); }
 .empty { color: var(--faint); font-size: 13px; text-align: center; padding: 40px 0; }
@@ -722,6 +809,7 @@ async function quickAdd(p: ProjectT): Promise<void> {
 .chatgroup { display: flex; flex-direction: column; gap: 3px; width: 100%; border: 0; background: none; padding: 8px 10px; border-radius: 8px; cursor: pointer; text-align: left; color: var(--text); }
 .chatgroup:hover { background: rgba(91, 140, 255, 0.08); }
 .chatgroup.active { background: rgba(91, 140, 255, 0.14); }
+.chatside-empty { padding: 12px 10px; font-size: 12px; color: var(--faint); text-align: center; }
 .cg-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .cg-head .ms { flex: none; color: var(--faint); }
 .cg-name { flex: 1; font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -791,4 +879,10 @@ async function quickAdd(p: ProjectT): Promise<void> {
 .arch[open] > summary .arch-hint::after { content: '收起'; }
 .arch > .task { margin-top: 8px; }
 .pager { display: flex; justify-content: center; margin-top: 18px; }
+.replan-list { display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow: auto; }
+.replan-plan { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.replan-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.replan-hit { font-size: 12px; color: var(--dim); padding: 2px 0 2px 10px; word-break: break-word; }
+.replan-plan details { margin-top: 6px; font-size: 12.5px; }
+.replan-plan summary { cursor: pointer; color: var(--dim); }
 </style>

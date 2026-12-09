@@ -8,6 +8,8 @@
   uv run python build/release.py                       # 读配置 update.repo / token
   uv run python build/release.py --repo https://gitee.com/xxx/orcsy --token <令牌>
   uv run python build/release.py --notes-file 发布说明.md
+  uv run python build/release.py --channel stable       # 发布并把通道标记写入说明
+  uv run python build/release.py --promote              # 把已有 Release 标记为 stable（不重传）
   uv run python build/release.py --dry-run              # 只打印将要发布的清单
 
 token 优先级：--token > 环境变量 GITEE_TOKEN > 配置 update.token。
@@ -39,6 +41,9 @@ from build.verify_release import ArtifactError, verify_checksums  # noqa: E402
 
 class ReleaseError(Exception):
     """发布失败的领域错误（中文可行动文案）。"""
+
+
+STABLE_MARKER = "发布通道：stable"
 
 
 def _load_build_module():
@@ -200,6 +205,31 @@ def create_or_get_release(repo_url: str, tag: str, name: str, body: str,
            if got.status_code != 200 else ""))
 
 
+def promote_release(repo_url: str, tag: str, token: str,
+                    api_base: str | None = None) -> dict:
+    """把已发布 Release 标记为 stable（只改说明，不重新构建/上传附件）。"""
+    info, headers = _http(repo_url, api_base)
+    base = (api_base or info["origin"]).rstrip("/")
+    get_url = f"{base}/api/v1/repos/{info['owner']}/{info['repo']}/releases/tags/{tag}"
+    got = _get(get_url, params={"access_token": token}, timeout=60,
+               headers=headers, trust_env=_trust_env(get_url))
+    if got.status_code != 200:
+        raise ReleaseError(
+            f"取回 Release {tag} 失败：HTTP {got.status_code} {got.text[:200]}")
+    data = got.json()
+    body = str(data.get("body") or "")
+    if STABLE_MARKER not in body:
+        body = (body.rstrip() + "\n\n" + STABLE_MARKER).strip()
+        url = f"{base}/api/v1/repos/{info['owner']}/{info['repo']}/releases/{data['id']}"
+        resp = httpx.patch(url, timeout=60, headers=headers,
+                           trust_env=_trust_env(url),
+                           data={"access_token": token, "body": body})
+        if resp.status_code not in (200, 201):
+            raise ReleaseError(
+                f"标记 stable 失败：HTTP {resp.status_code} {resp.text[:200]}")
+    return {"id": data["id"], "html_url": data.get("html_url", ""), "body": body}
+
+
 def upload_asset(repo_url: str, release_id: int, path: Path, token: str,
                  api_base: str | None = None) -> dict:
     """上传单个附件；同名旧附件先删再传（幂等，改包重发不残留）。"""
@@ -275,15 +305,34 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--token", help="Gitee 访问令牌（缺省 GITEE_TOKEN 环境变量或 update.token）")
     ap.add_argument("--notes", default="", help="Release 正文（一行）")
     ap.add_argument("--notes-file", help="Release 正文文件（markdown）")
+    ap.add_argument("--channel", choices=["latest", "stable"], default="latest",
+                    help="发布通道：latest（默认）/ stable（在 Release 说明写入 stable 标记）")
+    ap.add_argument("--promote", action="store_true",
+                    help="把当前版本对应的已有 Release 标记为 stable（不重新上传附件）")
     ap.add_argument("--dry-run", action="store_true", help="只打印发布清单，不联网")
     ap.add_argument("--api-base", default=None, help=argparse.SUPPRESS)  # 测试注入假服务
     args = ap.parse_args(argv)
 
     try:
         ver = read_version()
-        files = check_artifacts(ver)
         tag = f"V{'.'.join(map(str, ver))}"
 
+        if args.promote:
+            cfg_repo, cfg_token = load_release_config()
+            repo = (args.repo or cfg_repo or "").strip()
+            token = (args.token or os.environ.get("GITEE_TOKEN") or cfg_token or "").strip()
+            if not repo:
+                raise ReleaseError("未指定发布仓库：用 --repo 或在 config.yaml 的 update.repo 配置。")
+            if not token:
+                raise ReleaseError("未指定访问令牌：用 --token、GITEE_TOKEN 或 update.token。")
+            if args.dry_run:
+                print(f"（--dry-run）将把 {tag} 标记为 stable，未联网")
+                return 0
+            rel = promote_release(repo, tag, token, api_base=args.api_base)
+            print(f"已标记 stable：{rel['html_url'] or tag}")
+            return 0
+
+        files = check_artifacts(ver)
         print(f"发布 {tag}")
         for f in files:
             print(f"  附件 {f.name}  ({f.stat().st_size / 1024 / 1024:.1f} MB)")
@@ -310,6 +359,8 @@ def main(argv: list[str] | None = None) -> int:
                     f"- `{files[2].name}`：自更新包（zip，看板「手动导入安装包」或在线更新使用）\n"
                     f"- `{files[3].name}`：自更新包 sha256 校验文件（在线更新完整性校验用）")
         body += "\n\nWindows 安装包未签名；SHA256 仅校验完整性，不认证发布者身份。"
+        if args.channel == "stable":
+            body += "\n\n" + STABLE_MARKER
 
         rel = create_or_get_release(repo, tag, f"Orcsy {tag}", body, token,
                                     api_base=args.api_base)

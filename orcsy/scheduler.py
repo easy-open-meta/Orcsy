@@ -15,29 +15,34 @@ import datetime as _dt
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 
+from . import alerts
 from .agent import ProjectAgent, recover_interrupted_tasks
 from .audit import init_audit_log
-from .budget import configure as configure_budget, init_budget_store
+from .budget import configure as configure_budget
+from .budget import init_budget_store
 from .claims import claims_state_dir
-from .egress import init_egress
-from .resilience import (configure as configure_resilience,
-                         init_resilience_store)
 from .config import (
     AppConfig,
+    resolve_code_graph,
     resolve_commands,
     resolve_commit_and_merge,
     resolve_git_author,
     resolve_llm,
     resolve_permission_mode,
+    resolve_replan,
     resolve_tools,
 )
+from .egress import init_egress
 from .issues import sync_issues
 from .logging_setup import anchored_log_path, get_logger, rotate_and_cleanup
 from .mirrors import mirror_runtime_for
+from .resilience import configure as configure_resilience
+from .resilience import init_resilience_store
+from .runlog import init_run_store
 from .skills import ensure_builtin_skills, skills_base
 from .usage import init_usage_store
-from .runlog import init_run_store
 
 log = get_logger("scheduler")
 
@@ -49,6 +54,8 @@ def _now_str() -> str:
 class Scheduler:
     def __init__(self, config: AppConfig) -> None:
         self.config = config
+        from .llm import configure_runtime_timeout
+        configure_runtime_timeout(config.llm.timeout_seconds)
         self.skills_dir = skills_base(config)
         # 内置技能播种/升级（幂等）：老用户拿到新内置技能，未改动副本随模板刷新
         seeded = ensure_builtin_skills(self.skills_dir)
@@ -99,8 +106,17 @@ class Scheduler:
                          risk_approval_cfg=config.risk_approval,
                          approval_providers=config.approval_providers,
                          approvers=config.approvers,
+                         operation_policy=config.operation_policy,
+                         exec_sandbox=config.exec_sandbox,
+                         transactional_sandbox=config.transactional_sandbox,
+                         code_graph=resolve_code_graph(config.code_graph, p),
+                         replan_cfg=resolve_replan(config.replan, p),
+                         harnesses=config.harnesses,
                          agent_profiles=config.agent_profiles,
-                         global_tools=config.tools)
+                         global_tools=config.tools,
+                         config_generation=0,
+                         generation_provider=lambda: self._config_generation,
+                         config_provider=lambda: self.config)
             for p in config.projects
             if p.enabled
         ]
@@ -111,6 +127,10 @@ class Scheduler:
         # 实际重建由后台线程 / run_cycle 开头消费（绝不阻塞 HTTP 保存请求）
         self._agents_lock = threading.Lock()
         self._agents_stale = False
+        # 配置代际：每次 reload_config +1。重建结束时只在代际未变时清 stale，
+        # 避免「重建期间又保存了一次配置」被误判为已消费（丢更新）。
+        self._config_generation = 0
+        self.last_reload_error = ""
         self._stop_event = threading.Event()
         # 定时拉取 Issues：独立后台线程（拉取是网络 I/O，不占用调度周期锁）。
         # _issue_timers：项目名 → 下次应拉取的 time.monotonic() 时刻；
@@ -123,6 +143,13 @@ class Scheduler:
         self.last_cycle_at: str = ""
         self.next_cycle_at: str = ""
         self.cycles_done: int = 0
+        # 外部告警（邮件 / Webhook）：配置注入；扫描线程由
+        # run_alerts_forever_background() 启动，发送线程由 configure 按需启动
+        alerts.configure(config)
+        self._alerts_stop_event = threading.Event()
+        # 任务看门狗：执行中的任务若状态已被人工改走（或文件被删/归档），
+        # 主动置停止信号，避免 LLM/工具挂起把整轮扫描永久卡住。
+        self._watchdog_stop_event = threading.Event()
         self._recover_interrupted()
 
     def _recover_interrupted(self) -> None:
@@ -171,13 +198,17 @@ class Scheduler:
         """
         with self._agents_lock:
             self.config = new_config
+            from .llm import configure_runtime_timeout
+            configure_runtime_timeout(new_config.llm.timeout_seconds)
             # 预算/熔断配置热生效（模块级读取）
             configure_budget(new_config.budget)
             configure_resilience(new_config.resilience)
             from . import task_approval
             task_approval.configure(new_config.task_approval)
+            alerts.configure(new_config)
             self.skills_dir = skills_base(new_config)
             self.mirror_runtime = mirror_runtime_for(new_config)
+            self._config_generation += 1
             self._agents_stale = True
         t = threading.Thread(target=self._rebuild_agents_background,
                              name="reload-agents", daemon=True)
@@ -190,11 +221,16 @@ class Scheduler:
             return  # 一轮执行中：等下轮触发前由 _sync_agents_if_stale 补建
         try:
             self._rebuild_agents_locked()
+        except Exception as e:  # noqa: BLE001 — 重建失败不能杀后台线程
+            self.last_reload_error = f"{type(e).__name__}: {e}"
+            log.exception("Agent 列表后台重建失败，保留旧 Agent（修复配置后下次保存重试）")
         finally:
             self._cycle_lock.release()
 
     def _rebuild_agents_locked(self) -> None:
         """持有 _cycle_lock 的实际重建逻辑（run_cycle 结束前也调用以消费最新配置）。"""
+        with self._agents_lock:
+            generation = self._config_generation
         cfg = self.config
         ensure_builtin_skills(self.skills_dir)
         self.agents = [
@@ -216,13 +252,26 @@ class Scheduler:
                          risk_approval_cfg=cfg.risk_approval,
                          approval_providers=cfg.approval_providers,
                          approvers=cfg.approvers,
+                         operation_policy=cfg.operation_policy,
+                         exec_sandbox=cfg.exec_sandbox,
+                         transactional_sandbox=cfg.transactional_sandbox,
+                         code_graph=resolve_code_graph(cfg.code_graph, p),
+                         replan_cfg=resolve_replan(cfg.replan, p),
+                         harnesses=cfg.harnesses,
                          agent_profiles=cfg.agent_profiles,
-                         global_tools=cfg.tools)
+                         global_tools=cfg.tools,
+                         config_generation=generation,
+                         generation_provider=lambda: self._config_generation,
+                         config_provider=lambda: self.config)
             for p in cfg.projects
             if p.enabled
         ]
         with self._agents_lock:
-            self._agents_stale = False
+            # 重建期间若有新的保存进来（代际变化），必须保持 stale，让下一次
+            # 边界/下一轮继续用最新 config 重建，不能把新配置吞掉。
+            self._agents_stale = self._config_generation != generation
+        # 项目改名/拉取间隔变化后，旧的下次拉取时刻不再可信，统一重算
+        self._issue_timers.clear()
         log.info("配置已热重载：%d 个启用项目", len(self.agents))
 
     def _sync_agents_if_stale(self) -> None:
@@ -232,6 +281,9 @@ class Scheduler:
         if stale and self._cycle_lock.acquire(blocking=False):
             try:
                 self._rebuild_agents_locked()
+            except Exception as e:  # noqa: BLE001 — 重建失败保留旧 Agent，调度继续
+                self.last_reload_error = f"{type(e).__name__}: {e}"
+                log.exception("配置重建失败（保留旧 Agent）：%s", e)
             finally:
                 self._cycle_lock.release()
 
@@ -243,7 +295,11 @@ class Scheduler:
         已有一轮在执行时直接返回空结果（不排队，避免任务重复领取）。
         """
         # 配置有变更时先在本轮开始前重建 Agent 名单（此刻必无执行轮，锁必可得）
-        self._sync_agents_if_stale()
+        try:
+            self._sync_agents_if_stale()
+        except Exception as e:  # noqa: BLE001 — 重建失败仍用旧 Agent 跑本轮
+            self.last_reload_error = f"{type(e).__name__}: {e}"
+            log.exception("本轮开始前重建 Agent 失败（沿用旧 Agent）")
         if not self._cycle_lock.acquire(blocking=False):
             log.warning("上一轮扫描尚未结束，跳过本轮触发")
             return {}
@@ -261,13 +317,30 @@ class Scheduler:
             except Exception:  # noqa: BLE001 — 旁路，不阻断调度
                 log.warning("扫描待回复的 @ 失败（忽略）", exc_info=True)
             stats: dict[str, int] = {}
-            max_parallel = max(1, self.config.scheduler.max_parallel_agents)
-
-            if max_parallel == 1 or len(self.agents) == 1:
-                for agent in self.agents:
-                    stats[agent.project.name] = self._run_agent(agent)
-            else:
-                stats = self._run_parallel(max_parallel)
+            # 配置在周期中途保存时：当前任务不打断，任务边界检测到代际变化
+            # 就重建 Agent 并立即再跑一遍，避免长链任务把新配置拖到下一轮
+            # （下一轮默认还要等最长 300s）。最多续跑 3 次，防止保存风暴。
+            for attempt in range(3):
+                max_parallel = max(1, self.config.scheduler.max_parallel_agents)
+                if max_parallel == 1 or len(self.agents) == 1:
+                    pass_stats = {agent.project.name: self._run_agent(agent)
+                                  for agent in self.agents}
+                else:
+                    pass_stats = self._run_parallel(max_parallel)
+                for name, count in pass_stats.items():
+                    stats[name] = stats.get(name, 0) + count
+                with self._agents_lock:
+                    stale = self._agents_stale
+                if not stale:
+                    break
+                try:
+                    self._rebuild_agents_locked()
+                    log.info("配置在周期中途变更，已重建 Agent 并续跑本轮（第 %d 次）",
+                             attempt + 1)
+                except Exception as e:  # noqa: BLE001 — 保留旧 Agent，下一轮再试
+                    self.last_reload_error = f"{type(e).__name__}: {e}"
+                    log.exception("周期中途重建 Agent 失败（保留旧 Agent）")
+                    break
 
             self.last_cycle_stats = stats
             self.last_cycle_at = _now_str()
@@ -324,7 +397,10 @@ class Scheduler:
         interval = max(30, self.config.scheduler.interval_seconds)
         log.info("调度循环启动：每 %d 秒扫描 %d 个项目", interval, len(self.agents))
         while not self._stop_event.is_set():
-            self.run_cycle()
+            try:
+                self.run_cycle()
+            except Exception:  # noqa: BLE001 — 单轮异常不能让调度线程退出
+                log.exception("调度周期异常，等待下一轮重试")
             # 分片等待，期间响应配置变更（间隔变短能提前醒来）与 stop
             waited = 0.0
             interval = max(30, self.config.scheduler.interval_seconds)
@@ -340,12 +416,115 @@ class Scheduler:
     def stop(self) -> None:
         self._stop_event.set()
         self._issue_stop_event.set()
+        self._alerts_stop_event.set()
+        self._watchdog_stop_event.set()
+        alerts.stop()
         # @Agent 运行器联动停机：不再拾取新 @，并请求在途运行在工具/轮次边界
         # 协作退出。被中断的 mention 留在待回复队列，下次启动自动续跑
         from .task_comments import get_mention_runner
         runner = get_mention_runner()
         if runner is not None:
             runner.stop()
+
+    # ---- 执行中任务看门狗（独立后台线程） ----
+
+    def run_watchdog_forever_background(self) -> threading.Thread:
+        t = threading.Thread(target=self._watchdog_loop, name="task-watchdog",
+                             daemon=True)
+        t.start()
+        return t
+
+    def _watchdog_loop(self) -> None:
+        """每 10 秒核对：登记为「执行中」的任务是否仍是 in_progress。
+
+        场景：LLM 请求不超时（timeout=-1）挂起、用户在/看板把任务状态改成 open/
+        done（或直接改任务文件/删除）后，执行线程仍在等原请求，整轮扫描被占住。
+        看门狗发现状态漂移就置停止信号，让执行线程按 cancelled 收尾，调度器恢复。
+        """
+        from .task_control import get_task_controls
+        controls = get_task_controls()
+        log.info("任务看门狗启动")
+        while not self._watchdog_stop_event.is_set():
+            try:
+                self._reap_orphan_runs(controls)
+            except Exception:  # noqa: BLE001 — 看门狗旁路，失败不拖垮调度
+                log.warning("任务看门狗检查失败（忽略）", exc_info=True)
+            waited = 0.0
+            while waited < 10 and not self._watchdog_stop_event.is_set():
+                step = min(1.0, 10 - waited)
+                self._watchdog_stop_event.wait(step)
+                waited += step
+        log.info("任务看门狗退出")
+
+    def _reap_orphan_runs(self, controls=None) -> None:
+        from .task_control import get_task_controls
+        from .task_model import parse_task_file
+        controls = controls or get_task_controls()
+        running = controls.running()
+        if not running:
+            return
+        by_name = {a.project.name: a for a in list(self.agents)}
+        for item in running:
+            project = str(item.get("project") or "")
+            task_id = str(item.get("task_id") or "")
+            agent = by_name.get(project)
+            if agent is None:
+                controls.stop(project, task_id)
+                continue
+            base = Path(agent.tasks_dir)
+            path = base / f"{task_id}.md"
+            status = ""
+            if path.is_file():
+                try:
+                    status = str(parse_task_file(path).status or "")
+                except OSError:
+                    status = ""
+            else:
+                done = base / "done" / f"{task_id}.md"
+                if done.is_file():
+                    try:
+                        status = str(parse_task_file(done).status or "")
+                    except OSError:
+                        status = ""
+            if status and status != "in_progress":
+                if controls.stop(project, task_id):
+                    log.warning(
+                        "任务 %s/%s 当前状态为 %s 但执行线程仍在运行，已请求停止（看门狗）",
+                        project, task_id, status)
+            elif not status:
+                # 文件已删除或移走：执行已失去目标，直接停
+                if controls.stop(project, task_id):
+                    log.warning("任务 %s/%s 已不存在（或已归档），已请求停止执行（看门狗）",
+                                project, task_id)
+
+    # ---- 外部告警扫描（独立后台线程） ----
+
+    def run_alerts_forever_background(self) -> threading.Thread:
+        t = threading.Thread(target=self._alerts_loop, name="alerts-loop", daemon=True)
+        t.start()
+        return t
+
+    def _alerts_loop(self) -> None:
+        """按 alerts.scan_seconds 扫描待审批/熔断/预算等状态事件。
+
+        分片等待 + 每次醒来重读配置（间隔/开关热改无需重启）；单个状态
+        来源失败只记日志，不阻塞其它来源。关闭告警时循环空转（零发送）。
+        """
+        log.info("告警扫描循环启动")
+        while not self._alerts_stop_event.is_set():
+            cfg = self.config.alerts
+            interval = max(10, min(300, int(getattr(cfg, "scan_seconds", 30) or 30)))
+            agents = {a.project.name: a for a in list(self.agents)}
+            try:
+                alerts.scan_tick(agents)
+            except Exception:  # noqa: BLE001 — 扫描旁路，失败不影响调度
+                log.warning("告警扫描失败（忽略）", exc_info=True)
+            waited = 0.0
+            while waited < interval and not self._alerts_stop_event.is_set():
+                step = min(1.0, interval - waited)
+                self._alerts_stop_event.wait(step)
+                waited += step
+        log.info("告警扫描循环退出")
 
     # ---- 定时拉取远程 Issues（独立后台线程） ----
 
@@ -426,8 +605,7 @@ class Scheduler:
         if not bk.schedule_enabled or cfg.source_path is None:
             return
         data_dir = cfg.source_path.parent
-        from .backup import (do_backup, load_last_backup, mark_backup_run,
-                             schedule_due)
+        from .backup import do_backup, load_last_backup, mark_backup_run, schedule_due
         now = time.time()
         if not schedule_due(load_last_backup(data_dir), now,
                             bk.schedule_interval, bk.schedule_unit):
@@ -448,6 +626,8 @@ class Scheduler:
         )
         self.run_issues_forever_background()
         self.run_backup_schedule_forever()
+        self.run_alerts_forever_background()
+        self.run_watchdog_forever_background()
         try:
             self._loop()
         except KeyboardInterrupt:

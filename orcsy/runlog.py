@@ -48,6 +48,12 @@ EVENT_TYPES = frozenset({
     "run_start", "claim", "turn", "model_call", "tool_call", "tool_result",
     "chat", "progress", "review_start", "review_verdict", "commit", "merge",
     "risk_assess", "risk_approval_request", "risk_approval_decision", "run_end",
+    # 合入前门禁（阶段②）：CI 项目命令与 VAL-01 确定性质量门
+    "ci_start", "ci_step", "ci_verdict",
+    "quality_start", "quality_verdict", "security_verdict", "operation_risk", "security_event",
+    "code_search", "prompt_cache", "replan_trigger", "completion_evidence",
+    "harness_start", "harness_event", "harness_result",
+    "transaction_start", "transaction_commit", "transaction_rollback",
 })
 
 # 全过程日志（S 后续/④ 回放增强）字段上限：保证单事件净负荷 < MAX_EVENT_DATA_BYTES
@@ -57,7 +63,8 @@ TOOL_RESULT_CAP = 4000
 
 # 允许按名字读取的工件（防止路径穿越与随手读任意文件）
 ARTIFACTS = ("meta.json", "events.jsonl", "diff.patch", "test.log",
-             "review.json", "usage.json", "risk.json")
+             "review.json", "usage.json", "risk.json", "ci.json", "quality.json",
+             "security.json", "transaction.json")
 
 MAX_ARTIFACT_BYTES = 2 * 1024 * 1024   # 单工件上限 2MB（超出截断并标注）
 MAX_PREVIEW_CHARS = 300                # 事件里的自由文本预览上限
@@ -157,6 +164,19 @@ def _same_path(a: Path | str, b: Path | str) -> bool:
         return Path(a).expanduser().resolve() == Path(b).expanduser().resolve()
     except OSError:
         return str(a) == str(b)
+
+
+def _event_matches_agent(entry: dict, want: str) -> bool:
+    """消息级回放过滤：actor（role/agent）或 data.agent_name/role 命中。"""
+    actor = str(entry.get("actor") or "").lower()
+    if want in actor:
+        return True
+    data = entry.get("data")
+    if isinstance(data, dict):
+        for key in ("agent_name", "role", "agent"):
+            if want in str(data.get(key) or "").lower():
+                return True
+    return False
 
 
 class RunRecorder:
@@ -788,13 +808,16 @@ class RunStore:
                     yield meta, rdir
 
     def list_runs(self, project: str | None = None, task_id: str = "",
-                  limit: int = 50) -> list[dict]:
+                  limit: int = 50, agent: str = "") -> list[dict]:
         if not self.enabled:
             return []
         out: list[dict] = []
         want = str(task_id or "").strip()
+        want_agent = str(agent or "").strip().lower()
         for meta, rdir in self._iter_meta(project):
             if want and str(meta.get("task_id") or "") != want:
+                continue
+            if want_agent and want_agent not in str(meta.get("agent_name") or "").lower():
                 continue
             out.append({
                 "run_id": meta.get("run_id") or rdir.name,
@@ -815,8 +838,42 @@ class RunStore:
         out.sort(key=lambda r: (r["started_at"], r["run_id"]), reverse=True)
         return out[:max(1, min(int(limit or 50), 500))]
 
+    def append_event(self, project: str, run_id: str, kind: str,
+                     **data: Any) -> bool:
+        """向已结束的 run 追加事件（如 agent 收尾后的 replan_trigger）。
+
+        RunRecorder 在 run 结束时已 close；重规划是任务生命周期之外的旁路，
+        必须仍能留痕。只更新 events.jsonl 与 meta.event_count，失败静默。
+        """
+        if not self.enabled or kind not in EVENT_TYPES:
+            return False
+        rdir = self.run_dir(project, run_id)
+        meta_path = rdir / "meta.json"
+        if not meta_path.is_file():
+            return False
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            seq = int(meta.get("event_count") or 0)
+            entry = {
+                "seq": seq + 1,
+                "ts": _now_iso(),
+                "type": kind,
+                "actor": "agent",
+                "data": _json_safe(data),
+            }
+            with open(rdir / "events.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry, ensure_ascii=False) + chr(10))
+            meta["event_count"] = seq + 1
+            tmp = meta_path.with_name(meta_path.name + ".tmp")
+            tmp.write_text(json.dumps(meta, ensure_ascii=False, indent=2),
+                           encoding="utf-8")
+            os.replace(tmp, meta_path)
+            return True
+        except (OSError, ValueError):
+            return False
+
     def load_run(self, project: str, run_id: str, *, offset: int = 0,
-                 limit: int = 2000) -> dict:
+                 limit: int = 2000, agent: str = "") -> dict:
         rdir = self.run_dir(project, run_id)
         meta_path = rdir / "meta.json"
         if not meta_path.is_file():
@@ -827,6 +884,7 @@ class RunStore:
             raise ValueError(f"运行记录损坏：{e}") from e
         events: list[dict] = []
         total = 0
+        want_agent = str(agent or "").strip().lower()
         ev_path = rdir / "events.jsonl"
         if ev_path.is_file():
             try:
@@ -835,15 +893,18 @@ class RunStore:
                         line = line.strip()
                         if not line:
                             continue
+                        try:
+                            entry = json.loads(line)
+                        except ValueError:
+                            continue
+                        if want_agent and not _event_matches_agent(entry, want_agent):
+                            continue
                         total += 1
                         if total <= max(0, int(offset)):
                             continue
                         if len(events) >= max(1, min(int(limit or 2000), 5000)):
                             continue
-                        try:
-                            events.append(json.loads(line))
-                        except ValueError:
-                            continue
+                        events.append(entry)
             except OSError:
                 pass
         artifacts = []
@@ -856,6 +917,35 @@ class RunStore:
                     pass
         return {"meta": meta, "events": events, "event_total": total,
                 "offset": int(offset), "artifacts": artifacts}
+
+    def review_issue_stats(self, project: str, run_id: str) -> dict:
+        """读取 review.json 的问题统计（VAL-02 人工采纳率/误报率的基础）。
+
+        只读取结构化字段，不返回问题正文；坏文件/无审查工件返回空统计。
+        """
+        p = self.run_dir(project, run_id) / "review.json"
+        empty = {"total": 0, "verified": 0, "unverified": 0, "pre_existing": 0,
+                 "by_severity": {}}
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return empty
+        issues = data.get("issues") if isinstance(data, dict) else None
+        if not isinstance(issues, list):
+            return empty
+        for issue in issues:
+            if not isinstance(issue, dict):
+                continue
+            empty["total"] += 1
+            if issue.get("pre_existing"):
+                empty["pre_existing"] += 1
+            if issue.get("verified", True):
+                empty["verified"] += 1
+            else:
+                empty["unverified"] += 1
+            sev = str(issue.get("severity") or "unknown")
+            empty["by_severity"][sev] = empty["by_severity"].get(sev, 0) + 1
+        return empty
 
     def read_artifact(self, project: str, run_id: str, name: str) -> tuple[bytes, str]:
         if name not in ARTIFACTS:

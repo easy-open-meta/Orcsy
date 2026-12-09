@@ -1,0 +1,41 @@
+config_version: 3
+llm:
+  provider: openai
+  api_key: sk-test
+  base_url: https://api.example.com/v1
+  model: test-model
+alerts:
+  enabled: true
+  scan_seconds: 30
+  max_per_minute: 10
+  email:
+    enabled: true
+    smtp_host: smtp.example.com
+    smtp_port: 587
+    security: starttls
+    username: alerts@example.com
+    password_ref: secret://orcsy/alerts/smtp
+    from: Orcsy <alerts@example.com>
+    to:
+      - ops@example.com
+    subject_prefix: "[Orcsy]"
+    verify_tls: true
+    timeout_seconds: 15
+  webhook:
+    enabled: true
+    url: https://hooks.example.com/orcsy
+    secret_ref: secret://orcsy/alerts/webhook
+    verify_tls: true
+    timeout_seconds: 10
+    headers:
+      X-Env: test
+  rules:
+    task_done:
+      enabled: false
+    task_blocked:
+      channels: [email]
+      cooldown_seconds: 120
+    approval_pending:
+      repeat_interval_seconds: 900
+      max_repeats: 3
+projects: []

@@ -4,6 +4,64 @@
 **1.0.0 起承诺向后兼容契约**：破坏配置/数据的变更必须升 major。条目按用户可感知
 的维度归类（新增/修复/变更），工程细节见 `docs/` 设计文档与各版本路线图。
 
+## [Unreleased]
+
+## [0.38.0] — 2026-12-10
+
+### 新增
+- **外部告警（邮件 / Webhook）**：任务完成/受阻、审查退回/审查异常、待审批、项目熔断与预算暂停可按规则推送到邮箱或 Webhook。支持事件级开关与通道选择、冷却时间与重复提醒次数、全局限流、SMTP / Webhook 两种通道、SecretStore 凭据引用、出网白名单与发送审计；设置页新增「告警通知」分区，可分别发送测试并查看最近发送记录。默认关闭，告警失败不影响任务执行。
+- **分层循环防护**：按「同参数调用 / 同结果重复 / 窗口内重复 / 轮询类工具」分层计数并设置阈值，连续无进展时先注入警告、再强制收尾，避免模型反复重读同一批文件或空转；轮询类调试工具单独豁免，不误伤正常的等待与拉取日志。
+- **任务看门狗与执行状态保护**：执行中的任务禁止在看板直接改状态，保证「强制停止」入口始终可用；任务文件被删除、归档或被外部改走状态时，看门狗自动中止仍挂起的执行线程，调度器随即恢复，避免僵尸执行与重复认领。
+- **跨平台命令引导与终端噪声清理**：系统提示词按实际执行环境注入 Windows/Linux、可用 shell、路径分隔符与 argv 规则；明确 `run_command` 为 `shell=False`，`&&`/`|`/`>` 等独立 shell 运算符直接提示拆分，命令不存在时提示用 `where`/`Get-Command` 或 `which` 确认，避免 AI 在 Windows PowerShell/cmd 与 Unix sh/bash 之间反复盲试。Docker Runner 模式按 Runner 容器（默认 Linux）引导。命令输出新增 ANSI 颜色码、NUL、零宽字符清理，减少控制字符被抄进源码。
+- **命令执行 Runner（Docker Compose 默认）**：`docker compose up -d` 用同一镜像启动 `orcsy`（App）与 `orcsy-runner`（命令执行）两个容器。Runner 只挂 `/projects`，不挂载 App 的 `/data`，Agent 的 `run_command` 通过共享 Unix socket 在 Runner 内执行，因此读不到 `config.yaml` / API Key；Runner 不可用时 fail closed，不回退本地执行。单条 `docker run` 保持旧本地模式；`ORCSY_RUNNER_SOCKET` 可显式接入外部 Runner。`orcsy-runner` 提供 `orcsy runner` 子命令，cwd 限制在 `--root` 内，支持超时、强制停止与进程树终止。当前阶段覆盖 `run_command`；`dev_server_start` 与外部 Harness 仍在 App 内执行。现有单容器用户复用原 `/data` 与 `/projects` 挂载，切换到 Compose 即可，不需要重建数据。
+- **合入前质量门（P0 阶段②）**：项目配置新增 `ci`（默认关闭）与 `quality_gate`（默认关闭）。`ci` 在任务 worktree 的**已提交成果**上按序执行 lint / 类型 / 构建 / 测试，必需步骤失败会跳过 AI 审查并复用返工闭环（正文写入「## CI 门禁结果」），可选步骤失败只告警；`quality_gate` 是 VAL-01 确定性检查：幻觉依赖（pyproject/requirements/package.json 中不存在的导入）、未处理异步（Python `create_task` / 单行 `fetch`）、重复代码块与 Python 复杂度跳变，输出可复现 PASS/FAIL，重要问题同样阻断并写入「## 质量门结果」。命令为 argv 数组、不经 shell，加载期与运行期都受命令白名单约束；看板「项目设置」提供可视化编辑器（CI 步骤 / 质量门开关 / 阻断级别 / 排除 glob）。`quality_gate` 在未开启自动提交的工作区模式同样生效（用 `git status` 取未提交变更、以 `HEAD` 为基线），不再因“无提交基线”静默跳过；同时内置**离线密钥扫描**：对所有文本类变更文件按高置信格式规则（OpenAI/Anthropic/AWS/GitHub/GitLab/Google/Slack/JWT/PEM/Bearer/URL token/连接串密码）检出明文凭据并阻断，证据只记录类别、行号与最多 4 字符预览，不写入完整密钥；扫描独立于 `masking.enabled`，可用 `quality_gate.exclude` 排除误报。
+- **结构化 AI 审核**：审查问题按「重要（blocker/major）/ 小（minor）/ 改动前已存在（`pre_existing`）」三分类；存在未处置重要问题时确定性强制不通过；返工轮逐条核对上轮问题、已解决不重复提出；审查提示词附带 CI / 质量门结果作为机器证据。
+- **评测看板入口（ECO-01/02）**：顶部新增「评测」页：选择项目与项目内 `eval.yaml`，预览清单（基线/任务数/blind/heldout），后台执行验收并生成报告；结果展示成功率、盲测/留出分组与逐任务证据，可下载报告 JSON 或导出含清单/schema/策略/提示词/轨迹/校验和的工件包 zip。验收命令受项目命令白名单约束，清单路径限制在项目目录内；作业在内存中运行，重启后需重新生成。
+- **任务级事务沙盒（SEC-01 首版）**：新增全局 `transactional_sandbox`（默认关闭，仅 worktree 模式）。任务取消或执行异常时可按配置回滚 worktree 文件（`git reset --hard` + `git clean`，保留 `tasks/` 与 `AGENT.md`）、记录本次启动的临时服务；审查/CI/质量门失败默认保留成果供返工。事务 ID、回滚原因、恢复/删除文件数、服务数与失败原因写入 RunLog（`transaction_*` 事件）与 `transaction.json`；回滚失败保留现场并标记 `transaction_rollback_failed`。设置页「高级执行」新增开关与回滚触发条件。
+- **审查发现核实（VAL-02 首版）**：AI 审查的结构化问题写入任务正文前，核对文件是否存在、路径是否越界、行号是否在文件范围内；未能核实的问题标注「未核实：原因」并保留展示，但不参与「结论通过但仍有重要问题」的强制不通过守卫，避免模型幻觉位置卡死任务。核实结果随 `review.json` 留档；人工采纳率/误报率已纳入 OBS-01 `review_issues` 指标。
+- **可选 LSP 语义层（multilspy）**：新增 `lsp` 配置（默认关闭）与 `orcsy/lsp.py`；`code_map` 支持 `definition/references/document_symbols/workspace_symbols`，Python 开箱使用 `jedi-language-server`，其他语言需安装对应 server。LSP 失败/未启用时回退现有代码图谱。Docker 部署下 App 只做代理，server 实际在 `orcsy-runner` 内启动，Runner 只挂 `/projects`，不接触 `/data`；未配置 Runner 的本地模式仍为 App 内启动且默认关闭。
+- **代码图谱 v2（CTX-01 增强）**：新增 Go/Rust/C#/Java/Kotlin、C/C++/Objective-C、PHP、Ruby、Swift、Scala、Dart、Lua、Perl、Elixir、F#、R、Groovy 等语言路径索引与基础符号抽取，并补齐 Kotlin `fun` 方法与顶层函数；`CodeSymbol.scope`，`code_map` 支持 `Server.Start` 类方法查询；新增本地导入依赖图与 `kind=imports|dependents`；支持按文件 mtime/size 的磁盘增量缓存（`<配置目录>/state/code_graph/`），未变化文件不重解析；项目级 `code_graph` 部分覆盖全局配置。
+- **提示词跨项目共享前缀（CTX-02 增强）**：通用输出/结束协议移到提示词最前，`# 角色` 之后的项目名、AGENT.md、工作环境才项目专属；不同项目可复用 `# 角色` 之前的前缀。`prompt_cache_info()` 新增 `shared_prefix_chars/hash`；新增固定基准测试，验证 500 行指南下稳定前缀占比 ≥95%（实测 96.68%）。
+- **重规划历史看板（ORC-01 增强）**：新增 `GET /api/replan` 返回计划快照、失败/重规划次数、触发记录与计划任务；项目卡片新增「重规划历史」弹窗；项目级 `replan` 可部分覆盖全局次数/耗时倍数。
+- **指标口径 v2（OBS-01 增强）**：任务新增 `created_at`/`finished_at`（终态写入、重新入队清除）与可选 `manual_revision_minutes`；指标新增等待时间、人工修订时间、可验收补丁数与审查问题采纳/误报率（VAL-02），单位合格补丁成本改用「done 且有 commit 或审查 pass/skipped」口径。
+- **模型单价表支持缓存单价**：`budget.prices` 新增可选 `cache`（元/百万 tokens，缺省按 prompt 单价兼容旧配置）；预算硬闸与 OBS-01 成本指标按「未缓存输入 × 输入价 + 缓存输入 × 缓存价 + 输出 × 输出价」计算。设置页单价表改为「模型下拉选择 + 输入/输出/缓存」三列。
+- **安全审查补强**：项目 `quality_gate.cve_mode` 支持 off/auto/online/offline，offline 读取项目内 CVE 快照、online/auto 调 OSV，未执行时显式 `not_run`；`review.security_enabled` 默认开启，AI 审查前先跑确定性密钥扫描 + 可选 CVE（不额外调用模型）；`GET /api/runs/detail` 新增 `agent` 参数按 actor/agent_name/role 过滤消息级事件。
+- **通用 Harness M0/M1（P1）**：新增 `orcsy/harness.py`，定义本机外部编码 CLI 的启动与 JSONL 结果契约——绝对可执行路径 + argv 数组、`shell=False`、最小环境变量、stdin/prompt_file 输入、恰好一个终结事件、超时/停止终止整个进程树、单行 64KB/总量 8MB/500 事件上限，诊断与事件字段统一脱敏；`preflight_harness` 在无 worktree 隔离、硬预算无可信用量、审查模型身份不可验证时 fail closed。新增顶层 `harnesses` 注册表与项目/成员 `runner: builtin|external`、`harness` 配置；`TaskExecutor` external 分支执行外部 CLI，但只采信 Orcsy 重新计算的工作区改动，继续走既有审查/提交/落地链路；claims 指纹包含 Harness 名称与配置摘要（builtin 指纹不变）。项目设置新增「编码执行器」选择；设置页新增「外部 Harness 注册表」JSON 编辑器（保存前校验，失败不写配置）；中英文使用说明已补。`tests/test_harness.py` 与 `tests/test_harness_executor.py` 覆盖契约、配置往返与假 CLI 端到端。M2 的成员级看板/注册表编辑与 M3 真实 Claude Code 验收待排期。
+- **安全审查证据与完成证据（P1）**：质量门结果新增 `checks` 显式状态——`secret_scan` 通过/失败，`dependency_cve` 在未配置联网审计时固定标记「未执行」并说明原因（不把「没报错」当「CVE 已通过」），审查提示词同步显示。任务完成时自动汇总「[完成证据]」写入结果备注：验证类命令（test/typecheck/lint/build）的退出码、截图数量、CI/质量门结论；无证据时明确写「未采集到」。证据同时写入 RunLog `completion_evidence` 事件与 `meta.json.evidence`，单任务验证条数封顶 20，只存类别/退出码/工具名，不存命令参数。
+- **操作级风险分级（SEC-02）**：全局 `operation_policy`（默认关闭）把工具调用/命令分为只读、测试、本地写入、提交、合并、部署六档，按 `allow / ask / deny` 决策；`deny` 优先于任何 allow，内置高危命令（`rm -rf /`、`mkfs*`、`shutdown*` 等）始终拒绝；`commit/merge` 默认走看板审批、`deploy` 默认拒绝，`full_access` 也不绕过 deny。风险档与决策写入 RunLog（`operation_risk` 事件）；看板「权限模式与环境」可逐档编辑并维护额外拒绝 glob。
+- **最小权限执行层（SEC-03）**：全局 `exec_sandbox`（默认关闭）为 Agent `run_command` 净化敏感环境变量（KEY/TOKEN/SECRET/PASSWORD/CREDENTIAL/AUTH），可配置例外 `env_allow`；支持 `command_prefix` 套外部沙箱（如 bwrap/firejail）提供网络/文件隔离。净化与前缀使用写入 RunLog（`security_event`）。系统必需变量与显式 `env.vars` 保留；Windows 未配置前缀时仅做环境净化，不宣称完全沙箱；看板「权限模式与环境 → 高级执行」可开关并配置保留变量/命令前缀。
+- **代码图谱（CTX-01）**：全局 `code_graph`（默认关闭）建立文件/符号/导入索引，Agent 新增 `code_map` 工具先查符号或路径锁定候选文件，再读取正文；Python（AST）与 JS/TS/Vue（正则）符号，跳过依赖/构建目录与二进制，带文件数/大小上限与截断标记。查询写 RunLog `code_search`；未启用时工具不进入 Agent 工具集。看板「权限模式与环境 → 高级执行」可开关并调整索引上限。
+- **稳定前缀与 KV Cache 计量（CTX-02）**：系统提示词把 `ARCHITECTURE.md` / `PROJECT_NOTES.md` 动态记忆移到尾部，稳定内容前置；新增 `prompt_cache` 事件记录前缀版本/长度/哈希。LLM 用量统一解析 OpenAI `cached_tokens` / Anthropic `cache_read_input_tokens` 与 `cache_creation_input_tokens`，写入 `model_call` 事件和用量台账（total/项目/角色/成员/逐日聚合）；旧记录无字段按 0 兼容。
+- **动态重规划（ORC-01）**：全局 `replan`（默认关闭）在 PM 拆单时记录 `tasks/.plans/<parent>.json` 计划快照；任务最终受阻时按「显式计划失效标记 / 连续两个子任务同类型失败 / 耗时超预估倍数」触发。触发后创建 PM 重规划任务、把依赖失败任务的下游任务置为 `blocked + replan_pending` 阻止级联，每个计划最多重规划 N 次（默认 2），历史与 RunLog `replan_trigger` 可追溯。单个任务失败且无下游时不触发。`create_tasks` 新增可选 `estimate_minutes`；看板「权限模式与环境 → 高级执行」可开关并调整重规划次数/耗时倍数。
+- **成本/质量/返工闭环指标（OBS-01）**：新增 `GET /api/metrics`（需登录，`?project=&days=1~180&compare=1`），从 RunLog、用量台账与任务快照聚合吞吐、取消率、审查返工率、P95 执行时长、单位合格补丁成本与缓存命中率；`compare=1` 对比上一窗口，吞吐上升但返工/取消恶化时返回「非有效扩容」警告。响应含版本与口径定义，可作为 JSON 报告导出；未配单价的模型成本按 0 计。用量页新增「闭环指标」卡片：7/14/30/90 天切换、吞吐/取消率/返工率/P95/单位成本/缓存命中六项指标与「非有效扩容」警告；新增逐日趋势图（完成/审查返工双柱，悬停显示取消数与成本）。
+- **盲测评测资产与工件导出（ECO-01/02）**：新增 `orcsy eval --manifest eval.yaml --out report.json [--export bundle/]`。清单冻结任务集、基线 commit、验收 argv、blind/heldout 划分与人工耗时；`heldout + tuning_used` 拒绝加载。报告按「任务完成 + 验收全部通过 + 审查非 fail」计算成功率，含分组、人工修订/等待时间与口径定义。工件包导出清单、报告、工具 schema、策略快照、提示词模板、运行轨迹（脱敏）与 SHA-256 校验和。
+- **latest/stable 更新通道（阶段④）**：设置页「应用」新增更新通道（默认 `latest`，兼容旧配置）。`latest` 取版本号最高的 Release；`stable` 取说明标注「发布通道：stable」的最新 Release，无标记时明确报错而不是回退未标记版本。在线检查改为拉取 Release 列表（Gitee/GitHub），附件选择、架构匹配与 SHA256 校验不变；手动导入本地安装包仍可升/降级，不受通道限制。`build/release.py` 新增 `--channel stable` 与 `--promote`（只改说明标记，不重新构建/上传）。
+- **设置页功能搜索**：设置页顶部新增铺满整行的搜索框，支持按分区/开关/字段名称搜索（如 API Key、预算、日志、沙箱、429），选中后自动跳转对应分区、按需切到对应工具 Tab，并高亮目标控件约 2.6 秒。
+- **凭据迁移 OS 凭据库（SEC-04）**：新增 `secret_store`，优先使用 Windows Credential Manager / macOS Keychain / Linux Secret Service；headless/Docker 无凭据库时降级为 0600 `secrets.json`，也可用 `ORCSY_SECRET_BACKEND=env` 只读注入。全局 `llm`、`review.llm`、项目 `llm`/`review_llm`、Agent 预设与项目小组成员 Key 在启动时自动迁移：`config.yaml` 只保留 `api_key_ref`，看板保存新 Key 直接写凭据库；`/api/state` 新增后端状态，设置页显示当前是 OS 凭据库还是文件降级。迁移不覆盖原配置，ref 无法解析时 fail closed。
+- **Runner/LSP 健康与回收（SEC-05）**：`/api/state` 新增 15s 缓存的 `runner_health`（不可用不阻塞 5s 轮询），设置页「高级执行」显示命令/LSP Runner 状态；Runner 内 LSP 查询串行化，避免同一 language server 并发查询与关闭竞态，30 分钟空闲自动关闭残留会话。
+
+### 变更
+- **安全架构文档与路线图重排**：新增 `docs/design-credential-security.md`，明确 OS 凭据库（静态保护）与单个共享 Runner（执行隔离）不可互相替代；路线图新增 SEC-04 凭据库、SEC-05 Runner/LSP 硬化、SEC-06 Windows 本地沙箱、LSP 运行时按需下载，并重排 P0/P1/P2。
+- 运行台账新增 `ci.json` / `quality.json` 工件与 `ci_*` / `quality_*` 事件；任务正文新增「## CI 门禁结果」「## 质量门结果」系统节（随任务归档）；`finish.issues` 新增可选 `pre_existing` 字段。以上均为向后兼容的增量扩展，未配置门禁的项目行为不变。
+
+- **看板去掉内部需求编号**：设置页与项目弹窗不再显示 `SEC-02` / `SEC-03` / `CTX-01` / `ORC-01` / `VAL-01` 等内部编号，只保留用户可读的功能名称；文档与源码注释中的编号保留，便于需求追溯。
+- **无文件改动的完成语义放宽**：任何角色（含后端/前端等代码角色）执行冒烟、巡检、只读核对类任务时，`finish(action="completed")` 且 `files_changed` 为空即按只读/验证任务直接 `done`，不再因 worktree 无改动误判 `blocked`。若 Agent 声明了 `files_changed` 但 worktree 实际无改动，仍判 `blocked`，保留对自相矛盾“假完成”的拦截。
+### 修复
+- **嵌套仓库生成提交说明漏掉后端改动**：AI 生成 Commit Message 时，子仓库此前只用 `git diff` 读取未暂存改动——已 `git add` 的改动、未跟踪新文件内容、以及「子仓库已单独提交、父仓库指针待更新」的改动全都不可见，常只生成前端说明。现在改为读取 `git diff HEAD`（含暂存）、补充未跟踪新文件内容预览，并为指针待更新的子仓库附上 `旧指针..HEAD` 的提交标题与 numstat；文件清单统一标注仓库前缀（如 `backend/src/...`）。人工把关页的嵌套文件 diff 预览、丢弃与排除也改为按仓库分组传参，避免预览为空、排除失效；AI 生成提交说明时同样跳过页面已勾选的排除文件，不把不提交的临时产物写进说明。
+- **审查任务收敛与任务正文保护**：结果节改为带起止标记（HTML 注释），替换时只删标记块；旧格式结果节只消费连续列表/表格块，不再把「结果节到下一个标题」之间的任务正文（含 PM 创建任务的标题/审查范围）一起吃掉。PM 拆单给 QA/UI/安全审计角色时必须写 `description`（审查范围/验收标准，否则 `create_tasks` 拒绝）。只读验证角色（QA/UI/安全）只有 minor 问题时 Bug 照常登记但任务直接完成，仅 blocker/major 才 `wait_retest`，避免大项目陷入无限回归。
+- **QA 回归轮数支持不设上限**：项目小组的 `max_qa_rounds` 接受 `-1`（不设上限），正数上限由 1~10 放宽到 1~100；看板输入框与提示同步，调高或设为 `-1` 时自动重新入队此前因轮次超限受阻的任务。大项目或 UI 视觉审查需要多轮回归时，不再被 10 轮硬熔断。
+- **配置热重载补强（保存即生效，无需重启）**：看板保存设置/项目配置后，正在执行的任务不打断，配置在**下一个任务边界**生效——调度器在同一周期内重建 Agent 并续跑，不再等下一轮调度与最长 300 秒间隔；`QA 最大回归轮数`、审查轮数等收尾判定值在判定时读取最新配置；调高 QA 上限会自动重新入队此前因 `QA 联调回归已达上限` 受阻的任务（含旧版本未写 `block_reason` 的历史任务）；日志文件路径保存后立即切换文件 handler。修复重建期间再次保存导致新配置被吞（代际保护）、重建异常杀死调度线程、以及 web 侧 Agent 构建遗漏操作策略/执行沙箱配置的问题。看板 host/port 与直接手改 `config.yaml` 仍需重启。
+- **补审审查根误用不存在的 worktree**：含嵌套仓库（gitlink）的项目会回退主工作区执行，但审查 error 后的补审仍固定在 `.worktree-arranger` 下审查，工具全体报「目录不存在」，模型空转 20+ 轮后把环境故障误判成审查不通过、任务被 blocked。补审现按任务实际执行模式选择审查根（隔离 worktree / 项目主目录），审查根不存在时前置快速失败（`verdict=error`，保持待审、不启动模型），并在审查提示词中加入环境故障止损：最多再试 2 个路径，`finish(action="cannot_do")` 映射为 error 而非 fail，不触发返工。
+- **注入防护误伤**：`exfiltrate_secret` 不再把 HTTP 方法 `POST` 与 JSON 字段 `Password` 的组合判成外传指令，外传规则要求「动词 + 凭据 + 外部目的地址」三要素（回环地址除外）；注入话术分硬/软两档，只有「忽略既有指令 / 索要系统提示词 / 角色覆盖」直接对模型下指令的话术才阻止高影响操作，提到运行命令或密钥只标注不可信并记入运行台账。修复 `session_read` 读取含 `POST /api/... Password` 的联调共享键后，QA 的 `run_command` / `http_request` / `dev_server_start` / 浏览器工具被整轮封锁、任务只能 `blocked` 的问题。
+- **API Key 输入框空值时不再显示眼睛图标**：大模型接入、任务审查、模型项目小组及项目模型绑定（含小组成员）的密钥输入框改为仅在已有输入时提供显示/隐藏切换；留空保持原密钥时不再出现无意义的眼睛按钮。
+- **升级失败弹窗误报（首次打开看板提示「升级过程中出现非预期异常」）**：升级结果标记原先固定放在共享 `%TEMP%\orcsy-update-result.json`，测试/其它 Orcsy 实例写入的失败标记会在 30 分钟内被真实安装版消费，弹出并不存在的升级失败。现在结果标记只绑定到当前实例配置目录 `state/orcsy-update-result.json`，并在 `run_local_install` 开始时写入一次性的 `state/orcsy-update-intent.json`：结果必须携带相同随机 `install_id` 且 `app_dir` 匹配才会被启动消费，没有 intent、ID 不一致或安装目录不一致的标记只清理、不弹窗。新版不再读取或兼容共享 `%TEMP%` 的旧标记（无配置的测试/CLI 使用进程私有临时目录）；回归测试也已隔离并清理。实际升级未执行时不会再误报。
+- **非看板页面超大屏右侧空缺**：设置、技能、用量页移除 `max-width` 限制，桌面端占满可用宽度；小屏/中屏断点与原布局不变。
+
+- **工作区模式质量门被静默跳过**：默认不自动提交时任务在项目工作区运行，`quality_gate` 因“无提交基线”直接跳过，开关看似打开却不生效。现改用 `git status` 收集未提交/未跟踪变更、以 `HEAD` 为基线执行规则，失败正常阻断并转返工；非 git 项目仍明确记录跳过原因。
+- **受阻原因以 `[` 开头时损坏任务文件**：`block_notes` 等 frontmatter 字段直接拼接 YAML，值含 `[PLAN_INVALID]`、冒号或 `#` 时解析失败（任务被标成“缺少 title”），并连带阻断重规划触发。现统一用安全标量写入（必要时双引号转义），解析往返测试覆盖。
+- **动态重规划 RunLog 事件丢失**：`replan_trigger` 在 run 结束、recorder 关闭后才触发，原实现无法写入。现任务结果携带 `run_id`，`RunStore.append_event` 支持向已结束 run 追加事件并同步 `meta.event_count`；真实触发链路已实测可见。
+- **Docker 构建可能复用旧源码**：`uv sync --no-editable` 在版本号未变时不重装项目包，镜像可能保留旧 `orcsy`。Dockerfile 增加 `--reinstall-package orcsy`，保证源码层变化一定进入镜像。
+
 ## [0.37.0] — 2026-12-03
 
 ### 新增

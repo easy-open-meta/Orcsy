@@ -146,7 +146,7 @@ def check_full_pipeline_and_no_auto_commit() -> None:
                              "description": "调用 /api/login 完成登录页。"},
                             {"title": "登录全链路联调测试", "assignee": "qa",
                              "depends_on_refs": [0, 1],
-                             "description": "前后端联调验证登录流程。"},
+                             "description": "覆盖登录成功/失败/鉴权三类场景，验收命令 npm run test:run。"},
                         ],
                         "_strict": True,
                     }),

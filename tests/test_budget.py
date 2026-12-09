@@ -95,7 +95,13 @@ def check_task_token_and_cost() -> None:
             assert e.scope == "task", e
         else:
             raise AssertionError("任务成本超限应抛 BudgetExceeded")
-        print("ok: 任务 token / 成本硬闸")
+        cache_cfg = _cfg(enabled=True,
+                         prices={"m": {"prompt": 1.0, "completion": 0.0,
+                                       "cache": 0.1}})
+        tr3 = B.BudgetTracker("p", "T4", config=cache_cfg, store=st)
+        # 1000 input，其中 600 命中缓存：400×1 + 600×0.1 = 0.00046 元
+        assert abs(tr3._cost("m", 1000, 0, 600) - 0.00046) < 1e-9
+        print("ok: 任务 token / 成本硬闸 / 缓存单价")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

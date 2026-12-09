@@ -161,21 +161,25 @@ class BudgetTracker:
         return price if isinstance(price, dict) else None
 
     def _cost(self, model: str, prompt_tokens: int,
-              completion_tokens: int) -> float:
+              completion_tokens: int, cached_tokens: int = 0) -> float:
         price = self._price_for(model)
         if not price:
             return 0.0
-        return ((int(prompt_tokens or 0) / 1_000_000)
-                * float(price.get("prompt") or 0)
+        pt = max(0, int(prompt_tokens or 0))
+        cached = max(0, min(int(cached_tokens or 0), pt))
+        prompt_price = float(price.get("prompt") or 0)
+        cache_price = float(price.get("cache", prompt_price) or 0)
+        return (((pt - cached) / 1_000_000) * prompt_price
+                + (cached / 1_000_000) * cache_price
                 + (int(completion_tokens or 0) / 1_000_000)
                 * float(price.get("completion") or 0))
 
     def record(self, model: str, prompt_tokens: int,
-               completion_tokens: int) -> None:
+               completion_tokens: int, cached_tokens: int = 0) -> None:
         """记录一次模型调用；超限时持久化后抛 BudgetExceeded。"""
         pt = max(0, int(prompt_tokens or 0))
         ct = max(0, int(completion_tokens or 0))
-        cost = self._cost(model, pt, ct)
+        cost = self._cost(model, pt, ct, cached_tokens)
         with self._lock:
             self.prompt_tokens += pt
             self.completion_tokens += ct

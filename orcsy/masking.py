@@ -116,6 +116,33 @@ def _active_rules() -> list[tuple[re.Pattern, str, int]]:
     return rules
 
 
+def find_secrets(text: str) -> list[dict]:
+    """离线密钥扫描：返回 [{category, line, preview}]，绝不返回完整原文。
+
+    只使用高置信格式规则与自定义规则（不含键值对增强规则，避免文档示例误伤）；
+    无论 masking.enabled 是否关闭都执行——扫描是安全门禁，不随脱敏开关失效。
+    """
+    if not text:
+        return []
+    rules = list(_HIGH_CONFIDENCE) + list(_CUSTOM)
+    findings: list[dict] = []
+    spans: list[tuple[int, int]] = []
+    for pattern, category in rules:
+        for match in pattern.finditer(text):
+            start, end = match.span()
+            if any(not (end <= s or start >= e) for s, e in spans):
+                continue
+            spans.append((start, end))
+            value = match.group(0)
+            findings.append({
+                "category": category,
+                "line": text.count("\n", 0, start) + 1,
+                "preview": (value[:4] + "…") if len(value) > 4 else "…",
+            })
+    findings.sort(key=lambda f: (f["line"], f["category"]))
+    return findings
+
+
 class MaskingSession:
     """任务级脱敏会话：出站掩除 + 写回还原的双向映射（纯内存，用完即清）。"""
 
@@ -252,5 +279,5 @@ class MaskingSession:
         self._fwd_tag.clear()
 
 
-__all__ = ["MaskingSession"]
+__all__ = ["MaskingSession", "find_secrets"]
 

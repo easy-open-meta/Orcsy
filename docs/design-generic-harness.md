@@ -1,6 +1,9 @@
 # 通用 Harness 编码执行器接入方案（评估稿）
 
-> 状态：设计提案，**尚未实施**｜2026-11-22
+> 状态：**M0/M1 已实现，M2 部分实现，M3 待排期**（2026-12-05）：
+> `orcsy/harness.py` 契约与假 CLI 测试；`TaskExecutor` 已可按项目/成员配置走 external；
+> `claims` 指纹含 Harness 摘要；顶层 `harnesses` 注册表与项目设置「编码执行器」已接线；
+> 真实 Claude Code 适配与 Windows/Linux 真机验收仍待 M3｜2026-11-22
 > 目标：Orcsy 负责任务调度、隔离、验收和落地；外部 Harness 负责探索、编码和测试。
 > 关联：[`plan-v1-trusted-pipeline.md` §4.10](plan-v1-trusted-pipeline.md)、[`design-project-team.md`](design-project-team.md)、[`design-review-agent.md`](design-review-agent.md)。
 
@@ -38,7 +41,7 @@ scheduler → ProjectAgent（DAG、角色、指纹/租约、状态 in_progress�
 
 **结果真值**：退出码 0 仅表示 CLI 正常退出，不等于完成任务。`completed` 需结构化成功结论 **且** Orcsy 对有效工作区计算出可提交的代码改动；无改动按现有“代码任务无变化”逻辑 `blocked`，不得信任输出中的 `files_changed`、diff、commit hash 或“已通过测试”。完成后是否真正 `done` 取决于提交、审查和落地结果。退出非 0、输出不完整/无效、启动失败或超时均不能标 `done`；保留运行证据，按故障类型阻断/取消，是否清理 worktree 遵循明确的保留策略（见 §5）。
 
-**审查边界**：现有审查模型未配置时审查会跳过，不得声称 Harness 成果默认“已独立审查”。若开启审查，保留原合并前审查与返工；外部 Harness 的实际模型身份可能不可知，不能单凭 CLI 名称证明审查模型不同。需要独立性硬约束的配置应要求可信模型标识并在运行时比对，未知或相同即阻断审查/合并（不要自动跳过审查继续合入）；这项守卫需要与现有“审查跳过”行为一同改造和测试。
+**审查边界**：现有审查模型未配置时审查会跳过，不得声称 Harness 成果默认“已独立审查”。若开启审查，保留原合并前审查与返工；外部 Harness 的实际模型身份可能不可知，不能单凭 CLI 名称证明审查模型不同。需要独立性硬约束的配置应要求可信模型标识并在运行时比对，未知或相同即阻断审查/合并（不要自动跳过审查继续合入；M1 的 `preflight_harness` 已对未知身份与同名模型 fail closed）；这项守卫需要与现有“审查跳过”行为一同改造和测试。
 
 ## 4. 配置与适配协议
 
@@ -53,6 +56,7 @@ harnesses:
     output: jsonl               # jsonl | text（text 首期仅可诊断，不自动判成功）
     timeout_seconds: 1800
     model_identity: ""          # 可验证时填写；不是 CLI 昵称
+    reports_usage: false        # 硬预算开启时必须为 true，终结事件需带 usage
 projects:
   - name: app
     path: /projects/app
@@ -89,9 +93,9 @@ projects:
 
 | 阶段 | 改动 | 验收标准 |
 | --- | --- | --- |
-| M0 契约与安全基线 | 定稿 schema、能力矩阵、JSONL 结果协议、运行前检查；假 CLI fixture | 明确预算/隔离/审查无法保障时拒绝运行；不破坏旧配置 |
-| M1 后端旁路 | `orcsy/harness.py` 负责进程与事件；`executor.py` 只选择编码策略；`agent.py` 传生效 runner；`claims.py` 指纹增量 | 假 CLI 成功、无改动、非零退出、无终结结果、超时/停止、异常输出和重启恢复均可解释；builtin 回归通过 |
-| M2 配置与产品入口 | 配置加载/保存、Web 状态/保存、看板选择与预检、双语使用说明 | YAML/API/Web 往返不丢字段，密钥不出 API，旧配置继续是 builtin；无 Git/嵌套 Git 显示不可用原因 |
+| M0 契约与安全基线 ✅ 已实现 | 定稿 schema、能力矩阵、JSONL 结果协议、运行前检查；假 CLI fixture | 明确预算/隔离/审查无法保障时拒绝运行；不破坏旧配置。**已实现**：`HarnessSpec` / `HarnessResult` / `validate_harness_spec` / `preflight_harness` / `run_harness`；绝对路径、`shell=False`、最小环境、JSONL 单终结事件、超时/停止杀进程树、单行/总量/事件上限、诊断脱敏；`tests/test_harness.py` 全部通过 |
+| M1 后端旁路 ✅ 已实现 | `orcsy/harness.py` 负责进程与事件；`executor.py` 只选择编码策略；`agent.py` 传生效 runner；`claims.py` 指纹增量 | **已实现**：项目/成员 `runner`+`harness` 解析，只读角色强制 builtin；`TaskExecutor` external 分支做预检→启动→事件收敛→映射 AgentResponse；改动的真值仍由 Orcsy 重新计算；指纹含 `external:<name>:<spec sha256>`，builtin 指纹保持不变。假 CLI 端到端（写文件→提交/落地→完成证据）见 `tests/test_harness_executor.py`；无改动/协议错误/超时/停止/非零退出在 M0 测试覆盖。重启恢复与真实 CLI 未验收 |
+| M2 配置与产品入口 🚧 部分实现 | 配置加载/保存、Web 状态/保存、看板选择与预检、双语使用说明 | **已实现**：`harnesses` 顶层注册表 + 项目/成员 runner/harness 的加载、校验、保存与 `/api/state` 回显；项目设置可选择 builtin/external 与已注册 Harness；旧配置默认 builtin 不变；中英文使用说明已补。**待补**：无 Git/嵌套 Git 的前端禁用原因、成员级看板选择；Harness 注册表已可在设置页直接编辑 JSON |
 | M3 真实 CLI 验证 | 按 §7 顺序接入 Claude Code、Codex 两个具名 adapter，分别做版本能力探测 | Windows/Linux 各验证真实工作树任务：编码→系统 diff→审查→落地；分别验证停止、异常退出和凭据/网络提示 |
 
 测试建议新增 `tests/test_harness.py`（fixture CLI、进程树、协议、输出上限、预算闸、密钥脱敏）；扩展 `tests/test_team_config.py`、`tests/test_team_web_api.py`、`tests/test_task_dependencies.py`、`tests/test_task_stop.py`、`tests/test_review_config.py`、`tests/test_config_roundtrip.py`。验证 `python tests/run_all.py`、看板构建，并人工走单兵与小组并行 worktree、审查通过/拒绝、手动 requeue、服务重启四条链路。

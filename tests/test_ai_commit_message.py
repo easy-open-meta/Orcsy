@@ -108,6 +108,23 @@ def check_success_and_failure() -> None:
         assert "新增 feature.py" in r["message"], "要点正文应保留"
         print("ok: 模型成功生成多行 message（标题 + 要点正文）")
 
+        # 1b) 排除项：已勾选「排除」的临时产物不进入生成上下文
+        (proj / "other.py").write_text("print('other')\n", encoding="utf-8")
+        seen: dict[str, str] = {}
+
+        def fake_capture(provider, base_url, api_key, model, diff, timeout_seconds,
+                         enable_thinking=False, max_tokens=4096):
+            seen["diff"] = diff
+            return {"message": "feat: 仅提交 other 模块", "elapsed_seconds": 0.1}
+
+        llm_mod.generate_commit_message = fake_capture
+        r_ex = state.generate_commit_message({
+            "name": "proj", "exclude": {"": ["feature.py"]}})
+        assert r_ex["ok"] is True, r_ex
+        assert "feature.py" not in seen["diff"], "排除的未跟踪文件不应进入生成上下文"
+        assert "other.py" in seen["diff"], "未排除的文件应保留"
+        print("ok: AI 生成跳过已排除的文件（未排除文件仍保留）")
+
         # 2) 模型失败：ok:false 不打断页面
         def fake_fail(provider, base_url, api_key, model, diff, timeout_seconds,
                       enable_thinking=False, max_tokens=4096):
@@ -155,6 +172,101 @@ def check_multi_file_coverage() -> None:
         print("ok: 多文件大改动全覆盖进入 prompt（12/12 文件）")
     finally:
         llm_mod.LLMClient = orig_client
+
+
+def _make_nested_project(root: Path) -> tuple[Path, Path, Path]:
+    """父仓库 + caresy-api / caresy-web 两个 gitlink 嵌套仓库。"""
+    parent = root / "nested"
+    parent.mkdir()
+    repos: dict[str, Path] = {}
+    for rel in ("caresy-api", "caresy-web"):
+        d = parent / rel
+        d.mkdir()
+        g = Git(d)
+        g.run("init")
+        g.run("config", "user.email", "t@t.c")
+        g.run("config", "user.name", "t")
+        (d / "app.cs" if rel == "caresy-api" else d / "App.vue").write_text(
+            "original\n", encoding="utf-8")
+        g.add_all()
+        g.commit("chore: init")
+        repos[rel] = d
+    p = Git(parent)
+    p.run("init")
+    p.run("config", "user.email", "t@t.c")
+    p.run("config", "user.name", "t")
+    p.add_all()
+    p.commit("chore: add nested repos")
+    return parent, repos["caresy-api"], repos["caresy-web"]
+
+
+def check_nested_repo_context() -> None:
+    """嵌套仓库生成提交说明：已暂存改动 / 新增文件内容 / 子仓库已提交指针都要覆盖。
+
+    回归：嵌套仓库曾只用 `git diff`（漏已暂存）且新增文件只给目录名，
+    后端改动在 prompt 里完全不可见，生成的提交说明只剩前端内容。
+    """
+    from orcsy.config import ProjectConfig
+    from orcsy.executor import TaskExecutor
+    from orcsy.llm import _commit_diff_brief
+
+    tmp = Path(tempfile.mkdtemp(prefix="ai-commit-nested-"))
+    try:
+        parent, api, web = _make_nested_project(tmp)
+        project = ProjectConfig(name="caresy", path=parent)
+        ex = TaskExecutor(project, llm_mod.LLMConfig(
+            api_key="k", base_url="http://localhost:9", model="m"))
+
+        # 后端：已跟踪文件修改并 git add（暂存）+ 未跟踪新文件；前端：普通未暂存修改
+        (api / "app.cs").write_text(
+            "original\n// BACKEND_STAGED_CHANGE\nvoid NewApi() {}\n", encoding="utf-8")
+        Git(api).add_all()
+        (api / "new_backend.cs").write_text(
+            "class NEW_BACKEND_FILE { }\n", encoding="utf-8")
+        (web / "App.vue").write_text(
+            "original\n<!-- FRONTEND_CHANGE -->\n", encoding="utf-8")
+
+        ctx = ex._workspace_diff()
+        brief = _commit_diff_brief(ctx)
+        assert "nested repo: caresy-api" in ctx, ctx[:500]
+        assert "BACKEND_STAGED_CHANGE" in brief, "已暂存的后端改动必须进入提交说明上下文"
+        assert "NEW_BACKEND_FILE" in brief, "未跟踪的后端新文件内容必须可见"
+        assert "FRONTEND_CHANGE" in brief, "前端改动应同时保留"
+        assert "caresy-api/app.cs" in brief and "caresy-api/new_backend.cs" in brief, \
+            "文件清单应带仓库前缀，模型才能区分前后端"
+        print("ok: 嵌套仓库已暂存/新增/未暂存改动全部进入提交说明上下文")
+
+        # 排除项过滤：按仓库分组排除后，被排除的文件不出现在上下文，其余保留
+        filtered = ex._workspace_diff(exclude={
+            "caresy-api": ["new_backend.cs"], "caresy-web": []})
+        assert "NEW_BACKEND_FILE" not in filtered, filtered
+        assert "BACKEND_STAGED_CHANGE" in filtered and "FRONTEND_CHANGE" in filtered, filtered
+        filtered_all = ex._workspace_diff(exclude={
+            "caresy-api": ["app.cs", "new_backend.cs"], "caresy-web": ["App.vue"]})
+        assert "BACKEND_STAGED_CHANGE" not in filtered_all, filtered_all
+        assert "NEW_BACKEND_FILE" not in filtered_all, filtered_all
+        assert "FRONTEND_CHANGE" not in filtered_all, filtered_all
+        print("ok: 嵌套仓库按仓库分组排除生效（其他改动保留）")
+
+        # 子仓库已单独提交、父仓库只剩指针：补提交标题 + numstat
+        child = Git(api)
+        child.add_all()
+        child.commit("feat: 后端新增健康检查接口")
+        child_head = child.rev_parse("HEAD")
+        ctx2 = ex._workspace_diff()
+        brief2 = _commit_diff_brief(ctx2)
+        assert "nested repo committed" in ctx2 and "feat: 后端新增健康检查接口" in brief2, \
+            "子仓库已提交内容应进入上下文"
+        assert child_head[:7] in ctx2 and "new_backend.cs" in brief2, brief2
+        print("ok: 子仓库已提交、父仓库指针待更新时补提交摘要与文件清单")
+
+        # 父仓库 gitlink 指针被排除时，不再描述该子仓库的已提交摘要
+        ctx3 = ex._workspace_diff(exclude={"": ["caresy-api"]})
+        assert "nested repo committed" not in ctx3, ctx3
+        print("ok: 排除父仓库指针项后不再生成该子仓库提交摘要")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
 
 
 def check_over_budget_truncation() -> None:
@@ -218,16 +330,20 @@ def check_generation_timeout_errors() -> None:
                         raise AssertionError("超时应返回 LLMError")
                     except llm_mod.LLMError as e:
                         assert isinstance(e, llm_mod.LLMTimeoutError), type(e)
-                        assert e.timeout_seconds == seconds and e.attempts == 4
+                        # 重试档位由 _LLM_MAX_ATTEMPTS 决定（0.37.0 起为 6 次尝试，
+                        # 测试只把退避压到 0 秒，不改变尝试次数）
+                        expected_attempts = llm_mod._LLM_MAX_ATTEMPTS
+                        assert e.timeout_seconds == seconds and e.attempts == expected_attempts
                         text = str(e)
-                        assert "AI 生成提交说明超时" in text and "4 次尝试" in text, text
+                        assert ("AI 生成提交说明超时" in text
+                                and f"{expected_attempts} 次尝试" in text), text
                         assert "手动填写" in text and "超时秒数" in text, text
                         assert not any(s in text for s in ("blocked", "重置为待办", "强制停止")), text
                         if seconds > 0:
                             assert "900 秒" in text, text
                         else:
                             assert "-1 秒内" not in text, text
-                    assert post.call_count == 4, post.call_count
+                    assert post.call_count == expected_attempts, post.call_count
     print("ok: 生成超时保留重试信息，不误报任务 blocked 或强制停止")
 
 
@@ -253,7 +369,7 @@ def check_api_timeout_configuration_and_safety() -> None:
             assert result["ok"] is False, result
             assert "AI 生成提交说明超时" in result["message"], result
             assert "blocked" not in result["message"], result
-            assert post.call_count == 4
+            assert post.call_count == llm_mod._LLM_MAX_ATTEMPTS, post.call_count
         after = {p.relative_to(proj): p.read_bytes() for p in proj.rglob("*")
                  if p.is_file() and ".git" not in p.relative_to(proj).parts}
         assert after == before, "手动生成失败不能修改工作区或任务状态"
@@ -267,6 +383,7 @@ def main() -> int:
     check_unknown_project()
     check_success_and_failure()
     check_multi_file_coverage()
+    check_nested_repo_context()
     check_over_budget_truncation()
     check_generation_timeout_values()
     check_generation_timeout_errors()

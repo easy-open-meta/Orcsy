@@ -47,7 +47,7 @@ def _assert_masked_output(state: AppState) -> None:
 
 
 def test_save_settings_section_and_secret_contract() -> None:
-    """Save the HTTP regression's four payloads directly, checking every round trip."""
+    """Save the HTTP regression's five payloads directly, checking every round trip."""
     with tempfile.TemporaryDirectory(prefix="orcsy-test-settings-contract-") as directory:
         root = Path(directory)
         config = AppConfig(
@@ -81,12 +81,25 @@ def test_save_settings_section_and_secret_contract() -> None:
                 "provider": "openai", "model": "test-new", "base_url": "https://example.com/v1",
                 "temperature": 0.4, "max_tokens": 4096, "max_context_tokens": 131072,
                 "enable_thinking": False, "timeout_seconds": 120,
+                "retry_count": 4, "retry_cooldown_seconds": 45,
                 "extra_body": {"provider_options": {"audit": True}}, "tool_protocol": "native",
             }},
             {"review": {
                 "enabled": True,
                 "llm": {"provider": "openai", "model": "review-new", "base_url": "https://example.com/v1"},
                 "max_turns": 12,
+            }},
+            {"alerts": {
+                "enabled": True,
+                "email": {
+                    "enabled": True, "smtp_host": "smtp.example.com",
+                    "to": ["ops@example.com"], "from": "o@example.com",
+                    "password": "smtp-secret",
+                },
+                "webhook": {
+                    "enabled": True, "url": "https://hooks.example.com/orcsy",
+                    "secret": "hook-secret",
+                },
             }},
         ]
         for payload in payloads:
@@ -120,14 +133,27 @@ def test_save_settings_section_and_secret_contract() -> None:
         assert persisted.llm.temperature == 0.4
         assert persisted.llm.max_tokens == 4096
         assert persisted.llm.timeout_seconds == 120
+        assert persisted.llm.retry_count == 4
+        assert persisted.llm.retry_cooldown_seconds == 45
         assert persisted.review.enabled is True
         assert persisted.review.llm.model == "review-new"
         assert persisted.review.max_turns == 12
         refreshed = state.full_state()
         assert refreshed["notify_cfg"] == {"sound": False, "system": True}
         assert refreshed["review_cfg"]["model"] == "review-new"
+        # 告警：密钥只落 SecretStore ref、不回显明文；URL 只回掩码
+        assert persisted.alerts.enabled is True
+        assert persisted.alerts.email.password == ""
+        assert persisted.alerts.email.password_ref.startswith("secret://")
+        assert persisted.alerts.webhook.secret == ""
+        assert persisted.alerts.webhook.secret_ref.startswith("secret://")
+        serialized = json.dumps(refreshed, ensure_ascii=False)
+        assert "smtp-secret" not in serialized and "hook-secret" not in serialized
+        assert refreshed["alerts_cfg"]["email"]["password_configured"] is True
+        assert refreshed["alerts_cfg"]["webhook"]["secret_configured"] is True
+        assert refreshed["alerts_cfg"]["webhook"]["url_masked"].endswith("/…")
 
 
 if __name__ == "__main__":
     test_save_settings_section_and_secret_contract()
-    print("PASS: direct AppState.save_settings contract (1 test, 4 section saves); HTTP outcome unchanged")
+    print("PASS: direct AppState.save_settings contract (1 test, 5 section saves); HTTP outcome unchanged")

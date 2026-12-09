@@ -19,8 +19,12 @@ from typing import TYPE_CHECKING
 from . import masking, notify
 from .auth import hash_password, is_password_hashed, verify_password
 from .concurrency import configure_limiter
+from .secret_store import (ALERT_SMTP_SECRET_REF, ALERT_WEBHOOK_SECRET_REF,
+                           LLM_SECRET_REF, REVIEW_SECRET_REF,
+                           get_secret_store, make_ref, prepare_llm_mapping)
 from .config import (
     LOCAL_DEBUG_BROWSERS,
+    _coerce_llm as _coerce_llm_cfg,
     BudgetConfig,
     CommandsConfig,
     EgressConfig,
@@ -40,21 +44,26 @@ from .config import (
     UpdateConfig,
     WebConfig,
     assert_review_model_distinct,
+    parse_alerts_config,
     resolve_llm,
     resolve_review_llm,
     review_enabled_for,
     validate_agent_profiles,
     validate_allowed_hosts,
     validate_commands_map,
+    validate_code_graph,
+    validate_lsp,
     validate_env_vars,
+    validate_exec_sandbox,
+    validate_harnesses,
+    validate_transactional_sandbox,
     validate_masking_patterns,
     validate_mirrors,
+    validate_operation_policy,
     validate_permission_mode,
+    validate_replan,
     validate_tools_map,
     validate_web_security,
-)
-from .config import (
-    _coerce_llm as _coerce_llm_cfg,
 )
 from .config import (
     ApprovalProviderConfig,
@@ -137,8 +146,21 @@ def save_settings(state: AppState, data: dict) -> dict:
         # 未输入新密钥时前端不带该键——若按旧的「缺失=清空」语义，改任意
         # 设置保存一次就会把已配好的密钥抹掉）；空字符串=清除；非空=换新密钥
         api_key = state.config.llm.api_key
+        api_key_ref = state.config.llm.api_key_ref
         if "api_key" in llm:
             api_key = str(llm.get("api_key") or "").strip()
+            store = get_secret_store()
+            if api_key and store is not None:
+                store.set(LLM_SECRET_REF, api_key)
+                api_key_ref = LLM_SECRET_REF
+            elif not api_key:
+                api_key_ref = ""
+                if store is not None:
+                    store.delete(LLM_SECRET_REF)
+            else:
+                # SecretStore 未初始化（嵌入式/测试）：退回旧明文语义，避免
+                # 新 Key 因旧 ref 被 _llm_to_yaml 丢掉。
+                api_key_ref = ""
         # extra_body 三态：键缺失=保持原值；必须是对象（前端 textarea 解析为
         # JSON 对象后上报，非法 JSON 在前端就拦截）
         raw_extra = llm.get("extra_body")
@@ -152,9 +174,21 @@ def save_settings(state: AppState, data: dict) -> dict:
                        or state.config.llm.tool_protocol)
         if protocol not in ("native", "text"):
             raise ValueError(f"llm.tool_protocol 只能是 native 或 text（当前：{protocol}）。")
+        try:
+            retry_count = int(llm.get("retry_count", state.config.llm.retry_count))
+            retry_cooldown = int(llm.get("retry_cooldown_seconds",
+                                         state.config.llm.retry_cooldown_seconds))
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"重试次数/冷却时间必须是整数：{e}") from e
+        if not 0 <= retry_count <= 19:
+            raise ValueError("llm.retry_count 应为 0~19（0 = 不重试）")
+        if not 0 <= retry_cooldown <= 3600:
+            raise ValueError("llm.retry_cooldown_seconds 应为 0~3600 秒（0 = 内置退避）")
+        from .llm import configure_runtime_timeout
+        configure_runtime_timeout(ts)
         state.config.llm = LLMConfig(
             provider=provider,
-            api_key=api_key,
+            api_key=api_key, api_key_ref=api_key_ref,
             base_url=base_url, model=model,
             temperature=float(llm.get("temperature", 0.2)),
             max_tokens=max_tokens,
@@ -162,6 +196,8 @@ def save_settings(state: AppState, data: dict) -> dict:
             enable_thinking=bool(llm.get("enable_thinking",
                                          state.config.llm.enable_thinking)),
             timeout_seconds=ts,
+            retry_count=retry_count,
+            retry_cooldown_seconds=retry_cooldown,
             extra_body=extra_body,
             tool_protocol=protocol,  # type: ignore[arg-type]
         )
@@ -254,8 +290,7 @@ def save_settings(state: AppState, data: dict) -> dict:
     # 日志保留天数：0 表示关闭自动归档与清理；体积上限同理（0 = 不限制）。
     # 都不能用 `or` 兜底——0 是显式关闭意图，不是「未填」
     # 日志级别/文件路径：level 立即生效（调整 console handler 级别，文件日志
-    # 恒记 DEBUG 不受影响）；file 路径写入配置，下次启动生效（运行中不换文件，
-    # 避免丢失现有日志流）
+    # 恒记 DEBUG 不受影响）；file 路径保存后热切换文件 handler，不再等重启。
     log_cfg = data.get("logging") or {}
     if "logging" in data:
         rd = int(log_cfg.get("retention_days", state.config.logging.retention_days))
@@ -284,6 +319,15 @@ def save_settings(state: AppState, data: dict) -> dict:
             new_file = str(raw_file).strip()
             if new_file:
                 state.config.logging.file = new_file
+                # 仅在显式修改文件路径时热切换；无关的 logging 保存（如只改
+                # 保留天数）不碰 handler，避免测试/运行中无谓地打开新文件。
+                try:
+                    from .logging_setup import anchored_log_path, reconfigure_log_file
+                    note = reconfigure_log_file(str(anchored_log_path(state.config)))
+                    if note:
+                        log.info(note)
+                except Exception as e:  # noqa: BLE001 — 日志切换是旁路
+                    log.warning("日志文件热切换失败（保留原文件）：%s", e)
 
     # 运行台账（V1-R1）：分块保存；改目录触发后台迁移（迁移中拒绝修改）
     if "runlog" in data:
@@ -459,10 +503,14 @@ def save_settings(state: AppState, data: dict) -> dict:
         repo = str(upd.get("repo") or "").strip()
         if repo and not repo.startswith(("http://", "https://")):
             raise ValueError("更新源仓库 URL 必须以 http(s):// 开头")
+        channel = str(upd.get("channel", state.config.update.channel) or "latest").lower()
+        if channel not in ("latest", "stable"):
+            raise ValueError("update.channel 必须是 latest 或 stable")
         state.config.update = UpdateConfig(
             repo=repo,
             token=str(upd.get("token", state.config.update.token)),
             auto_check=bool(upd.get("auto_check", state.config.update.auto_check)),
+            channel=channel,
         )
 
     # Agent 工具开关：分块保存，只带 tools 的请求生效；
@@ -479,6 +527,44 @@ def save_settings(state: AppState, data: dict) -> dict:
             system=bool(not_cfg.get("system", state.config.notify.system)),
         )
         notify.configure(state.config.notify)
+
+    # 外部告警（邮件 / Webhook）：分块保存；密码/签名密钥三态——
+    # 缺键=保持、空串=清除、非空=写 SecretStore 并存 ref（无凭据库时回退明文）
+    if "alerts" in data:
+        al_raw = data.get("alerts") or {}
+        if not isinstance(al_raw, dict):
+            raise ValueError("alerts 配置必须是字典（键值对）。")
+        al_raw = dict(al_raw)
+        store = get_secret_store()
+        for section, ref_value, plain_field, ref_field in (
+                ("email", ALERT_SMTP_SECRET_REF, "password", "password_ref"),
+                ("webhook", ALERT_WEBHOOK_SECRET_REF, "secret", "secret_ref")):
+            sub = al_raw.get(section)
+            if not isinstance(sub, dict):
+                continue
+            sub = dict(sub)
+            if plain_field in sub:
+                value = str(sub.get(plain_field) or "").strip()
+                if value:
+                    if store is not None:
+                        store.set(ref_value, value)
+                        sub[ref_field] = ref_value
+                        sub[plain_field] = ""
+                    else:
+                        # SecretStore 未初始化（嵌入式/测试）：沿用明文语义
+                        sub[ref_field] = ""
+                        sub[plain_field] = value
+                else:
+                    sub[plain_field] = ""
+                    sub[ref_field] = ""
+                    if store is not None:
+                        try:
+                            store.delete(ref_value)
+                        except Exception:  # noqa: BLE001 — 清除失败不阻断保存
+                            pass
+            al_raw[section] = sub
+        state.config.alerts = parse_alerts_config(
+            al_raw, current=state.config.alerts)
 
     # 任务审批门 / 评论区 @Agent：分块保存，缺省字段保持现值（非法值 400 透传看板）
     if "task_approval" in data:
@@ -566,6 +652,26 @@ def save_settings(state: AppState, data: dict) -> dict:
             raise ValueError("审批超时应为 1~1440 分钟")
         state.config.permissions = PermissionsConfig(mode=mode, timeout_minutes=timeout)
 
+    # 操作级风险策略（SEC-02）：分块保存；非法风险档/决策/glob 返回 400
+    if "operation_policy" in data:
+        state.config.operation_policy = validate_operation_policy(
+            data.get("operation_policy"))
+    if "harnesses" in data:
+        state.config.harnesses = validate_harnesses(data.get("harnesses"))
+    if "transactional_sandbox" in data:
+        state.config.transactional_sandbox = validate_transactional_sandbox(
+            data.get("transactional_sandbox"))
+    if "exec_sandbox" in data:
+        state.config.exec_sandbox = validate_exec_sandbox(data.get("exec_sandbox"))
+    if "code_graph" in data:
+        state.config.code_graph = validate_code_graph(data.get("code_graph"))
+    if "lsp" in data:
+        state.config.lsp = validate_lsp(data.get("lsp"))
+        from .lsp import configure_lsp
+        configure_lsp(state.config.lsp)
+    if "replan" in data:
+        state.config.replan = validate_replan(data.get("replan"))
+
     # 任务审查（Review Agent）：分块保存；模型三态 api_key 同 llm 全局节；
     # 保存后全项目互斥复检（全局审查模型换了，可能与任何项目的任务模型撞名）。
     # 先校验后赋值：复检失败抛 400 时配置保持原值（防半写）
@@ -580,8 +686,23 @@ def save_settings(state: AppState, data: dict) -> dict:
             # api_key 三态（H2 配套）：键缺失=保持原值；空串=清除；非空=换新
             if ("api_key" not in rev_data and state.config.review.llm):
                 rev_data["api_key"] = state.config.review.llm.api_key
+            rev_data.setdefault(
+                "api_key_ref",
+                state.config.review.llm.api_key_ref if state.config.review.llm else "")
             rev_llm = _coerce_llm_cfg(rev_data, require_api_key=False,
                                       context="review.llm")
+            if "api_key" in rev_llm_raw:
+                store = get_secret_store()
+                entered = str(rev_llm_raw.get("api_key") or "").strip()
+                if entered and store is not None:
+                    store.set(REVIEW_SECRET_REF, entered)
+                    rev_llm.api_key_ref = REVIEW_SECRET_REF
+                elif not entered:
+                    rev_llm.api_key_ref = ""
+                    if store is not None:
+                        store.delete(REVIEW_SECRET_REF)
+                else:
+                    rev_llm.api_key_ref = ""
         rev_turns = int(rev.get("max_turns", state.config.review.max_turns))
         if not (rev_turns == -1 or 1 <= rev_turns <= 100):
             raise ValueError(f"review.max_turns 应为 -1（不设上限）或 1~100（当前：{rev_turns}）")
@@ -597,6 +718,8 @@ def save_settings(state: AppState, data: dict) -> dict:
             allow_test_commands=bool(rev.get(
                 "allow_test_commands", state.config.review.allow_test_commands)),
             squash_merge=bool(rev.get("squash_merge", state.config.review.squash_merge)),
+            security_enabled=bool(rev.get(
+                "security_enabled", state.config.review.security_enabled)),
         )
         # 全项目互斥复检：审查模型与任一启用审查项目的生效任务模型撞名即拒绝
         for p in state.config.projects:
@@ -685,10 +808,11 @@ def save_settings(state: AppState, data: dict) -> dict:
             p_item = dict(item)
             old_prof = state.config.agent_profiles.get(pid)
             m_llm = p_item.get("llm")
-            if isinstance(m_llm, dict) and old_prof and old_prof.llm and "api_key" not in m_llm:
-                m_llm = dict(m_llm)
-                m_llm["api_key"] = old_prof.llm.get("api_key", "")
-                p_item["llm"] = m_llm
+            if isinstance(m_llm, dict):
+                p_item["llm"] = prepare_llm_mapping(
+                    dict(m_llm), make_ref("profile", pid, "llm"),
+                    fallback=old_prof.llm if old_prof is not None else None,
+                    store=get_secret_store())
             cleaned_profs[pid] = p_item
         new_profs = validate_agent_profiles(cleaned_profs, state.config.llm, context="agent_profiles")
         # 校验删除安全性：若已有启用的小组成员引用该预设，拒绝删除以防配置悬空

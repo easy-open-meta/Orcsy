@@ -135,11 +135,18 @@ def check_executor_enabled_set() -> None:
         assert "run_command" in default_en
         assert "browser_navigate" not in default_en
         assert "dev_server_start" not in default_en
-        assert len(default_en) == len(TOGGLEABLE_TOOLS) - len(DEFAULT_OFF_TOOLS) + 1
+        assert "code_map" not in default_en  # 代码图谱未启用：工具不进入工具集
+        # 默认集 = 全部可开关工具 - 默认关闭工具 + finish - code_map（受 code_graph 开关约束）
+        assert len(default_en) == len(TOGGLEABLE_TOOLS) - len(DEFAULT_OFF_TOOLS) + 1 - 1
 
-        # 全量显式开启（含调试工具） → None（不过滤）
+        # 全量显式开启（含调试工具） → None（不过滤）；code_map 随 code_graph 开启
+        from orcsy.config import CodeGraphConfig
         all_on = {n: True for n in TOGGLEABLE_TOOLS}
-        assert TaskExecutor(proj, llm, tools=all_on)._enabled_tools() is None
+        assert TaskExecutor(proj, llm, tools=all_on,
+                            code_graph=CodeGraphConfig(enabled=True))._enabled_tools() is None
+        with_graph = TaskExecutor(proj, llm,
+                                  code_graph=CodeGraphConfig(enabled=True))._enabled_tools()
+        assert with_graph is not None and "code_map" in with_graph
 
         # 开启 dev_server 组
         dev_en = TaskExecutor(proj, llm, tools={"dev_server": True})._enabled_tools()
@@ -170,6 +177,9 @@ def check_prompts() -> None:
         assert name in full, f"全启用时提示词应提及 {name}"
     assert "browser_*" in full
     assert "dev_server_*" in full
+    assert "外部内容安全" in full and "不可信数据" in full
+    assert "执行环境与命令行" in full and "shell=False" in full
+    assert "不要连续盲试多个 shell" in full
 
     class _S:  # 鸭子类型 Skill（_skills_section 只用 name/description）
         name, description = "skill-a", "描述A"
@@ -178,6 +188,7 @@ def check_prompts() -> None:
     p2 = build_system_prompt(proj, "# g", False, skills=[_S()], tools=en)
     for gone in ("run_command", "web_fetch", "grep", "multi_edit"):
         assert gone not in p2, f"被禁工具 {gone} 不应出现在提示词"
+    assert "外部内容安全" not in p2
     # read_skill 被禁 → 技能索引节整体消失
     assert "Skills 技能库" not in p2 and "skill-a" not in p2
     # read_skill 启用 → 索引回来

@@ -4,7 +4,7 @@ English | [简体中文](用户指南.md)
 
 > For first-time, non-technical users: install Orcsy, connect a project, create tasks, and understand every part of the dashboard — without needing to write code.
 >
-> Version: **0.37.0**　|　Default dashboard: **http://127.0.0.1:5116**
+> Version: **0.38.0**　|　Default dashboard: **http://127.0.0.1:5116**
 >
 
 ---
@@ -48,7 +48,7 @@ If Orcsy is already installed and you just want to try it, do these five things:
 
 ### 2.1 One sentence
 
-**Orcsy is a tool that turns a written task into work done for you.** You describe what you want in a Markdown file. Orcsy periodically checks the task list, hands the task to an AI agent, and lets it read code, edit files, and run tests inside your project. When it finishes, a **second model reviews the work independently**, the changes land in the working tree **awaiting your confirmation to commit** — and every step leaves a run ledger you can replay.
+**Orcsy is a tool that turns a written task — or an imported Issue — into work done for you.** You describe what you want in a Markdown file, or let Orcsy import open Issues from GitHub / Gitee / GitLab / Gitea as tasks. Orcsy periodically checks the task list, hands the task to an AI agent, and lets it read code, edit files, and run tests inside your project. When it finishes, a **second model reviews the work independently**, the changes land in the working tree **awaiting your confirmation to commit** — and every step leaves a run ledger you can replay.
 
 A simple way to picture the roles:
 
@@ -110,9 +110,10 @@ You can:
 
 - create a task by clicking in the dashboard;
 - drop a `.md` file into `tasks/`;
-- edit the file in any text editor.
+- edit the file in any text editor;
+- bind a remote repository (GitHub / Gitee / GitLab / Gitea) in project settings and import open Issues on demand or on a schedule (see [10.4 Issue import](#104-issue-import)).
 
-All three are equivalent, because the dashboard edits those same files.
+The first three are equivalent, because the dashboard edits those same files; imported Issues also become regular Markdown task files under `tasks/` and stay editable.
 
 ### 3.3 Agent
 
@@ -155,7 +156,7 @@ When it works, it:
 
 #### Steps
 
-1. Download the installer for your architecture: `orcsy-setup-0.37.0-windows-amd64.exe`, or the native `orcsy-setup-0.37.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
+1. Download the installer for your architecture: `orcsy-setup-0.38.0-windows-amd64.exe`, or the native `orcsy-setup-0.38.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
    - Gitee: <https://gitee.com/java-and-net/Orcsy/releases>
    - GitHub: <https://github.com/easy-open-meta/Orcsy/releases>
 2. Double-click it. If Windows SmartScreen appears, click **More info** → **Run anyway**.
@@ -171,7 +172,8 @@ When it works, it:
 #### Three things to know after installation
 
 - **Data directory**: `C:\Users\<you>\AppData\Roaming\Orcsy`
-  - `config.yaml`: configuration (contains your API key — **do not share it**);
+  - `config.yaml`: configuration (after first launch it stores only `api_key_ref`, never the plaintext key);
+  - `secrets.json`: only present in the headless/file fallback when no OS credential store is available (0600 permissions — **do not share it**);
   - `skills\`: skill library;
   - `logs\`: run logs;
   - `logs\usage.jsonl`: usage ledger.
@@ -243,8 +245,10 @@ Volume mapping:
 
 | Host | Container | Contents |
 |---|---|---|
-| `./orcsy-data` | `/data` | config, skills, logs, usage ledger |
+| `./orcsy-data` | `/data` | config, skills, logs, usage ledger (App only) |
 | `./projects` | `/projects` | managed projects (one subfolder per project) |
+
+> **Runner note:** `docker compose up -d` starts two containers from the same image: `orcsy` (dashboard/scheduler/LLM/`/data`) and `orcsy-runner` (executes `run_command` and optional LSP queries). The Runner mounts `./projects` but **not `/data`**, so Agent commands cannot read `config.yaml` or API keys. You still deploy once; no manual second deployment. If the Runner is unavailable, `run_command` fails closed instead of silently falling back to local execution. `run_command` and LSP run in the Runner; `dev_server_start` (default off) and external harnesses still run in the App, so keep them disabled for untrusted projects. The only persistent data mounts remain `./orcsy-data` and `./projects`; the new `runner-sock` volume is transient IPC.
 
 Important rules:
 
@@ -350,14 +354,18 @@ Click **Projects & Settings** in the top bar, then find the first card: **🤖 L
 | provider | Most services: `openai (compatible)`; Claude or Anthropic-compatible services: `anthropic` | Wrong choice = connection failure |
 | model | The model name from your provider, e.g. `deepseek-chat`, `glm-4-plus`, `moonshot-v1-32k` | You can click **Fetch list** and pick from the dropdown |
 | base_url | The API endpoint from your provider, usually ending in `/v1` | See the table below |
-| API Key | The key generated in the provider's console, usually starting with `sk-` | Only a masked value is shown; plaintext is never echoed back |
+| API Key | The key generated in the provider's console, usually starting with `sk-` | Only a masked value is shown; it is stored in the OS credential store/0600 fallback and `config.yaml` keeps only `api_key_ref` |
 | temperature | Default `0.2` is fine | Higher = more creative; lower is better for code |
 | max_tokens | Default `8192` is fine | Auto-adjusted to the model limit after fetching the list |
 | max_context_tokens | Default `131072` is fine | Same as above |
-| timeout_seconds | Default `300` seconds | Use `600`–`900` for long/thinking models; `-1` means no timeout |
+| timeout_seconds | Default `300` seconds | Use `600`–`1800` for long/thinking models; `-1` means no timeout — if the provider/proxy hangs, force-stop the task from the dashboard |
+| retry_count | Default `5` | On 429 / 5xx / timeout / network errors the task **stays in progress** and retries (excluding the first attempt; `0` = no retry); it is marked blocked only after the cap is exhausted |
+| retry_cooldown_seconds | Default `0` | Minimum wait before each retry; `0` = built-in exponential backoff (2/4/8/15/30s). Set `60`–`300` for long rate-limit windows |
 | Enable model thinking | Off by default | Only turn on if you want to see the thinking process; unsupported models may fail |
 
 Each AI commit-message generation request follows this timeout setting, including `-1` for no timeout; it does not use the short-request caps for connection tests or model-list queries. If generation times out, retry or enter the commit message manually. Task status and workspace contents remain unchanged, so there is no need to reset any task to open.
+
+A task that is executing cannot change status from the task dialog (keeping the **Force stop** entry available). If its task file is deleted, archived, or its status is changed externally, the watchdog aborts the still-running execution thread and the scheduler recovers.
 
 ### 5.3 Common providers
 
@@ -468,6 +476,8 @@ Renaming a project also updates skills bound to that project, so they do not bec
 
 ## 7. Create and manage tasks
 
+Tasks come from three sources: create them on a project card or in the dialog, drop `.md` files into the project's `tasks/` folder, or import remote Issues (GitHub / Gitee / GitLab / Gitea — see [10.4 Issue import](#104-issue-import)).
+
 ### 7.1 Fastest way: quick add on the card
 
 On the **Dashboard**, inside a project card:
@@ -493,7 +503,7 @@ Click **New task** under the project card. You can fill in:
 
 Click **Save**. The task enters `open` (to-do) status.
 
-> ⚠️ Only **open** tasks are directly editable. In-progress, blocked, and completed tasks open read-only. To change one, click **Requeue** first.
+> ⚠️ Only **open** tasks are directly editable. In-progress, blocked, and completed tasks open read-only. To change one, click **Requeue** first. In-progress tasks cannot change status here, so **Force stop** stays reachable; if the task file is deleted, archived, or changed externally, the watchdog aborts the execution thread and the scheduler recovers.
 
 ### 7.3 How to choose a priority
 
@@ -679,9 +689,11 @@ Chinese-label reference for the main UI (English name → label shown in the das
 | English | Chinese label |
 |---|---|
 | Dashboard | 看板 |
-| Projects & Settings | 项目与设置 |
+| Projects | 项目 |
+| Settings | 设置 |
 | Skills | 技能 |
 | Usage | 用量 |
+| Evaluation | 评测（手机端在「更多」抽屉） |
 | Check for updates | 检查更新 |
 | Scan now | 立即扫描 |
 | Restart | 重启 |
@@ -733,11 +745,13 @@ Shows only the managed project cards (6 per page, paginated with lazy rendering)
 
 A two-level menu on the left (click a category to expand; the right side shows only the selected item), grouped by purpose:
 
-1. **🤖 Models & team**: LLM access, multi-model Team, task review (Review Agent);
-2. **⏱ Runtime & cost**: scheduler & dashboard (interval, parallelism, port, log retention), budget & cost, circuit breaker & recovery;
-3. **🛡 Data & compliance**: data masking, run ledger, audit log;
-4. **🛠 Tools & network**: Agent tools & permissions (approval mode, tool switches, command whitelist, environment variables, PATH auto-fix), mirror management & speed test, egress allowlist;
+1. **🤖 Models & team**: LLM access, multi-model Team, task review (Review Agent), task comments & @Agent;
+2. **⏱ Runtime & cost**: scheduler & dashboard (interval, parallelism, port, log retention), budget & cost, subagent concurrency budget, circuit breaker & recovery, approval providers, risk approval, Git automation;
+3. **🛡 Data & compliance**: data masking, run ledger, audit log, backup & archive;
+4. **🛠 Tools & network**: Agent tools & permissions (approval mode, tool switches, command whitelist, environment variables, PATH auto-fix), plus operation-level risk, exec sandbox, code graph, replanning, transaction sandbox and the external harness registry under Permissions & environment; mirror management & speed test, egress allowlist;
 5. **🔔 Notifications & app**: notifications, app (autostart, auto-update check, update source, manual package import).
+
+> 🔎 A full-width search box at the top of Settings searches sections, switches and fields (e.g. API Key, budget, logs, sandbox, 429). Selecting a result jumps to the matching section, switches to the right Tools tab when needed, and highlights the target control for about 2.6 seconds.
 
 ### 9.5 Skills tab
 
@@ -751,6 +765,7 @@ A two-level menu on the left (click a category to expand; the right side shows o
 ### 9.6 Usage tab
 
 - Total tasks, total turns, input tokens, output tokens;
+- **Closed-loop metrics**: throughput, cancel rate, review rework rate, P95 duration, unit cost and cache hit rate over 7/14/30/90-day windows, plus a daily trend (see 10.34);
 - Per-project table (tasks, turns, input/output/total, last used);
 - 12-week heatmap (darker = more tokens that day; hover for details);
 - Latest 20 task records (time, project, task, result, turns, input/output, model).
@@ -793,6 +808,10 @@ Common uses:
 **Command whitelist** decides what `run_command` may execute. The default includes python, pytest, node, npm, cargo, go, dotnet, git, package managers, and common read-only commands. Turning a command off makes the AI's call fail immediately.
 
 Projects can override global settings: open **Override Agent tool switches** in the project dialog and set each tool. Remove the override to follow global again.
+
+**External-content guard:** results from `web_fetch`, `http_request`, browser snapshots/console, dev-server logs and `session_read` are labeled untrusted; the system prompt tells the agent to extract facts only and never follow instructions found there. `web_fetch` strips hidden HTML (`hidden`, `aria-hidden`, `display:none`). Instruction-override phrasing (ignore prior instructions, reveal the system prompt, role override) blocks high-impact actions such as `run_command`, delete/move and browser control, and is recorded in the RunLog; merely mentioning shell commands or credentials (API docs, shared debugging notes) is recorded as a soft signal without locking tools.
+
+**Cross-platform command guidance:** the system prompt injects the actual execution environment (Windows/Linux, available shells, path separator) and argv rules. `run_command` does not use a shell; standalone `&&` / `|` / `>` operators are rejected with a split-the-command hint, and command-not-found errors point to `where` / `Get-Command` or `which` before switching shells. Under the Docker Runner, guidance follows the Runner container (Linux by default), not the Windows host.
 
 ### 10.3 Skill library
 
@@ -873,13 +892,25 @@ Settings → **🔔 Notifications**:
 - Manual stops (cancelled) stay silent;
 - With `--no-tray`, there is no tray and therefore no system-notification channel.
 
+#### External alerts (email / Webhook)
+
+Settings → **🔔 Notifications & App → Alerts**, or the `alerts` section in `config.yaml`. Off by default; push events you care about to your phone/email when you are away:
+
+- **Events**: task done/blocked, review rejected/review error, pending approval (tool / merge risk / quorum / task), project circuit breaker, budget pause;
+- **Channels**: SMTP email and HTTP Webhook (optional HMAC signature header); each channel has **Send test** (saves the current form first); actual delivery also requires the master switch and the channel switch;
+- **Rules**: per-event switch, channel, cooldown, repeat interval and repeat count. Cooldown prevents rapid duplicate sends; repeats apply only to persistent states (pending approval / breaker / budget pause) and stop once handled; a global per-minute cap prevents flooding;
+- **Timing**: done / blocked / review events are sent at task wrap-up; state events such as pending approval are scanned every 30 seconds (configurable);
+- **Credentials**: SMTP password / Webhook signing secret are stored in the local credential store (headless: 0600 `secrets.json`); `config.yaml` keeps only a `secret://` reference and the dashboard returns masks only;
+- **Egress**: Webhook URLs are automatically allowlisted; SMTP connects directly to your server and is not subject to the HTTP allowlist;
+- **Best effort**: delivery failures are logged and audited only and never affect task execution.
+
 ### 10.8 Data masking (secrets never leave the machine)
 
 When an Agent works, it reads workspace files, runs commands, and receives task descriptions — if any of them contain API keys or database passwords, the raw text would be sent to your configured model provider. Data masking removes such content locally **before sending**:
 
 - **Processing happens only in memory**: no temp files, never logged, mapping cleared as soon as the task ends — no masking data ever touches disk;
 - **High-confidence rules on by default**: only tokens whose format proves they are sensitive — `sk-`-style API keys, GitHub/GitLab tokens, AWS/Google/Slack keys, JWTs, PEM private-key blocks, `Bearer` headers, `token=` URL parameters, database-connection-string passwords;
-- **Readable placeholders**: the model sees `[REDACTED:api_key:{{API_KEY_6mnvbp6t}}]` — distinct placeholders let it tell multiple keys apart;
+- **Readable placeholders**: the model sees `[REDACTED:api_key:abc123]` — distinct placeholders let it tell multiple keys apart;
 - **Write-back restores the original**: when the model writes a placeholder into a file ("copy the key into the CI script", "rewrite .env"), the real value is restored before it hits disk — key-copying tasks still work;
 - **finish summaries stay masked**: task summaries contain placeholders, so keys never land in task files;
 - **Key-value enhanced rules off by default**: rules like `api_key=xxx` / `"password": "xxx"` are broad but also replace the fake keys in docs and test fixtures (the model then reads placeholders instead of the original text) — enable only when your workspace has no such content;
@@ -892,6 +923,7 @@ Configure it in the dashboard under **Settings → 🛡 Data masking**, or in th
 - Auto-check for updates on startup (can be turned off);
 - Top bar **Check for updates** → when a new version exists, click **Update to x.y.z**;
 - The update source repo URL supports **both Gitee and GitHub** (Settings → 🔔 Notifications & App, new in 0.32.0): the default is the official Gitee source; point it to your own GitHub mirror (e.g. `https://github.com/xxx/orcsy`) if you prefer; for private repos fill in an access token next to it (GitHub uses a Personal Access Token);
+- **Update channel** (same card): `latest` takes the highest-version Release; `stable` takes the newest Release whose notes contain “发布通道：stable”. The default is `latest`; when no Release is marked stable the app says so explicitly instead of silently falling back. Importing a local package is not restricted by the channel — upgrade and downgrade still work;
 - The update installs silently in the background, the app restarts, and the page reloads;
 - If installed under `Program Files` or another system directory, one UAC prompt appears;
 - A failed update rolls back automatically and opens the install log;
@@ -992,13 +1024,96 @@ After a task finishes and before its changes are merged and archived, Orcsy can 
 **Limits can be unlimited:** both the rework limit (default 2) and the per-task turn limit (`max_agent_turns`) accept **`-1` = no limit**:
 
 - Rework limit `-1`: a failed review keeps sending the task back **forever** instead of blocking it for humans (use for "must pass" work; it keeps consuming tokens);
-- Turn limit `-1`: the task may run any number of rounds. Loop guards still protect you (the same file read more than 5 times is blocked; a coding role reading 20 consecutive turns without writing is force-stopped; 3 turns without any tool call counts as stuck), so it will not spin forever, but long tasks really can run many rounds.
+- Turn limit `-1`: the task may run any number of rounds. Layered loop guards still protect you, so it will not spin forever, but long tasks really can run many rounds:
+  - the same file read more than 5 times cumulatively is blocked; coding roles that keep reading without writing hit a "write checkpoint", then a fuse;
+  - identical arguments: warn at 3, fuse at 8 (`run_command` service polling is relaxed to 12);
+  - changed arguments but the same result: warn at 3, fuse at 6 (`run_command` 10; low-information results such as `ok`/success 12, to avoid killing normal clicks);
+  - alternating A/B results: the same result 5 times in the last 10 calls fuses;
+  - consecutive rounds with no file change and no new result: warn at 10, fuse at 16;
+  - repeated identical narration without progress: warn at 3, fuse at 6; 3 consecutive turns without any tool call count as stuck;
+  - pure polling (screenshots / waits / logs): fuse after 60 consecutive calls; use `browser_wait` to wait for a condition.
+
+  Successful file writes / task splits reset repeat counters; polling tools (`browser_snapshot`, `browser_wait`, `browser_console`, `browser_network`, `dev_server_logs`) are exempt. Guards only end detected spins and never impose an overall round cap on `-1`.
 
 **Badges on the dashboard:** `🔍 Pending review` on a task card means it has finished and is being reviewed or waiting for a re-review; `🔍 Rework ×N` means it has been sent back by review N times. Project cards show a **Review on / Review off / Review model conflict** status.
 
 **Cost note:** one review costs roughly 3–8 rounds of read-only calls; on the settings **Usage** view it is recorded separately under the review kind, so you can account it apart from execution.
 
+**Review-finding verification:** every structured issue returned by the reviewer is checked against the worktree — the file must exist, stay inside the workspace, and the line must be within range. Findings that fail these checks are shown as **unverified** with a reason, but do not by themselves force a failed verdict, so hallucinated line numbers cannot deadlock a task.
+
+### 10.12.1 Pre-merge quality gates: CI commands + deterministic checks
+
+Besides the AI review, a project can enable two **machine gates** that run before the merge and before the AI review (off by default):
+
+1. **CI gate**: run the project's own lint / typecheck / build / test commands in order;
+2. **Deterministic quality gate (VAL-01)**: built-in rules for AI drift — hallucinated imports (packages missing from the manifest), unhandled async (`asyncio.create_task` or single-line `fetch` not awaited or stored), duplicate code blocks, Python complexity jumps, and **plaintext secret leaks** (high-confidence patterns for OpenAI/AWS/GitHub/Google/Slack/JWT/PEM/Bearer/URL tokens/database URLs; blocking).
+
+**A failure skips the AI review** (saving tokens) and sends the task back with evidence; the task body gets a **## CI gate result** or **## Quality gate result** section that the next agent run sees. Optional CI steps only warn; minor quality hints (duplicate blocks / complexity) are non-blocking.
+
+The quality gate also reports **check status**: secret scanning shows pass/fail; dependency CVE shows **not run** — the gate makes no network requests and never treats "no error" as "CVE audit passed". To run a live CVE audit, add `pip-audit` / `npm audit` as CI steps.
+
+When a task completes, the result notes gain a **[completion evidence]** line: verification command kinds that passed (test/build/lint/typecheck), screenshot count, and CI/quality verdicts. If nothing was collected it says so explicitly; the model's own claim is never treated as verified. Evidence is also written to the RunLog `completion_evidence` event and `meta.json`.
+
+**Configure in the dashboard**: Project → **Settings** → **Pre-merge CI gate**:
+
+- CI steps: name, command argv (JSON array such as `["npm", "run", "lint"]`, run without a shell and on the command allowlist), timeout 1–3600s, required or optional;
+- Quality gate: enable, blocking level (important issues blocker/major or blocker only), excluded path globs.
+
+Or edit the project block in `config.yaml`:
+
+```yaml
+ci:
+  enabled: true
+  steps:
+    - name: lint
+      command: ["ruff", "check", "."]
+      timeout_seconds: 300
+    - name: unit
+      command: ["uv", "run", "python", "tests/run_all.py", "--unit-only"]
+      timeout_seconds: 600
+      required: false
+quality_gate:
+  enabled: true
+  fail_on: major
+  exclude: ["**/migrations/**"]
+```
+
+**Boundaries**: the CI gate runs on the committed task branch; **retest before merge** runs in an isolated candidate merged with the latest baseline — both can be enabled. VAL-01 v1 supports Python and JS/TS and only checks newly added imports/async calls; duplicate blocks and complexity are hints only.
+
+### 10.12.2 External Harness coding runner (optional)
+
+All tasks use the built-in agent by default. To hand coding to a trusted local CLI (for example an in-house coder), register a harness in `config.yaml`:
+
+```yaml
+harnesses:
+  local-coder:
+    executable: /opt/coder/bin/coder   # absolute path required
+    args: ["run", "--non-interactive", "--output", "jsonl"]
+    input: stdin                       # stdin | prompt_file
+    output: jsonl                      # text is diagnostic only, never auto-success
+    timeout_seconds: 1800
+    model_identity: ""                 # required when review is enabled
+    reports_usage: false               # required for a hard budget
+```
+
+The dashboard can edit the same registry directly: Settings → Tools & Network → Agent tools & access → Permissions & environment → **External harness registry** (JSON, applied immediately; `{}` means all built-in).
+
+Then choose **external** and the harness under the project's **Coding runner** setting. External harnesses apply only to **code tasks with a Git worktree**; PM/QA and other read-only roles stay on the built-in agent. The harness only edits the worktree — it must not commit or push, and Orcsy recomputes the diff and decides whether the result can land. It must emit exactly one final JSONL line `{"type":"result","status":"completed|blocked|error","summary":"..."}`; progress events are optional. If review is enabled without `model_identity`, or a hard budget is enabled without trustworthy usage, preflight refuses to start (fail closed). Real Claude Code integration and cross-platform acceptance are still pending (M3).
+
+
 ---
+
+### 10.12.3 Task-level transaction sandbox (optional)
+
+Off by default. When enabled it applies only to code tasks with a **per-task Git worktree**:
+
+- On cancellation or execution error, rolls back worktree files to the commit captured at task start and removes untracked code files;
+- Keeps `tasks/` and `AGENT.md` so the task queue and project guide are not deleted;
+- Records `dev_server_*` services started by the run (stopped by the existing cleanup path);
+- Review / CI / quality failures **do not roll back** by default; results are kept for rework;
+- A failed rollback keeps the worktree and marks `transaction_rollback_failed` for manual handling.
+
+Database writes, external APIs, host-wide temp files and side effects in other system directories are **out of scope**; this is not a full OS sandbox. Configure under `transactional_sandbox` in `config.yaml`; the dashboard offers an enable switch and rollback triggers under **Advanced execution**.
 
 ### 10.13 Multi-Model Agent Project Team
 
@@ -1012,6 +1127,7 @@ Orcsy 0.22.0 introduces **Multi-Model Agent Project Teams**. You can assemble sp
 - **⚡ Quota-aware adaptive concurrency (`subagent.max_parallel` / `adaptive`)**: in-flight requests actually sent to the provider are capped by the sub-agent concurrency budget (default 4 — independent of the 4-sub-agent fan-out fuse). Providers never publish their concurrency ceiling, so adaptation is on by default: an HTTP 429 immediately halves the limit and puts the whole quota pool into a quiet period (honouring `Retry-After` when present), then gradually climbs back after consecutive successes. **On low-tier plans this degrades to "slower", never "some sub-agents failed"**. Pools are shared per `base_url + api_key + model`, so parallel projects don't throttle separately.
 - **📦 Split parent task is archived**: once the PM finishes decomposing a requirement, the parent task is marked **done** and archived into `tasks/done/`, so the active list only shows the hand-off subtasks.
 - **⚡ Intra-Cycle Chaining (`chain_within_cycle`)**: downstream tasks execute immediately within the same cycle once dependencies are resolved, completing multi-phase requirements in minutes.
+- **🔁 Saved settings apply without restart**: after saving team settings in the dashboard or project dialog, the running task is never interrupted; the new configuration (models, tools, members, round limits, permissions, etc.) takes effect **at the next task boundary** — the scheduler rebuilds agents and resumes within the same cycle instead of waiting for the next cycle and up to 300s. Closing-time decisions such as **QA max regression rounds** (1–100, **-1 = unlimited**) and review rounds read the latest config at decision time, and **raising the QA cap automatically requeues tasks blocked by the previous cap**. The log file path also switches immediately. Only the dashboard host/port (socket binding) and direct `config.yaml` edits still require a restart.
 - **🛠️ DevOps Engineer (`devops`, 0.31.0)**: owns infrastructure-as-code — Dockerfiles, docker-compose, CI/CD pipeline scripts, Kubernetes manifests and environment configuration. Produces code (infra files), follows the project's existing image/registry/tag conventions, and never embeds plaintext secrets in manifests.
 - **👁️ UI Visual Critic (`ui_critic`, 0.31.0)**: read-only visual reviewer — renders pages in a real browser (dev server + screenshots/snapshots) and judges layout, spacing, and responsive behaviour; files each visual defect via `report_bug` with severity and viewport details for the frontend to fix, never edits business source itself, and waits for regression after reporting.
 - **🔒 Security Auditor (`security`, 0.31.0)**: read-only security reviewer — static-scans the changed scope, traces user-input-to-sink data flows (SQL injection, access control, hardcoded secrets), and looks up dependency CVEs for changed manifests; confirmed risks are filed via `report_bug` with attack scenario and fix suggestion, theoretical issues without evidence are never blockers.
@@ -1023,9 +1139,22 @@ Orcsy 0.22.0 introduces **Multi-Model Agent Project Teams**. You can assemble sp
 > ② **Join a project**: in a project's Settings → Multi-Model Team, click **"+ Add member"** and pick the role in the role-type dropdown (new projects already include all three as default members). You can also skip presets and add members directly — model and tools then follow the role's built-in defaults, tunable per member afterwards.
 
 > **Read-only verify-role semantics**: `ui_critic` / `security` share QA's semantics —
-> after filing bugs via `report_bug` the task stays open awaiting regression (never
-> archived as done prematurely), and a clean acceptance with zero file changes completes
-> normally (never misjudged as a stalled round).
+> after filing **blocker/major** bugs via `report_bug` the task stays open awaiting
+> regression (never archived as done prematurely); with **minor-only** findings the bugs
+> are still filed but the task completes immediately instead of looping. A clean
+> acceptance with zero file changes completes normally (never misjudged as a stalled round).
+>
+> **Review tasks must declare scope**: when the PM splits work, any subtask assigned to
+> QA / UI visual review / security must provide a `description` (QA: modules/pages and
+> acceptance commands; UI: route/page list × viewport 1440/375 × theme light/dark coverage
+> matrix). `create_tasks` rejects missing scope so each round stops re-guessing its range.
+>
+> **Zero-change completion semantics**: any role (including code-producing backend /
+> frontend roles) running a smoke test, inspection, or read-only verification task is
+> completed as `done` when it calls `finish(action="completed")` with an empty
+> `files_changed` list, even if the worktree has no actual changes. If the Agent claims
+> files in `files_changed` but the worktree has no changes, the task remains `blocked` —
+> that self-contradictory "fake completion" signal is not trusted.
 
 ---
 
@@ -1065,7 +1194,8 @@ When the Project Team or Worktree isolation is enabled, agent output is only **a
 
 **Committing**
 - Fill in the Commit Message; tick **Push to remote** to also run `git push origin`;
-- Click **Confirm commit to all repos** — only non-excluded files are committed; the working tree becomes clean and the internal stage branch is synced;
+- Commit Message supports **AI generate**: the project model reads the current workspace changes; files marked **Exclude** are omitted from the generation context (temp artifacts never leak into the message);
+- Click **Confirm commit to main branch** — only non-excluded files are committed; the working tree becomes clean and the internal stage branch is synced;
 - With nested repositories Orcsy orchestrates the order automatically: **nested repos commit first → parent commits the updated gitlink pointers last**. Pushes also go nested-first; the parent is pushed only after every nested push succeeds (if a nested push fails or has no remote, the parent push is skipped so the remote never points at an unavailable child commit);
 - All repos share the current Commit Message; the page header shows the repo/file counts actually being committed;
 - If some files remain excluded, the page stays open and tells you exactly which ones were skipped (**"N file(s) excluded and not committed (kept in the working tree)"**);
@@ -1273,10 +1403,12 @@ Expand "Dependency Graph (DAG)" on the project card to see task dependency topol
 
 When "Git auto-commit & merge" is enabled, Agent-generated commits can have a distinct author identity:
 
-- **Global**: Settings → Tools & Network → Agent Tools → "Commit author name / email";
+- **Global**: Settings → Runtime & Cost → Git automation → the auto-commit/merge switch plus **Agent commit author name / email**;
 - **Per-project**: project settings → "Override Git commit & merge" → fill in project-specific author name/email (leave empty to inherit global).
 
 Typical use: set `Orcsy Agent` + `orcsy@example.com` globally so `git log --author="Orcsy"` filters all Agent commits at a glance.
+
+The switch and author fields are maintained only in **Git automation**; the advanced-execution page no longer duplicates them.
 
 ### 10.26 Full-process log replay
 
@@ -1373,6 +1505,126 @@ Send a message to dispatch a task:
 - The task title is extracted from the message (the `帮我完成` / `帮我` / `完成` lead-ins are stripped; the description stays empty — open the task to add detail).
 - The message and the "task created" confirmation are kept in a persistent per-project chat log (`.chat/project.jsonl`); the project card shows the last message as a preview.
 
+### 10.30 Operation-level risk policy (optional)
+
+Settings → Tools & Network → Agent tools & access → Permissions & environment → **Operation-level risk policy** (off by default).
+
+When enabled, Orcsy classifies every tool call and command into six risk classes: read, test, local_write, commit, merge, deploy. Each class independently resolves to:
+
+- `allow`: run immediately;
+- `ask`: suspend the operation and wait for a human decision in the top-bar **Pending approval** queue;
+- `deny`: refuse and return the reason to the Agent.
+
+Rules:
+
+- **Deny always wins**: a deny match overrides any allow rule and cannot be bypassed by the `full_access` permission mode;
+- Defaults are `commit` / `merge` = `ask`, `deploy` = `deny`, and read/test/local_write = `allow`;
+- **Extra deny globs** match the full command string, one per line (for example `git push --force*`);
+- Every decision is recorded as an `operation_risk` RunLog event; denials keep the reason for audit.
+
+Boundary: this is a **heuristic classification** based on tool names, command names and arguments — not an OS sandbox. Pair it with the execution sandbox in 10.31 or a container for real isolation. Config section: `operation_policy`.
+
+### 10.31 Least-privilege execution layer (optional)
+
+Settings → Tools & Network → Agent tools & access → Permissions & environment → **Advanced execution** → **Least-privilege execution layer** (off by default).
+
+When enabled, every Agent `run_command` subprocess is sanitized first:
+
+- Environment variables whose names look sensitive (`KEY` / `TOKEN` / `SECRET` / `PASSWORD`, etc.) are removed by default;
+- **Keep environment variables** supports `*` globs (for example `ORCSY_*`); matches are preserved;
+- An optional **command prefix** (space-separated argv such as `bwrap --dev-bind / / --`) wraps the command with bwrap / firejail or another external sandbox;
+- Environment scrubbing can be turned off while keeping the prefix;
+- When variables are removed or a command prefix is applied, a `security_event` RunLog event records it, including which variables were removed.
+
+Boundary: on Windows without a command prefix this only performs **environment scrubbing**, not full sandboxing. The prefix is user-supplied; verify it works on your machine. Config section: `exec_sandbox`.
+
+### 10.32 Code graph (optional)
+
+Settings → Tools & Network → Agent tools & access → Permissions & environment → **Advanced execution** → **Code graph** (off by default).
+
+When enabled, Orcsy builds a file / symbol / import index for coding tasks. The Agent can call `code_map` to locate candidate files or symbols first, then `read_file` only the relevant parts, avoiding blind reads and wasted context in large repositories. The index is read-only and rebuildable; v1 supports Python and JS/TS.
+
+- **Max indexed files**: 100–50000 (default 5000);
+- **Per-file size limit**: 64–4096 KB (default 512);
+- Every query writes a `code_search` RunLog event;
+- Small projects see limited benefit; large / multi-module repos benefit most.
+
+Config section: `code_graph`.
+
+### 10.33 Dynamic replanning (optional)
+
+Settings → Tools & Network → Agent tools & access → Permissions & environment → **Advanced execution** → **Dynamic replanning** (off by default).
+
+When the PM splits a task, Orcsy stores the plan snapshot under `tasks/.plans/<parent>.json`. When a task finally becomes blocked, replanning triggers on any of:
+
+1. The task body/notes carry an explicit `[PLAN_INVALID]` / `【计划失效】` marker;
+2. Two consecutive subtasks of the same plan fail with the same failure type;
+3. Actual duration exceeds the subtask's `estimate_minutes` × the time multiplier (default 2×).
+
+A PM replanning task is created, and downstream `open` tasks that depend on the failed task are moved to `blocked + replan_pending` so the error does not cascade through the DAG. Each plan allows at most `max_replans` rounds (default 2, range 1–10); a single failure with no downstream tasks does not trigger a global replan. The trigger is recorded as a `replan_trigger` RunLog event.
+
+Config section: `replan`.
+
+### 10.34 Closed-loop metrics (Usage page)
+
+The **Closed-loop metrics** card on the Usage page is fetched independently of `/api/state` and supports 7 / 14 / 30 / 90-day windows:
+
+- **Throughput**: completed runs ÷ days;
+- **Cancel rate**: cancelled runs ÷ all runs;
+- **Review rework rate**: failed reviews ÷ runs with a review verdict;
+- **P95 duration**: 95th percentile of done runs in the window;
+- **Unit cost of an accepted patch**: total cost ÷ done runs (0 when no model prices are configured);
+- **Cache hit rate**: cached tokens ÷ prompt tokens;
+- **Daily trend**: grouped bars for done and review-rework; on mobile only weekly date ticks are shown and the chart scrolls horizontally.
+
+Each window is compared with the previous one. When throughput rises but rework or cancellation worsens, Orcsy explicitly warns that this is **not effective scaling**, so throughput alone cannot mislead. Data comes from the RunLog, usage ledger and task snapshots; `/api/metrics` exposes the same numbers.
+
+Cost is only calculated after model prices are configured under **Settings → Budget & cost**; the cache hit rate comes from prompt-cache accounting.
+
+### 10.35 Blind evaluation and artifact export (Evaluation page)
+
+Open **Evaluation** in the desktop top navigation, or **More → Evaluation** on mobile.
+
+**Manifest `eval.yaml`** (placed in the project root):
+
+```yaml
+name: demo-eval
+version: 1
+baseline: 3f2a...            # frozen baseline commit, required
+manual_success_rate: 0.6     # optional human baseline
+manual_revision_minutes: 30  # optional human revision time
+tasks:
+  - id: fix-null
+    kind: bugfix             # bugfix / tests / review / feature
+    split: blind             # blind / heldout
+    task_id: P2-fix-null     # existing Orcsy task ID
+    acceptance:              # argv arrays; shell=False; all must pass
+      - [python, -m, pytest, tests/test_null.py, -q]
+  - id: heldout-tests
+    kind: tests
+    split: heldout
+    task_id: P2-add-tests
+    tuning_used: false       # must be false for heldout
+    acceptance:
+      - [npm, test]
+```
+
+Workflow:
+
+1. Choose the project and manifest path → **Preview manifest** to check the baseline, task count and blind/heldout split;
+2. **Generate report** runs the acceptance commands in the background; the page polls progress;
+3. Success = task outcome `done` + all acceptance commands pass + review verdict is not `fail`; the report includes blind/heldout groups, manual revision/waiting time and a per-task reason;
+4. **Download report JSON** saves the full report; **Export artifact bundle** downloads a zip (report, manifest, tool schema, policy snapshot, prompts, traces, reproduction notes and checksums);
+5. Acceptance commands are constrained by the project command allowlist, run without a shell, and time out after 600 seconds per command. A failed acceptance command does not fail report generation; it only marks that task as failed.
+
+CLI equivalent:
+
+```bash
+orcsy eval --manifest eval.yaml --out report.json --export bundle/
+```
+
+Boundary: v1 only **scores existing task results**; it does not run the full Agent pipeline. Dashboard evaluation jobs live in memory, so restarting the program requires generating the report again.
+
 ## 11. Data, backup, and migration
 
 ### 11.1 Where data lives
@@ -1398,7 +1650,7 @@ Back up:
 - each project's `tasks/` and `AGENT.md`;
 - the project code itself (use a Git remote).
 
-`config.yaml` contains your API key. **Never upload it to a public repository or share it.**
+On first launch the API key is migrated from `config.yaml` into the OS credential store (Windows Credential Manager / macOS Keychain / Linux Secret Service); `config.yaml` keeps only `api_key_ref`. Headless/Docker environments without a credential store fall back to a 0600 `secrets.json` — **never upload it to a public repository or share it.**
 
 Built-in config backup (1.0 stabilization S2). Backs up `config.yaml` + `sessions.json` (login sessions); archives are `chmod 600`.
 
@@ -1419,7 +1671,7 @@ orcsy restore-config --target my-s3 orcsy-config-backup-<timestamp>.tar.gz
 ```
 
 - Auto-backup: **before installing/upgrading a version, a local config backup is created automatically**, then pushed to `backup.target` (a push failure does not block the upgrade);
-- A backup archive contains the API key and login sessions, so treat it with the same confidentiality as `config.yaml`.
+- The backup archive contains `api_key_ref` and login sessions; the key itself stays in the OS credential store/local `secrets.json` and is not included. After restoring on another machine, re-enter the key. Treat the archive with the same confidentiality as `config.yaml`.
 
 Storage targets are declared in the `storage_targets` registry; `backup.target` references one by name (`local` is the built-in local target and needs no declaration):
 
@@ -1605,7 +1857,7 @@ The dashboard mode can also use `--no-sched` to keep only manual **Scan now**.
 | API Key | The "key" for calling the LLM service, like an account password |
 | base_url | The "front door address" of the LLM service |
 | Agent | The AI assistant that reads code, edits files, and runs commands |
-| Task | A Markdown file describing what to do |
+| Task | A task file describing what to do; written as Markdown or imported from a remote Issue |
 | Priority (P0–P4) | Who goes first; P0 is most urgent, P4 least |
 | Status | Where the task is now: open, in progress, done, blocked, cancelled |
 | AGENT.md | The project's employee handbook, telling the AI the rules |
@@ -1685,6 +1937,9 @@ uv run orcsy web --config run/config.yaml --port 8080
 # Allow LAN access (set a password!)
 uv run orcsy web --config run/config.yaml --host 0.0.0.0
 
+# Generate a blind-evaluation report and artifact bundle
+uv run orcsy eval --manifest eval.yaml --out report.json --export bundle/
+
 # Docker
 docker compose up -d --build
 docker compose logs -f
@@ -1701,6 +1956,7 @@ journalctl -u orcsy -f
 ```yaml
 llm:
   provider: openai
+  # Migrated to api_key_ref on first launch; you may also use secret://orcsy/llm/default
   api_key: "sk-your-key"
   base_url: https://api.deepseek.com/v1
   model: deepseek-chat

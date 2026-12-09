@@ -5,7 +5,7 @@ import { isMobile } from './mobile'
 
 export const store = reactive({
   state: null as AppStateT | null,
-  view: 'dash' as 'dash' | 'projects' | 'settings' | 'skills' | 'usage',
+  view: 'dash' as 'dash' | 'projects' | 'settings' | 'skills' | 'usage' | 'eval',
 })
 
 // 设置页当前展开的功能分区（手风琴 key）；跨视图跳转定位用（openSettingsSection）
@@ -68,8 +68,10 @@ export const ui = reactive({
   browserPick: null as ((path: string) => void) | null,
   browserStart: '',
   browserMode: 'dir' as 'dir' | 'file',
-  // 自更新重启窗口：触发后页面显示全屏进度，应用回来即自动 reload 并核对版本
+  // 自更新/重启等待窗口：触发后页面显示全屏进度，应用回来即自动 reload；
+  // restartKind 决定遮罩文案（update=安装更新；restart=用户点「重启」）
   restarting: false,
+  restartKind: 'update' as 'update' | 'restart',
   // 审批面板：故意不进 anyModal——面板打开时轮询必须继续，
   // pending 列表（store.state.approvals）才能实时刷新、处理后即时消失
   approvalDlg: false,
@@ -103,9 +105,10 @@ export function clearPendingUpdate(): void {
 // 版本号/新界面即刻生效；开启鉴权时 reload 后落在登录层属预期）。
 // 探测持续 5 分钟不放弃（安装+重启可能超过 90 秒）；遮罩 90 秒后自动撤除
 // （不阻塞页面正常轮询与交互），探测成功仍会自动 reload
-export function beginRestartWait(target?: string): void {
+export function beginRestartWait(target?: string, kind?: 'update' | 'restart'): void {
   if (target) markPendingUpdate(target)
   if (ui.restarting) return
+  ui.restartKind = kind ?? (target ? 'update' : 'restart')
   ui.restarting = true
   window.setTimeout(() => { ui.restarting = false }, 90000) // 遮罩 90 秒撤除，探测继续
   const probe = window.setInterval(() => {

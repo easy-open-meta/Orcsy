@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import time
 from logging.handlers import RotatingFileHandler
@@ -41,6 +42,40 @@ def setup_logging(level: str = "INFO", file: str = "logs/orcsy.log") -> logging.
 
 def get_logger(name: str) -> logging.Logger:
     return logging.getLogger(f"orcsy.{name}")
+
+
+def reconfigure_log_file(file: str) -> str:
+    """把文件日志热切换到新路径（保存设置后立即生效，不需要重启）。
+
+    先挂新 handler 再摘旧 handler，避免切换瞬间丢日志；路径未变返回空串。
+    Windows 上旧文件句柄必须先关闭才能改名/归档，这里同步 close。
+    失败抛 OSError，由调用方决定是否忽略（旧 handler 不受影响）。
+    """
+    logger = logging.getLogger("orcsy")
+    target = Path(file)
+    if not target.is_absolute():
+        target = Path.cwd() / target
+    target = target.resolve()
+    existing = [h for h in logger.handlers if isinstance(h, logging.FileHandler)]
+    if len(existing) == 1:
+        current = Path(getattr(existing[0], "baseFilename", "")).resolve()
+        if os.path.normcase(str(current)) == os.path.normcase(str(target)):
+            return ""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    level = existing[0].level if existing else logging.DEBUG
+    formatter = existing[0].formatter if existing else logging.Formatter(_FMT)
+    handler = RotatingFileHandler(
+        target, maxBytes=_MAX_LOG_BYTES, backupCount=_BACKUP_COUNT, encoding="utf-8")
+    handler.setLevel(level)
+    handler.setFormatter(formatter)
+    logger.addHandler(handler)
+    for h in existing:
+        logger.removeHandler(h)
+        try:
+            h.close()
+        except Exception:  # noqa: BLE001 — 关闭旧句柄失败不阻断切换
+            pass
+    return f"日志文件已切换到 {target}"
 
 
 def anchored_log_path(config) -> Path:

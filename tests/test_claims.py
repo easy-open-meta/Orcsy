@@ -21,6 +21,8 @@ from orcsy.claims import ProjectClaims
 from orcsy.config import LLMConfig, ProjectConfig
 from orcsy.executor import TaskExecutor
 from orcsy.task_model import (append_progress, parse_task_file,
+                              set_task_file_block_notes,
+                              set_task_file_block_reason,
                               set_task_file_review_pending, set_task_file_status)
 
 
@@ -46,6 +48,12 @@ def check_fingerprint_stability() -> None:
         set_task_file_status(task.path, "in_progress")
         append_progress(task.path, "第1轮 · read_file")
         set_task_file_review_pending(task.path, True)
+        # 受阻原因/说明同样是系统状态：重新入队时会被清除，不能影响指纹
+        # （否则「认领→_mark_in_progress 清空→提交前校验」每次都判 stale_lease）
+        set_task_file_block_reason(task.path, "stale_lease")
+        set_task_file_block_notes(task.path, "旧的受阻说明")
+        set_task_file_block_reason(task.path, "")
+        set_task_file_block_notes(task.path, "")
         task2 = parse_task_file(task.path)
         assert claims.fingerprint(task2, model="m1", agent_key="backend") == fp
 

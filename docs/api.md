@@ -29,8 +29,11 @@
 | `/api/auth` | GET | 认证状态：`{"ok", "app", "enabled", "authed"}`；看板启动首查 |
 | `/api/login` | POST | `{password, remember_me?}` → `{ok, token, expires_in}`；失败按 IP 熔断 |
 | `/api/logout` | POST | 注销当前会话 |
-| `/api/state` | GET | 全量看板状态（项目/任务/用量/配置回显）；`?summary=true` 移动端轻量摘要 |
+| `/api/state` | GET | 全量看板状态（项目/任务/用量/配置回显），含 `secret_store` 凭据后端与 15s 缓存的 `runner_health`；`?summary=true` 移动端轻量摘要 |
 | `/api/logs` | GET | 轻量日志尾部（最多 60KB，`{ok, log_tail}`）；移动端日志区展开期间的实时刷新用，不带全量状态 |
+| `/api/metrics` | GET | 成本/质量/返工闭环指标：`?project=&days=1~180&compare=1`；含单位合格补丁成本、返工率、取消率、P95、缓存命中、等待时间、人工修订时间与审查问题采纳/误报率；响应含版本与口径定义，可直接导出 |
+| `/api/replan` | GET | ORC-01 计划快照/重规划历史：`?project=&limit=100`；返回任务数、失败数、重规划次数、history 与计划任务清单 |
+| `/api/runs/detail` | GET | 单 run 回放：`?project=&run_id=&offset=&limit=&agent=`；`agent` 按 actor/agent_name/role 过滤消息级事件 |
 | `/api/config` | POST | 分块保存设置（`{llm?, scheduler?, web?, ...}`；键缺失=保持现值）。`web.auth_password` 清空且无 `api_keys` 时，非回环 host 自动收回 `127.0.0.1`（关闭手机远程连接，消息中说明） |
 
 ### 调度与任务
@@ -43,7 +46,7 @@
 | `/api/task/delete` / `/api/task/clear` | POST | 删除 / 清空任务（连同其评论） |
 | `/api/task/reorder` | POST | 任务排序 |
 | `/api/task/stop` | POST | 强制停止执行中的任务 |
-| `/api/project` | POST | 新建/编辑项目（含小组、专属模型/审查覆盖；`original_name` 供改名） |
+| `/api/project` | POST | 新建/编辑项目（含小组、专属模型/审查覆盖、合入前 CI 门禁 `ci` 与确定性质量门 `quality_gate`；`original_name` 供改名） |
 | `/api/project/delete` / `/api/project/discard` / `/api/project/resume` | POST | 移除 / 丢弃 / 熔断恢复 |
 | `/api/project/commit` | POST | 人工把关提交：`{project, message, push?}` |
 
@@ -58,6 +61,8 @@
 
 - `POST /api/config` 的**键缺失 = 保持现值**（全部分区一致）——看板分块保存
   与第三方脚本的局部更新都依赖此语义，变更需走 deprecation 流程。
+- `POST /api/config` 的 `update.channel` 取 `latest` / `stable`（非法值返回 `400`）；
+  缺键保持现值。通道只影响 Orcsy 程序自更新；手动导入本地安装包不受限制。
 - 任务状态域：`open / in_progress / done / blocked / cancelled`，外加审批挂起态
   `awaiting_approval`（2026-11-30 新增，见 [`design-task-comments-approval.md`](design-task-comments-approval.md)）。
   **这是对原「五状态固定」承诺的一次显式扩展**，兼容性约定如下：
@@ -70,6 +75,12 @@
   返回的 `version_token` 作为 `base_version`；提供基准且版本不符时返回
   `409` 与最新任务内容（`latest_task`）。未提供基准时直接保存；
   `force_overwrite: true` 可跳过版本比对。
+- `POST /api/project` 的 `ci` / `quality_gate` 键缺失 = 保持原值（兼容旧调用方）；
+  显式 `null` = 清除。`runner` 取 `builtin`（默认）或 `external`；external 时
+  `harness` 必须引用配置顶层 `harnesses` 注册表中的名称，否则返回 `400`。`ci.steps[].command` 为 argv 数组（不经 shell）且须在项目命令
+  白名单内；非法结构/重复步骤名/超时越界返回 `400`。`quality_gate.fail_on` 取
+  `major`（默认，blocker/major 阻断）或 `blocker`，`exclude` 为相对项目根的 glob 数组。
+  两者默认关闭，未配置时任务执行与合入行为完全不变。
 
 ## 已知非契约端点（会变，勿依赖）
 
@@ -87,7 +98,7 @@
 `{project, body}` → 解析 `@成员` → 建任务并写 `assignee`：0 个 @ 走 PM 拆单、1 个 @
 定向指派该成员、≥2 个 @ 建任务并逐成员征求只读建议；未知成员/空消息返回 `400`）。
 
-`/api/llm/*`、`/api/mirror/*`、`/api/skill/*`、`/api/update/*`、`/api/browse`、
+`/api/eval/*`（清单预览/后台报告/工件包下载）、`/api/llm/*`、`/api/mirror/*`、`/api/skill/*`、`/api/update/*`、`/api/browse`、
 `/api/mkdir`、`/api/artifact`、`/api/audit`、`/api/egress`、`/api/guide`、
 `/api/approval`、`/api/risk-approval`、`/api/risk-approval/callback/*`、
 `/api/runlog/*`、`/api/dashboard/*`、`/api/backup`、

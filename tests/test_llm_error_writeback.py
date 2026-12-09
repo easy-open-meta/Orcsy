@@ -46,7 +46,10 @@ def run_agent(proj: ProjectConfig, post) -> str:
     try:
         agent = ProjectAgent(proj, LLMConfig(api_key="k",
                                              base_url="http://localhost:9",
-                                             model="m"))
+                                             model="m",
+                                             # 本测试验证错误回写，不验证重试；
+                                             # 关闭重试避免 2×5 次指数退避拖过测试超时
+                                             retry_count=0))
         results = agent.scan_and_work()
         return results[0].outcome if results else ""
     finally:
@@ -60,6 +63,7 @@ def check_timeout_message() -> None:
     用户只看到「请求大模型失败：timed out」无从下手。
     """
     import httpx
+
     from orcsy.llm import LLMClient
 
     cfg = LLMConfig(api_key="k", base_url="http://localhost:9", model="m",

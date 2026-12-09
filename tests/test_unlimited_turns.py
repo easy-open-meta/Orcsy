@@ -8,8 +8,8 @@ sanity_ceiling，导致用户显式配置 -1 的 QA 全流程 E2E 在第 121 轮
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -20,7 +20,7 @@ from orcsy.tools import FinishSignal, ToolContext
 
 
 class _ManyTurnsLLM(LLMClient):
-    """替身：连续 N 轮调用 run_command（写操作，不触发只读熔断），最后 finish。"""
+    """替身：连续 N 轮写入不同文件（每轮都有实质进展，不触发循环护栏），最后 finish。"""
 
     def __init__(self, cfg: LLMConfig) -> None:
         super().__init__(cfg)
@@ -30,12 +30,14 @@ class _ManyTurnsLLM(LLMClient):
         self._scripted_turn += 1
         self.usage["turns"] = self._scripted_turn
         if self._scripted_turn < 130:
+            i = self._scripted_turn
+            args = json.dumps({"path": f"out{i}.py", "content": f"x = {i}\n"})
             return (
                 {"role": "assistant", "content": None,
-                 "tool_calls": [{"id": f"c{self._scripted_turn}", "type": "function",
-                                 "function": {"name": "run_command",
-                                              "arguments": '{"command": ["echo", "x"]}'}}]},
-                [(f"c{self._scripted_turn}", "run_command", '{"command": ["echo", "x"]}')],
+                 "tool_calls": [{"id": f"c{i}", "type": "function",
+                                 "function": {"name": "write_file",
+                                              "arguments": args}}]},
+                [(f"c{i}", "write_file", args)],
                 "",
             )
         return (
@@ -53,7 +55,7 @@ def test_unlimited_not_capped_at_120() -> None:
     """max_turns=-1：跑到第 130 轮仍能继续（不被 120 硬墙截断），最终正常 finish。"""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
-        ctx = ToolContext(root=Path(tmp), enabled_tools=frozenset({"run_command", "finish"}))
+        ctx = ToolContext(root=Path(tmp), enabled_tools=frozenset({"write_file", "finish"}))
         client = _ManyTurnsLLM(LLMConfig(api_key="k", base_url="http://localhost:9",
                                          model="m"))
         client.reset("sys")
@@ -71,7 +73,7 @@ def test_finite_max_turns_still_caps() -> None:
     """有限轮数（如 10）仍然严格生效（保持既有语义）。"""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
-        ctx = ToolContext(root=Path(tmp), enabled_tools=frozenset({"run_command", "finish"}))
+        ctx = ToolContext(root=Path(tmp), enabled_tools=frozenset({"write_file", "finish"}))
         client = _ManyTurnsLLM(LLMConfig(api_key="k", base_url="http://localhost:9",
                                          model="m"))
         client.reset("sys")
@@ -168,7 +170,9 @@ def test_read_command_alternation_still_guarded() -> None:
                 args = json.dumps({"path": "target.py"})
             else:
                 name = "run_command"
-                args = json.dumps({"command": ["echo", "scan"]})
+                # 每轮命令输出都不同：避免触发「相同参数/相同结果」循环护栏，
+                # 专门验证 run_command 不能重置只读熔断计数。
+                args = json.dumps({"command": ["echo", f"scan-{self.n}"]})
             return (
                 {"role": "assistant", "content": None,
                  "tool_calls": [{"id": f"c{self.n}", "type": "function",

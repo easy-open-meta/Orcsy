@@ -86,6 +86,7 @@ def tool_create_tasks(ctx: ToolContext, args: dict) -> str:
     支持：
     - assignee：指派负责角色（项目小组模式下校验是否在已启用可指派角色内）；
     - depends_on / depends_on_refs：声明外部前置任务 ID 或批内下标依赖，落盘前校验环依赖；
+    - estimate_minutes：预估耗时，供动态重规划（ORC-01）判断是否超时；
     - parent_id / split_depth / created_by：防递归无限拆分与链路追踪。
     """
     task = ctx.current_task
@@ -156,6 +157,14 @@ def tool_create_tasks(ctx: ToolContext, args: dict) -> str:
                     f"错误：第 {idx + 1} 个子任务指派的角色 {assignee!r} 不可用或未启用。"
                     f"本项目当前可用角色：{', '.join(sorted(assignable_roles))}"
                 )
+            role_type = str((ctx.team_roles.get(assignee) or {}).get("role") or "")
+            if role_type in ("qa", "ui_critic", "security") and len(description) < 20:
+                return (
+                    f"错误：第 {idx + 1} 个子任务「{title}」指派给 {role_type}，"
+                    "必须提供 description 说明审查范围与验收标准（至少 20 字）。"
+                    "QA 写清模块/页面范围与验收命令；UI 审查写清 路由/页面清单 × "
+                    "视口(1440/375) × 主题(明/暗) 的覆盖矩阵，避免每轮重新猜审查范围。"
+                )
 
         labels_raw = it.get("labels")
         labels: list[str] = []
@@ -186,6 +195,14 @@ def tool_create_tasks(ctx: ToolContext, args: dict) -> str:
                     return f"错误：第 {idx + 1} 个子任务不能依赖自身（depends_on_refs={r}）"
                 refs.append(r)
 
+        estimate_raw = it.get("estimate_minutes")
+        estimate: int | None = None
+        if estimate_raw is not None:
+            if (isinstance(estimate_raw, bool) or not isinstance(estimate_raw, int)
+                    or not 1 <= estimate_raw <= 1440):
+                return f"错误：第 {idx + 1} 个子任务的 estimate_minutes 应为 1~1440 的整数"
+            estimate = estimate_raw
+
         slug = re.sub(r"\s+", "-", title)
         slug = re.sub(r"[^\w\-]", "", slug).strip("-")[:40].strip("-") or "task"
         base = f"{priority}-{slug}"
@@ -205,6 +222,7 @@ def tool_create_tasks(ctx: ToolContext, args: dict) -> str:
             "requires_human_approval": requires_human_approval,
             "ext_deps": ext_deps,
             "refs": refs,
+            "estimate_minutes": estimate,
         })
 
     # 第二遍：翻译批内下标依赖 depends_on_refs + 校验存在性 + 环检测
@@ -256,6 +274,8 @@ def tool_create_tasks(ctx: ToolContext, args: dict) -> str:
             fm.append("labels: [" + ", ".join(p["labels"]) + "]")
         if p["depends_on"]:
             fm.append("depends_on: [" + ", ".join(p["depends_on"]) + "]")
+        if p.get("estimate_minutes"):
+            fm.append(f"estimate_minutes: {p['estimate_minutes']}")
         if p["requires_human_approval"] is not None:
             fm.append(f"requires_human_approval: "
                       f"{'true' if p['requires_human_approval'] else 'false'}")
@@ -272,6 +292,11 @@ def tool_create_tasks(ctx: ToolContext, args: dict) -> str:
         created.append(p["stem"])
 
     _notify_split_to_chat(ctx, task, prepared)
+    try:
+        from .replanning import record_split
+        record_split(tasks_dir, task, prepared, created)
+    except Exception:  # noqa: BLE001 — 计划快照是旁路
+        pass
 
     lines = [f"已创建 {len(created)} 个子任务（status=open，按优先级与手动序领取）："
              + "、".join(created)]
@@ -411,6 +436,7 @@ def tool_report_bug(ctx: ToolContext, args: dict) -> str:
         )
         created.append(p["stem"])
         ctx.created_bugs.append(p["stem"])
+        ctx.created_bug_severities.append(p["severity"])
 
     append_progress(
         Path(task.path),
@@ -561,6 +587,8 @@ TASK_TOOLS: dict[str, tuple[str, dict, object]] = {
                                        "description": "任务标签列表（如 [\"backend\", \"api\"]）"},
                             "requires_human_approval": {"type": "boolean",
                                                         "description": "执行前是否需要人类审批：true 必等、false 不等、省略则跟随全局开关（高风险/不可逆或需求尚有争议的子任务建议填 true）"},
+                            "estimate_minutes": {"type": "integer", "minimum": 1, "maximum": 1440,
+                                                 "description": "预估耗时（分钟）；实际耗时超过倍数时触发动态重规划（ORC-01，项目开启 replan 时生效）"},
                         },
                         "required": ["title"],
                     },

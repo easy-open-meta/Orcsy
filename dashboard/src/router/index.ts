@@ -4,6 +4,7 @@ import ProjectsView from '../views/ProjectsView.vue'
 import SettingsView from '../views/SettingsView.vue'
 import SkillsView from '../views/SkillsView.vue'
 import UsageView from '../views/UsageView.vue'
+import EvaluationView from '../views/EvaluationView.vue'
 import CommitView from '../views/CommitView.vue'
 import GroupView from '../views/GroupView.vue'
 import { setNavigateHandler, settingsSection, store } from '../store'
@@ -56,6 +57,12 @@ const routes: RouteRecordRaw[] = [
     name: 'usage',
     component: UsageView,
     meta: { title: '用量' },
+  },
+  {
+    path: '/eval',
+    name: 'eval',
+    component: EvaluationView,
+    meta: { title: '评测' },
   },
   {
     path: '/:pathMatch(.*)*',

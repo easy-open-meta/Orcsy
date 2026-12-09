@@ -114,6 +114,7 @@ import tempfile
 import threading
 import time
 import traceback
+from functools import wraps
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -137,11 +138,14 @@ from .project_chat import (
     read_chat,
 )
 from .agent import ProjectAgent
+from . import alerts
 from .approvals import MUTATING_TOOLS, RISKY_TOOLS, get_manager
 from .quorum_approval import get_manager as get_quorum_manager
 from .risk_approval import get_manager as get_risk_approval_manager
 from .auth import verify_password
 from .concurrency import snapshot_pools
+from .secret_store import get_secret_store, make_ref, prepare_llm_mapping
+from .runner import runner_health
 from .config import (
     BUILT_IN_ROLES,
     ROLE_PROMPT_TEMPLATES,
@@ -150,13 +154,17 @@ from .config import (
     ProjectConfig,
     ProjectTeamConfig,
     assert_review_model_distinct,
+    ci_to_yaml,
+    quality_to_yaml,
     normalize_llm_override,
     normalize_review_llm,
     resolve_commands,
+    resolve_code_graph,
     resolve_commit_and_merge,
     resolve_git_author,
     resolve_llm,
     resolve_permission_mode,
+    resolve_replan,
     resolve_project_team_members,
     resolve_review_llm,
     resolve_review_rounds,
@@ -165,8 +173,12 @@ from .config import (
     review_enabled_for,
     save_config,
     validate_allowed_hosts,
+    validate_code_graph_override,
     validate_permission_mode,
+    validate_project_ci,
+    validate_project_quality,
     validate_project_team,
+    validate_replan_override,
 )
 from .git_ops import Git, GitError
 from .issues import IssueError, normalize_repo, sync_issues
@@ -211,6 +223,9 @@ from .task_service import (
 )
 from .task_service import (
     reorder_tasks as _svc_reorder_tasks,
+)
+from .task_service import (
+    requeue_qa_blocked_tasks as _svc_requeue_qa_blocked_tasks,
 )
 from .task_service import (
     set_task_status as _svc_set_task_status,
@@ -258,6 +273,7 @@ _POST_AUDIT_ACTIONS = {
     "/api/task/delete-batch": "task.delete_batch",
     "/api/task/clear": "task.clear",
     "/api/config": "settings.save",
+    "/api/alerts/test": "alerts.test",
     "/api/project": "project.save",
     "/api/project/delete": "project.delete",
     "/api/project/commit": "project.commit",
@@ -289,6 +305,24 @@ _DIR_IGNORE = {"$Recycle.Bin", "System Volume Information", "Windows", "AppData"
                "node_modules", ".git", ".venv", "__pycache__", ".worktree-arranger"}
 
 
+def _secret_transaction(fn):  # noqa: ANN001, ANN202 — 简单装饰器
+    """看板保存失败时回滚本次写入的 SecretStore 变更。"""
+    @wraps(fn)
+    def wrapper(*args, **kwargs):  # noqa: ANN002, ANN003
+        store = get_secret_store()
+        if store is None:
+            return fn(*args, **kwargs)
+        store.begin_transaction()
+        try:
+            result = fn(*args, **kwargs)
+        except BaseException:
+            store.rollback_transaction()
+            raise
+        store.commit_transaction()
+        return result
+    return wrapper
+
+
 def mask_secret(value: str) -> str:
     """设置页展示用的掩码：保留首尾各 4 位可辨认，其余打码；短值/空值全打码。
 
@@ -301,6 +335,21 @@ def mask_secret(value: str) -> str:
     if len(v) <= 12:
         return "••••••••"
     return f"{v[:4]}…{v[-4:]}"
+
+
+def _mask_alert_url(url: str) -> str:
+    """告警 Webhook URL 常把 token 放在 path/query：回显只留 scheme://host/…"""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    try:
+        from urllib.parse import urlparse
+        parsed = urlparse(raw)
+        if parsed.hostname:
+            return f"{parsed.scheme}://{parsed.hostname}/…"
+    except ValueError:
+        pass
+    return "••••••••"
 
 
 def _http_status_hint(status: int) -> str:
@@ -524,12 +573,17 @@ class AppState:
         self.mirror_runtime = mirror_runtime_for(config)
         # 任务结束提醒开关（模块级旁路，同镜像源运行时随配置注入）
         notify.configure(config.notify)
+        # 外部告警（邮件 / Webhook）：配置注入；看板保存后随 _apply_config 热生效
+        alerts.configure(config)
         # 数据脱敏规则（模块级旁路，同 notify 随配置注入；看板保存后即时生效）
         masking.configure(config.masking)
         # 模型规格缓存（model id → context_window/max_output_tokens）：看板拉取
         # 模型列表时更新；保存配置时用模型上报值钳制/校验输出与上下文上限——
         # 模型服务端的限制才是真上限。内存态，重启后由下次拉取重建
         self._model_meta: dict[str, dict] = {}
+        # 盲测评测任务（ECO-01/02）：内存作业表；重启后需重新生成
+        self._eval_jobs: dict[str, dict] = {}
+        self._eval_lock = threading.Lock()
         self.agents = self._build_agents(config)
         # 程序自更新状态机：idle / checking / latest / available / downloading / restarting / error
         self.update_state: dict = {"phase": "idle"}
@@ -553,6 +607,12 @@ class AppState:
         self._login_locked_until: dict[str, float] = {}
         # 安装日志：<配置目录>/logs/install.log，升级全程留痕（仅出错时自动打开）
         self.install_log = updater.install_log_path(config)
+        # 升级结果标记绑到本实例配置目录，避免 %TEMP% 共享标记被测试/其它实例
+        # 消费成假失败弹窗；看护脚本会拿到同一个绝对路径。
+        result_root = (config.source_path.parent if config.source_path
+                       else Path(self.install_log).parent.parent)
+        updater.configure_update_result_path(
+            result_root / "state" / "orcsy-update-result.json")
         # 上次升级结果（看护脚本写、启动时消费）；一次曝光后清空
         self.update_result: dict | None = None
         self._consume_update_result()
@@ -996,6 +1056,236 @@ class AppState:
 
     # ---- 查询 ----
 
+    def replan_history(self, params: dict) -> dict:
+        """ORC-01 计划快照与重规划历史（项目级只读 sidecar）。"""
+        from .replanning import list_plans
+        project = str(params.get("project") or "").strip()
+        try:
+            limit = int(params.get("limit") or 100)
+        except (TypeError, ValueError):
+            raise ValueError("limit 必须是整数") from None
+        if project:
+            agent = self.agents.get(project)
+            if agent is None:
+                raise ValueError(f"未知项目：{project}")
+            plans = list_plans(agent.tasks_dir, limit=limit)
+        else:
+            plans = []
+            for name, agent in self.agents.items():
+                for item in list_plans(agent.tasks_dir, limit=limit):
+                    plans.append({"project": name, **item})
+            plans.sort(key=lambda x: (x.get("created_at") or ""), reverse=True)
+            plans = plans[:max(1, min(limit, 500))]
+        return {"ok": True, "project": project, "plans": plans}
+
+    def metrics(self, params: dict) -> dict:
+        """OBS-01 成本/质量/返工闭环指标；?project= 过滤，?compare=1 对比上一窗口。"""
+        from .metrics import compare_metrics, compute_metrics
+        from .runlog import get_run_store
+        from .usage import get_usage_store
+
+        try:
+            days = int(params.get("days") or 14)
+        except (TypeError, ValueError):
+            raise ValueError("days 必须是整数") from None
+        if not 1 <= days <= 180:
+            raise ValueError("days 应为 1~180")
+        want = str(params.get("project") or "").strip()
+        projects = [
+            (p.name, Path(p.path) / p.tasks_dir)
+            for p in self.config.projects
+            if (not want or p.name == want)
+        ]
+        if want and not projects:
+            raise ValueError(f"未知项目：{want}")
+        compare = str(params.get("compare") or "") in ("1", "true", "yes")
+        runs_map = {}
+        try:
+            store = get_run_store()
+            for name, _ in projects:
+                runs = store.list_runs(project=name, limit=500)
+                for run in runs:
+                    try:
+                        run["review_issues"] = store.review_issue_stats(
+                            name, str(run.get("run_id") or ""))
+                    except Exception:  # noqa: BLE001 — 统计旁路
+                        pass
+                runs_map[name] = runs
+        except Exception:  # noqa: BLE001 — 台账不可用不影响用量指标
+            runs_map = {}
+        try:
+            usage = get_usage_store().entries(days=days * 2 if compare else days)
+        except Exception:  # noqa: BLE001
+            usage = []
+        current = compute_metrics(projects, days=days, prices=self.config.budget.prices,
+                                  usage_entries=usage, runs_by_project=runs_map)
+        if compare:
+            previous = compute_metrics(projects, days=days,
+                                       prices=self.config.budget.prices,
+                                       usage_entries=usage, runs_by_project=runs_map,
+                                       previous=True)
+            current["comparison"] = compare_metrics(current, previous)
+        return {"ok": True, "metrics": current}
+
+    # ---- 盲测评测（ECO-01/02）----
+
+    def _eval_target(self, project_name: str,
+                     manifest_rel: str = "") -> tuple[ProjectConfig, Path]:
+        name = str(project_name or "").strip()
+        project = next((p for p in self.config.projects if p.name == name), None)
+        if project is None:
+            raise ValueError(f"未知项目：{name}")
+        rel = str(manifest_rel or "eval.yaml").strip()
+        if not rel:
+            rel = "eval.yaml"
+        path = (project.path / rel).resolve()
+        root = project.path.resolve()
+        if path != root and root not in path.parents:
+            raise ValueError("评测清单必须位于项目目录内")
+        if path.suffix.lower() not in (".yaml", ".yml") or not path.is_file():
+            raise ValueError(f"评测清单不存在或不是 YAML：{rel}")
+        return project, path
+
+    def eval_preview(self, params: dict) -> dict:
+        from .evaluation import load_manifest
+        project, path = self._eval_target(
+            str(params.get("project") or ""), str(params.get("path") or ""))
+        manifest = load_manifest(path)
+        blind = sum(1 for t in manifest.tasks if t.split == "blind")
+        heldout = sum(1 for t in manifest.tasks if t.split == "heldout")
+        return {"ok": True, "manifest": {
+            "name": manifest.name, "version": manifest.version,
+            "baseline": manifest.baseline, "project": manifest.project,
+            "tasks": len(manifest.tasks), "blind": blind, "heldout": heldout,
+            "path": str(path.relative_to(project.path.resolve())),
+        }}
+
+    def eval_run(self, data: dict) -> dict:
+        project, path = self._eval_target(
+            str(data.get("project") or ""), str(data.get("path") or ""))
+        job_id = f"eval-{int(time.time() * 1000)}-{secrets.token_hex(3)}"
+        job = {"id": job_id, "status": "running", "project": project.name,
+               "manifest": str(path.relative_to(project.path.resolve())),
+               "started_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+        with self._eval_lock:
+            self._eval_jobs[job_id] = job
+            # 只保留最近 20 个作业，避免长时间运行内存膨胀
+            if len(self._eval_jobs) > 20:
+                for old in sorted(self._eval_jobs, key=lambda k: self._eval_jobs[k].get(
+                        "started_at", ""))[:len(self._eval_jobs) - 20]:
+                    self._eval_jobs.pop(old, None)
+        threading.Thread(target=self._eval_worker,
+                         args=(job_id, project, path), daemon=True).start()
+        return {"ok": True, "job": dict(job)}
+
+    def _eval_worker(self, job_id: str, project: ProjectConfig,
+                     manifest_path: Path) -> None:
+        from .evaluation import build_report, load_manifest
+        try:
+            manifest = load_manifest(manifest_path)
+            report = build_report(
+                manifest, project=project.path, manifest_path=manifest_path,
+                allowed_commands=resolve_commands(self.config.commands, project))
+            with self._eval_lock:
+                job = self._eval_jobs.get(job_id)
+                if job is not None:
+                    job.update(status="done", report=report,
+                               _manifest=manifest, _manifest_path=manifest_path,
+                               finished_at=time.strftime("%Y-%m-%d %H:%M:%S"))
+        except Exception as e:  # noqa: BLE001 — 作业失败回传，不拖垮服务
+            log.warning("评测作业 %s 失败：%s", job_id, e)
+            with self._eval_lock:
+                job = self._eval_jobs.get(job_id)
+                if job is not None:
+                    job.update(status="error", error=str(e),
+                               finished_at=time.strftime("%Y-%m-%d %H:%M:%S"))
+
+    def eval_job(self, params: dict) -> dict:
+        job_id = str(params.get("id") or "").strip()
+        with self._eval_lock:
+            job = self._eval_jobs.get(job_id)
+            if job is None:
+                raise ValueError("评测作业不存在（可能已重启）")
+            return {"ok": True, "job": {
+                k: v for k, v in job.items() if not k.startswith("_")}}
+
+    def eval_export(self, params: dict) -> tuple[bytes, str, str]:
+        """导出评测工件包（zip）：报告/清单/schema/策略/提示词/轨迹/校验和。"""
+        from .evaluation import export_bundle
+        job_id = str(params.get("id") or "").strip()
+        with self._eval_lock:
+            job = self._eval_jobs.get(job_id)
+            if job is None or job.get("status") != "done":
+                raise ValueError("评测作业不存在或尚未完成")
+            report = job.get("report")
+            manifest = job.get("_manifest")
+            project_name = str(job.get("project") or "")
+        if not isinstance(report, dict) or manifest is None:
+            raise ValueError("评测作业缺少报告/清单，无法导出")
+        with tempfile.TemporaryDirectory(prefix="orcsy-eval-") as td:
+            out = Path(td) / "bundle"
+            export_bundle(report, manifest, out, config=self.config,
+                          project_name=project_name)
+            archive = shutil.make_archive(str(Path(td) / f"{job_id}"), "zip",
+                                          root_dir=str(out))
+            data = Path(archive).read_bytes()
+        return data, "application/zip", f"{job_id}.zip"
+
+    def _alerts_cfg_public(self) -> dict:
+        """告警配置回显：密码/签名密钥/URL 只给掩码与 configured，供设置页三态保存。"""
+        cfg = self.config.alerts
+        email = cfg.email
+        webhook = cfg.webhook
+        password_masked = mask_secret(email.password)
+        if not password_masked and email.password_ref:
+            password_masked = "••••••••"
+        secret_masked = mask_secret(webhook.secret)
+        if not secret_masked and webhook.secret_ref:
+            secret_masked = "••••••••"
+        return {
+            "enabled": cfg.enabled,
+            "scan_seconds": cfg.scan_seconds,
+            "max_per_minute": cfg.max_per_minute,
+            "language": cfg.language,
+            "email": {
+                "enabled": email.enabled,
+                "smtp_host": email.smtp_host,
+                "smtp_port": email.smtp_port,
+                "security": email.security,
+                "username": email.username,
+                "from": email.from_addr,
+                "to": list(email.to),
+                "subject_prefix": email.subject_prefix,
+                "verify_tls": email.verify_tls,
+                "timeout_seconds": email.timeout_seconds,
+                "password_masked": password_masked,
+                "password_configured": bool(email.password or email.password_ref),
+            },
+            "webhook": {
+                "enabled": webhook.enabled,
+                "verify_tls": webhook.verify_tls,
+                "timeout_seconds": webhook.timeout_seconds,
+                # 自定义头可能带 Authorization：只回键名 + 掩码值
+                "headers": {str(k): mask_secret(str(v)) for k, v in webhook.headers.items()},
+                "url_configured": bool(webhook.url),
+                "url_masked": _mask_alert_url(webhook.url),
+                "secret_masked": secret_masked,
+                "secret_configured": bool(webhook.secret or webhook.secret_ref),
+            },
+            "rules": {
+                kind: {
+                    "enabled": rule.enabled,
+                    "channels": list(rule.channels),
+                    "cooldown_seconds": rule.cooldown_seconds,
+                    "repeat_interval_seconds": rule.repeat_interval_seconds,
+                    "max_repeats": rule.max_repeats,
+                    "projects": list(rule.projects),
+                    "priorities": list(rule.priorities),
+                }
+                for kind, rule in cfg.rules.items()
+            },
+        }
+
     def full_state(self, summary: bool = False) -> dict:
         """全量看板状态。summary=True 为移动端轻量摘要：剔除 60KB 日志尾部与
         归档任务列表（手机蜂窝网络下的轮询流量从 ~80KB 压到几 KB）。"""
@@ -1085,6 +1375,12 @@ class AppState:
                 "allowed_commands": p.allowed_commands,
                 "premerge_test_enabled": p.premerge_test_enabled,
                 "premerge_test_command": p.premerge_test_command,
+                "ci": ci_to_yaml(p.ci),
+                "quality_gate": quality_to_yaml(p.quality_gate),
+                "code_graph": p.code_graph,
+                "replan": p.replan,
+                "runner": p.runner,
+                "harness": p.harness,
                 # 项目级密钥同样只出掩码（H2 同规则）：项目专属模型 api_key 与
                 # 仓库 token/密码都随 /api/state 外发，不能给明文
                 "llm": self._project_llm_public(p.llm),
@@ -1140,9 +1436,17 @@ class AppState:
             breakdown = "、".join(f"{k}={v * 1000:.0f}ms" for k, v in _seg.items()
                                   if v >= 0.05)
             log.warning("full_state 慢：%.0f ms（%s）", total * 1000, breakdown)
+        store = get_secret_store()
         return {
             "version": __version__,
             "config_path": str(self.config.source_path) if self.config.source_path else "",
+            # 凭据后端状态：keyring=OS 凭据库；file=0600 headless 降级；env=只读注入
+            "secret_store": (store.status() if store is not None else {
+                "backend": "none", "file": "", "file_secret": False,
+                "file_mode": "", "secure_backend": False, "read_only": False,
+            }),
+            # 命令/LSP Runner 健康（15s 缓存，不可用时看板不能每 5s 卡 1.5s）
+            "runner_health": runner_health(),
             "llm": {
                 "provider": self.config.llm.provider,
                 "model": self.config.llm.model,
@@ -1155,6 +1459,8 @@ class AppState:
                 "max_context_tokens": self.config.llm.max_context_tokens,
                 "enable_thinking": self.config.llm.enable_thinking,
                 "timeout_seconds": self.config.llm.timeout_seconds,
+                "retry_count": self.config.llm.retry_count,
+                "retry_cooldown_seconds": self.config.llm.retry_cooldown_seconds,
                 "extra_body": self.config.llm.extra_body,
                 "tool_protocol": self.config.llm.tool_protocol,
             },
@@ -1172,6 +1478,7 @@ class AppState:
                 "max_review_rounds": self.config.review.max_review_rounds,
                 "allow_test_commands": self.config.review.allow_test_commands,
                 "squash_merge": self.config.review.squash_merge,
+                "security_enabled": self.config.review.security_enabled,
             },
             "scheduler": self.scheduler.status(),
             "update": self._healed_update_state(),
@@ -1207,11 +1514,15 @@ class AppState:
                 "token_masked": mask_secret(self.config.update.token),
                 "token_configured": bool(self.config.update.token),
                 "auto_check": self.config.update.auto_check,
+                "channel": self.config.update.channel,
             },
             "notify_cfg": {
                 "sound": self.config.notify.sound,
                 "system": self.config.notify.system,
             },
+            # 外部告警（邮件 / Webhook）：密码/签名密钥/URL 只回掩码 + configured
+            "alerts_cfg": self._alerts_cfg_public(),
+            "alerts_status": alerts.status(),
             # 数据脱敏设置（custom_patterns 是用户自填正则，非密钥，直接回显）
             "masking_cfg": {
                 "enabled": self.config.masking.enabled,
@@ -1337,6 +1648,42 @@ class AppState:
                 "mode": self.config.permissions.mode,
                 "timeout_minutes": self.config.permissions.timeout_minutes,
             },
+            "harnesses": {
+                name: spec.to_dict() for name, spec in self.config.harnesses.items()
+            },
+            "operation_policy_cfg": {
+                "enabled": self.config.operation_policy.enabled,
+                "rules": dict(self.config.operation_policy.rules),
+                "deny_patterns": list(self.config.operation_policy.deny_patterns),
+            },
+            "transactional_sandbox_cfg": {
+                "enabled": self.config.transactional_sandbox.enabled,
+                "mode": self.config.transactional_sandbox.mode,
+                "rollback_on": list(self.config.transactional_sandbox.rollback_on),
+            },
+            "exec_sandbox_cfg": {
+                "enabled": self.config.exec_sandbox.enabled,
+                "scrub_env": self.config.exec_sandbox.scrub_env,
+                "env_deny_patterns": list(self.config.exec_sandbox.env_deny_patterns),
+                "env_allow": list(self.config.exec_sandbox.env_allow),
+                "command_prefix": list(self.config.exec_sandbox.command_prefix),
+            },
+            "lsp_cfg": {
+                "enabled": self.config.lsp.enabled,
+                "timeout_seconds": self.config.lsp.timeout_seconds,
+                "max_results": self.config.lsp.max_results,
+                "languages": list(self.config.lsp.languages),
+            },
+            "code_graph_cfg": {
+                "enabled": self.config.code_graph.enabled,
+                "max_files": self.config.code_graph.max_files,
+                "max_file_kb": self.config.code_graph.max_file_kb,
+            },
+            "replan_cfg": {
+                "enabled": self.config.replan.enabled,
+                "max_replans": self.config.replan.max_replans,
+                "time_multiplier": self.config.replan.time_multiplier,
+            },
             "approvals": get_manager().pending(),
             # 合入前风险审批：配置 + 当前挂起请求（看板 5s 轮询刷新）
             "approval_providers": {
@@ -1418,7 +1765,10 @@ class AppState:
             "skills": [self._skill_dict(s) for s in skills_lib.load_skills(self.skills_dir)],
             "projects": projects,
             # 摘要模式省略 60KB 日志尾部：手机轮询流量大头，桌面端保持全量
-            "log_tail": "" if summary else read_log_tail(self.log_path or self.config.logging.file),
+            # 只读 cmd_web 传入的绝对日志路径；AppState 在嵌入/测试构造时
+            # 没有 log_path，回退相对配置值会读错进程 CWD 下的同名文件。
+            "log_tail": ("" if summary or not self.log_path
+                         else read_log_tail(self.log_path)),
         }
 
     @staticmethod
@@ -1452,8 +1802,10 @@ class AppState:
         if not llm:
             return None
         out = {k: v for k, v in llm.items() if k != "api_key"}
-        out["api_key_masked"] = mask_secret(str(llm.get("api_key") or ""))
-        out["api_key_configured"] = bool(llm.get("api_key"))
+        key = str(llm.get("api_key") or "")
+        ref = str(llm.get("api_key_ref") or "")
+        out["api_key_masked"] = mask_secret(key) if key else ("••••••••" if ref else "")
+        out["api_key_configured"] = bool(key or ref)
         return out
 
     def _project_review_public(self, p: ProjectConfig) -> dict:
@@ -1590,6 +1942,9 @@ class AppState:
             "split_depth": t.split_depth,
             "qa_round": t.qa_round,
             "created_by": t.created_by,
+            "created_at": t.created_at,
+            "finished_at": t.finished_at,
+            "manual_revision_minutes": t.manual_revision_minutes,
             # 执行前人工审批标注：true 必等 / false 必不等 / null 跟随全局开关
             "requires_human_approval": t.requires_human_approval,
         }
@@ -1655,14 +2010,15 @@ class AppState:
     # ---- 运行台账（V1-R1）：只读回放 ----
 
     def list_runs(self, params: dict) -> dict:
-        """run 列表（摘要）。project 缺省 = 全部项目。"""
+        """run 列表（摘要）。project 缺省 = 全部项目；agent 为名称子串过滤。"""
         project = str(params.get("project") or "").strip()
         task_id = str(params.get("task_id") or "").strip()
+        agent = str(params.get("agent") or "").strip()
         try:
             limit = int(params.get("limit") or 50)
         except (TypeError, ValueError):
             limit = 50
-        runs = get_run_store().list_runs(project or None, task_id, limit)
+        runs = get_run_store().list_runs(project or None, task_id, limit, agent)
         return {"ok": True, "runs": runs}
 
     def usage_role_entries(self, params: dict) -> dict:
@@ -1692,7 +2048,9 @@ class AppState:
             limit = int(params.get("limit") or 2000)
         except (TypeError, ValueError):
             offset, limit = 0, 2000
-        out = get_run_store().load_run(project, run_id, offset=offset, limit=limit)
+        out = get_run_store().load_run(
+            project, run_id, offset=offset, limit=limit,
+            agent=str(params.get("agent") or ""))
         return {"ok": True, **out}
 
     def run_artifact(self, params: dict) -> tuple[bytes, str]:
@@ -1824,7 +2182,8 @@ class AppState:
 
         diff 来源与审查/台账一致（executor._workspace_diff：主仓库 + 嵌套子仓库），
         单轮无工具请求；模型取项目级 llm 覆盖（与任务执行同模型），请求失败返回
-        ok:false + 原因（不打断页面）。
+        ok:false + 原因（不打断页面）。exclude 与提交接口同格式（按仓库分组的
+        排除项），传入时生成上下文跳过这些文件，避免把不提交的临时产物写进说明。
         """
         from .config import resolve_llm
         from .llm import LLMError, generate_commit_message
@@ -1835,7 +2194,11 @@ class AppState:
             raise ValueError(f"未知项目：{name}")
         # 项目生效模型：项目级覆盖 > 全局（与任务执行一致）
         cfg = resolve_llm(self.config.llm, agent.project.llm, context="llm")
-        diff = agent.executor._workspace_diff() if agent.executor.is_git_repo else ""
+        exclude_raw = data.get("exclude")
+        exclude = (exclude_raw if isinstance(exclude_raw, (dict, list, tuple, set))
+                   else None)
+        diff = (agent.executor._workspace_diff(exclude=exclude)
+                if agent.executor.is_git_repo else "")
         if not diff.strip():
             return {"ok": False,
                     "message": "当前没有可分析的改动（工作区干净），无法生成提交说明"}
@@ -1977,9 +2340,10 @@ class AppState:
             raise ValueError("llm 绑定必须是键值对字典或 null")
         llm = None
         if isinstance(llm_raw, dict):
-            llm_data = dict(llm_raw)
-            if existing is not None and existing.llm and "api_key" not in llm_data:
-                llm_data["api_key"] = existing.llm.get("api_key", "")
+            llm_data = prepare_llm_mapping(
+                dict(llm_raw), make_ref("project", name, "llm"),
+                fallback=existing.llm if existing is not None else None,
+                store=get_secret_store())
             llm = normalize_llm_override(llm_data) or None
             if llm:
                 resolve_llm(self.config.llm, llm, context=f"项目 {name} 的 llm")
@@ -2020,11 +2384,10 @@ class AppState:
             raise ValueError("review_llm 绑定必须是键值对字典或 null")
         review_llm = None
         if isinstance(review_llm_raw, dict):
-            review_llm_data = dict(review_llm_raw)
-            # api_key 三态（H2 配套）：键缺失=保持原值；带键（含空串）=新值/清除
-            if (existing is not None and existing.review_llm
-                    and "api_key" not in review_llm_data):
-                review_llm_data["api_key"] = existing.review_llm.get("api_key", "")
+            review_llm_data = prepare_llm_mapping(
+                dict(review_llm_raw), make_ref("project", name, "review"),
+                fallback=existing.review_llm if existing is not None else None,
+                store=get_secret_store())
             review_llm = normalize_review_llm(review_llm_data) or None
             if review_llm:
                 # 显式 null/全空=清除绑定（回继承全局），同 llm 绑定语义
@@ -2071,18 +2434,65 @@ class AppState:
                 m2 = dict(m)
                 old = old_members.get(str(m2.get("id") or "").strip())
                 m_llm = m2.get("llm")
-                if isinstance(m_llm, dict) and old is not None and old.llm and "api_key" not in m_llm:
-                    m_llm = dict(m_llm)
-                    m_llm["api_key"] = old.llm.get("api_key", "")
-                    m2["llm"] = m_llm
+                if isinstance(m_llm, dict):
+                    mid = str(m2.get("id") or "").strip()
+                    m2["llm"] = prepare_llm_mapping(
+                        dict(m_llm), make_ref("project", name, "member", mid, "llm"),
+                        fallback=old.llm if old is not None else None,
+                        store=get_secret_store())
                 merged_members.append(m2)
             team_data["members"] = merged_members
             team = validate_project_team(
                 team_data, self.config.agent_profiles, self.config.llm,
-                context=f"项目 {name} 的 team")
+                context=f"项目 {name} 的 team",
+                harnesses=self.config.harnesses)
         elif existing is not None and "team" not in data:
             # 兼容未携带 team 键的旧调用方（如 toggleProject 回传遗漏）：保持原值不清空
             team = existing.team
+
+        # 合入前 CI 门禁 / 确定性质量门：缺键=保持原值（兼容旧调用方）；显式 null=清除
+        if "ci" in data:
+            ci_allowed = (allowed if allowed is not None else
+                          resolve_commands(self.config.commands,
+                                           ProjectConfig(name=name, path=path)))
+            ci = validate_project_ci(data.get("ci"), context=f"项目 {name} 的 ci",
+                                     allowed_commands=ci_allowed)
+        else:
+            ci = existing.ci if existing is not None else None
+        if "quality_gate" in data:
+            quality = validate_project_quality(data.get("quality_gate"),
+                                               context=f"项目 {name} 的 quality_gate")
+        else:
+            quality = existing.quality_gate if existing is not None else None
+        if "code_graph" in data:
+            code_graph = validate_code_graph_override(
+                data.get("code_graph"), context=f"项目 {name} 的 code_graph")
+        else:
+            code_graph = existing.code_graph if existing is not None else None
+        if "replan" in data:
+            replan = validate_replan_override(
+                data.get("replan"), context=f"项目 {name} 的 replan")
+        else:
+            replan = existing.replan if existing is not None else None
+
+        # 编码执行器：缺键=保持原值（兼容未携带 runner 的旧调用方）
+        if "runner" in data:
+            runner = str(data.get("runner") or "builtin").strip().lower()
+        else:
+            runner = existing.runner if existing is not None else "builtin"
+        if runner not in ("builtin", "external"):
+            raise ValueError(f"项目 {name} 的 runner 只能是 builtin / external")
+        if "harness" in data:
+            harness = str(data.get("harness") or "").strip()
+        else:
+            harness = existing.harness if existing is not None else ""
+        if runner == "external":
+            if not harness:
+                raise ValueError(f"项目 {name} 选择 external runner 时必须配置 harness")
+            if harness not in self.config.harnesses:
+                raise ValueError(f"项目 {name} 的 harness 引用了不存在的注册项：{harness!r}")
+        elif harness:
+            raise ValueError(f"项目 {name} 的 harness 仅在 runner=external 时可用")
 
         draft = ProjectConfig(
             name=name, path=path, enabled=bool(data.get("enabled", True)),
@@ -2091,6 +2501,9 @@ class AppState:
             allowed_commands=allowed, allowed_branch=branch, llm=llm, repo=repo,
             premerge_test_enabled=premerge_enabled,
             premerge_test_command=list(premerge_command) if premerge_command else None,
+            ci=ci, quality_gate=quality,
+            code_graph=code_graph, replan=replan,
+            runner=runner, harness=harness,
             tools=tools, permission_mode=perm,
             review_enabled=review_enabled_raw,
             review_llm=review_llm,
@@ -2123,10 +2536,18 @@ class AppState:
 
     def _apply_config(self, new_cfg: AppConfig) -> None:
         self.config = new_cfg
+        from .llm import configure_runtime_timeout
+        configure_runtime_timeout(new_cfg.llm.timeout_seconds)
+        from .lsp import configure_lsp
+        configure_lsp(new_cfg.lsp)
         # 镜像源运行时随配置重建（custom/disabled 可能变了；测速边车路径不变）
         self.mirror_runtime = mirror_runtime_for(new_cfg)
+        # 技能库根目录随配置刷新（看板侧 agent 构建/技能列表共用）
+        self.skills_dir = skills_lib.skills_base(new_cfg)
         # 任务结束提醒开关随配置刷新（看板保存后立即生效，无需重启）
         notify.configure(new_cfg.notify)
+        # 外部告警规则/通道随配置刷新（发送线程按需启动）
+        alerts.configure(new_cfg)
         masking.configure(new_cfg.masking)
         # 出网白名单随配置热生效（模型/Issue/镜像/更新源主机重新推导）
         init_egress(new_cfg)
@@ -2164,6 +2585,12 @@ class AppState:
                                      risk_approval_cfg=cfg.risk_approval,
                                      approval_providers=cfg.approval_providers,
                                      approvers=cfg.approvers,
+                                     operation_policy=cfg.operation_policy,
+                                     exec_sandbox=cfg.exec_sandbox,
+                                     transactional_sandbox=cfg.transactional_sandbox,
+                                     code_graph=resolve_code_graph(cfg.code_graph, p),
+                                     replan_cfg=resolve_replan(cfg.replan, p),
+                                     harnesses=cfg.harnesses,
                                      agent_profiles=cfg.agent_profiles,
                                      global_tools=cfg.tools)
                 for p in cfg.projects}
@@ -2232,6 +2659,7 @@ class AppState:
                                   if self.config.source_path else None)
         return probe_provider(provider)
 
+    @_secret_transaction
     def save_project(self, data: dict) -> dict:
         """新建或修改项目并持久化 + 热重载。original_name 用于重命名。"""
         original = data.get("original_name")
@@ -2239,6 +2667,7 @@ class AppState:
         proj = self._project_payload(data, original_name=original)
 
         names = [p.name for p in self.config.projects]
+        old_proj = None
         if original is None:
             if proj.name in names:
                 raise ValueError(f"项目名已存在：{proj.name}")
@@ -2250,6 +2679,7 @@ class AppState:
             idx = names.index(original)
             if proj.name != original and proj.name in names:
                 raise ValueError(f"项目名已存在：{proj.name}")
+            old_proj = self.config.projects[idx]
             self.config.projects[idx] = proj
             action = "修改"
             if proj.name != original:
@@ -2288,14 +2718,32 @@ class AppState:
         # 不动；git 不可用等失败只记日志，不阻断建项。
         git_notes = git_service.bootstrap_project_git(proj) if original is None else []
 
+        # QA 回归上限调高：此前因轮次超限受阻的任务立即重新入队，避免用户
+        # 看到「配置已保存但任务仍 blocked」而误以为必须重启。
+        requeued: list[str] = []
+        if (old_proj is not None and proj.team and old_proj.team
+                and proj.team.enabled):
+            old_cap = int(getattr(old_proj.team, "max_qa_rounds", 3))
+            new_cap = int(getattr(proj.team, "max_qa_rounds", 3))
+            # -1 = 不设上限，比较时当作无穷大
+            cap_value = lambda c: float("inf") if c < 0 else c  # noqa: E731
+            if cap_value(new_cap) > cap_value(old_cap):
+                try:
+                    requeued = _svc_requeue_qa_blocked_tasks(proj, new_cap)
+                except Exception:  # noqa: BLE001 — 自动重入队是旁路
+                    log.exception("调高 QA 回归上限后自动重新入队失败（忽略）")
+
         self.scheduler.reload_config(self.config)
         self._apply_config(self.config)
         self._save_config(self.config)
         log.info("Web %s项目 %s（%s）", action, proj.name, proj.path)
-        return {"ok": True, "created": created, "git": git_notes, "message":
+        return {"ok": True, "created": created, "git": git_notes, "requeued": requeued,
+                "message":
                 f"已{action}项目 {proj.name}"
                 + (f"，初始化了 {'、'.join(created)}" if created else "")
-                + (f"；{'；'.join(git_notes)}" if git_notes else "")}
+                + (f"；{'；'.join(git_notes)}" if git_notes else "")
+                + (f"；已自动重新入队 {len(requeued)} 个因 QA 轮次超限受阻的任务"
+                   if requeued else "")}
 
     def sync_project_issues(self, body: dict) -> dict:
         """拉取绑定仓库的 open Issues 导入任务队列（单向；去重含 done/ 归档）。"""
@@ -2424,10 +2872,23 @@ class AppState:
         """
         if not updater.can_apply():
             return  # 源码/Docker 运行不参与换名安装，不消费标记
+        intent = updater.read_update_intent()
         res = updater.read_update_result()
         updater.clear_update_result()  # 新鲜与否都消费掉：过期残留不弹窗也不再残留
         if res is None:
+            if intent is not None:
+                updater.clear_update_intent()  # 安装前中断/无结果：不猜测、不弹窗
             return
+        if not updater.result_matches_intent(
+                res, intent, Path(sys.executable).parent):
+            # 没有本次 install intent、ID/安装目录不匹配的标记一律视为孤立文件
+            #（测试残留、其它实例、手工粘贴），只清理不弹窗。
+            updater.clear_update_intent()
+            updater.append_install_log(
+                self.install_log,
+                "忽略孤立的升级结果标记（缺少匹配的 install intent）")
+            return
+        updater.clear_update_intent()
         if res.get("ok"):
             updater.append_install_log(self.install_log, "上次升级成功，新版本已启动")
             return
@@ -2445,7 +2906,8 @@ class AppState:
         self._set_update_state({"phase": "checking"})
         try:
             info = updater.check_update(
-                {"repo": self.config.update.repo, "token": self.config.update.token},
+                {"repo": self.config.update.repo, "token": self.config.update.token,
+                 "channel": self.config.update.channel},
                 current_version=__version__)
         except updater.UpdateError as e:
             self._set_update_state({"phase": "error", "message": str(e)})
@@ -2456,8 +2918,9 @@ class AppState:
         self._download_auth = updater.download_auth_headers(
             info, self.config.update.token)
         self._set_update_state({"phase": phase, **info})
-        log.info("检查更新：当前 %s，最新 %s%s", __version__, info["latest"],
-                 "（可更新）" if info["has_update"] else "（已是最新）")
+        log.info("检查更新（%s 通道）：当前 %s，最新 %s%s",
+                 info.get("channel", self.config.update.channel), __version__,
+                 info["latest"], "（可更新）" if info["has_update"] else "（已是最新）")
         return {"ok": True, "phase": phase, **info}
 
     def _reject_if_update_running(self) -> None:
@@ -2515,7 +2978,8 @@ class AppState:
                 self.install_log,
                 f"静默升级出现非预期异常：{e}\n{traceback.format_exc()}")
             updater.write_update_result({"ok": False,
-                                         "reason": "install-unexpected-error"})
+                                         "reason": "install-unexpected-error",
+                                         "install_id": updater.active_install_id()})
             self._cleanup_download_dir(package)
             self._set_update_state({
                 "phase": "error",
@@ -2843,6 +3307,7 @@ class AppState:
 
     # ---- 模型/调度/看板配置 ----
 
+    @_secret_transaction
     def save_settings(self, data: dict) -> dict:
         """分块保存全局设置（业务实现在 settings_service，校验顺序与消息逐字不变）。"""
         return settings_service.save_settings(self, data)
@@ -2881,6 +3346,22 @@ class WebHandler(BaseHTTPRequestHandler):
             ("Access-Control-Max-Age", "86400"),
         ]
 
+    def end_headers(self) -> None:  # noqa: N802 — BaseHTTPRequestHandler hook
+        """把待发送的 JSON body 并入同一次 socket 写。
+
+        Windows 默认接收窗口约 64KB：先写响应头、再单独 write(body) 时，大
+        响应（例如 /api/state 的 70KB+）会在 sendall 处卡住，客户端只收到
+        前 64KB。headers + body 合并成一次 sendall 可稳定送达。
+        """
+        body = getattr(self, "_body_after_headers", b"")
+        if body:
+            self._headers_buffer.append(b"\r\n")
+            self._headers_buffer.append(body)
+            self._body_after_headers = b""
+            self.flush_headers()
+        else:
+            super().end_headers()
+
     def _json(self, obj: dict, code: int = 200,
               extra_headers: list[tuple[str, str]] | None = None) -> None:
         self._last_json_status = int(code)
@@ -2893,8 +3374,8 @@ class WebHandler(BaseHTTPRequestHandler):
             self.send_header(name, value)
         for name, value in extra_headers or ():
             self.send_header(name, value)
+        self._body_after_headers = body
         self.end_headers()
-        self.wfile.write(body)
 
     def do_OPTIONS(self) -> None:  # noqa: N802
         """处理跨域预检请求（Preflight）：免鉴权直接返回允许的方法与头部。"""
@@ -3175,6 +3656,31 @@ class WebHandler(BaseHTTPRequestHandler):
             # 用本端点单独拉取（只回 60KB 日志，不带全量 state），实时性不打折
             self._json({"ok": True, "log_tail": read_log_tail(
                 self.state.log_path or self.state.config.logging.file)})
+        elif path == "/api/metrics":
+            try:
+                self._json(self.state.metrics(self._query_params()))
+            except ValueError as e:
+                self._json({"ok": False, "message": str(e)}, 400)
+        elif path == "/api/replan":
+            try:
+                self._json(self.state.replan_history(self._query_params()))
+            except (ValueError, OSError) as e:
+                self._json({"ok": False, "message": str(e)}, 400)
+        elif path == "/api/eval/preview":
+            try:
+                self._json(self.state.eval_preview(self._query_params()))
+            except (ValueError, OSError) as e:
+                self._json({"ok": False, "message": str(e)}, 400)
+        elif path == "/api/eval/job":
+            try:
+                self._json(self.state.eval_job(self._query_params()))
+            except ValueError as e:
+                self._json({"ok": False, "message": str(e)}, 400)
+        elif path == "/api/eval/export":
+            try:
+                self._serve_eval_export(self._query_params())
+            except (ValueError, OSError) as e:
+                self._json({"ok": False, "message": str(e)}, 400)
         elif path == "/api/guide":
             try:
                 self._json(self.state.get_guide(self._query_params()))
@@ -3257,6 +3763,19 @@ class WebHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-cache")
+        for name, value in self._cors_headers():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _serve_eval_export(self, query: dict) -> None:
+        """评测工件包下载：zip，附件名由 job id 生成。"""
+        data, mime, filename = self.state.eval_export(query)
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("Cache-Control", "no-store")
         for name, value in self._cors_headers():
             self.send_header(name, value)
         self.end_headers()
@@ -3363,6 +3882,8 @@ class WebHandler(BaseHTTPRequestHandler):
                            extra_headers=[("Set-Cookie", clear)])
             elif path == "/api/scan":
                 self._json(self.state.trigger_scan())
+            elif path == "/api/eval/run":
+                self._json(self.state.eval_run(body))
             elif path == "/api/task":
                 self._json(self.state.create_or_update_task(body))
             elif path == "/api/task/status":
@@ -3495,6 +4016,9 @@ class WebHandler(BaseHTTPRequestHandler):
                 self._json(self.state.storage_probe(body))
             elif path == "/api/config":
                 self._json(self.state.save_settings(body))
+            elif path == "/api/alerts/test":
+                self._json(alerts.test_channel(
+                    self.state.config, str(body.get("channel") or "")))
             elif path == "/api/runlog/migration/retry":
                 self._json(self.state.retry_runlog_migration())
             else:

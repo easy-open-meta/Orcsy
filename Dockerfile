@@ -19,7 +19,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # 运行阶段只拷 .venv,可编辑安装留下的源码路径引用在容器里是断的
 COPY orcsy/ ./orcsy/
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev --no-editable
+    uv sync --frozen --no-dev --no-editable --reinstall-package orcsy
 
 # 测试环境开箱即用:Agent 跑 Python 项目时 pytest 直接可用,不用每次现装
 # (venv 里没有 pip,uv 直装;刻意不进 uv.lock——这是运行时工具不是应用依赖)
@@ -41,8 +41,8 @@ COPY docker/entrypoint.sh /usr/local/bin/orcsy-entrypoint
 # bind mount 由入口脚本在 root 启动时 chown——宿主目录属主不可预知
 RUN chmod +x /usr/local/bin/orcsy-entrypoint \
     && useradd --uid 1000 --create-home orcsy \
-    && mkdir -p /data /projects \
-    && chown -R orcsy:orcsy /data /projects
+    && mkdir -p /data /projects /run/orcsy \
+    && chown -R orcsy:orcsy /data /projects /run/orcsy
 
 # 容器默认以 root 启动:入口脚本 chown 挂载卷后经 gosu 降权,应用进程仍是非 root
 WORKDIR /app

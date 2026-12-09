@@ -211,6 +211,35 @@ export interface ProjectT {
   premerge_test_enabled?: boolean
   /** 合并前复测命令的 argv；null = 未配置 */
   premerge_test_command?: string[] | null
+  /** 合入前 CI 门禁（lint / 类型 / 构建 / 测试）；null = 未配置 */
+  ci?: {
+    enabled: boolean
+    steps: { name: string; command: string[]; timeout_seconds: number; required: boolean }[]
+  } | null
+  /** 确定性质量门（VAL-01）；null = 未配置 */
+  quality_gate?: {
+    enabled: boolean
+    fail_on: 'major' | 'blocker'
+    exclude: string[]
+    cve_mode?: 'off' | 'auto' | 'online' | 'offline'
+    cve_snapshot?: string
+  } | null
+  /** 项目级代码图谱覆盖（CTX-01）；null = 跟随全局 */
+  code_graph?: {
+    enabled?: boolean
+    max_files?: number
+    max_file_kb?: number
+  } | null
+  /** 项目级重规划覆盖（ORC-01）；null = 跟随全局 */
+  replan?: {
+    enabled?: boolean
+    max_replans?: number
+    time_multiplier?: number
+  } | null
+  /** 编码执行器：builtin（内部 LLM 工具循环）| external（本机 Harness） */
+  runner?: 'builtin' | 'external'
+  /** external 时引用的顶层 harnesses 注册表名称 */
+  harness?: string
   /** 项目级提交身份覆盖（null = 继承全局） */
   git_author_name?: string | null
   git_author_email?: string | null
@@ -479,9 +508,217 @@ export interface UsageT {
   recent: UsageEntryT[]
 }
 
+/** ORC-01 计划快照 / 重规划历史（/api/replan） */
+export interface ReplanHistoryT {
+  parent_id: string
+  project?: string
+  created_at: string
+  tasks: number
+  failures: number
+  replan_count: number
+  history: {
+    at?: string
+    trigger?: string
+    failed?: string
+    signature?: string
+    downstream?: string[]
+    replan_task?: string
+    result?: string
+  }[]
+  task_list: {
+    id: string
+    title: string
+    assignee: string
+    depends_on: string[]
+    estimate_minutes: number | null
+  }[]
+}
+
+/** OBS-01 闭环指标（/api/metrics；字段只增不改） */
+export interface MetricsT {
+  version: string
+  window: { days: number; since: string; until: string }
+  definitions: Record<string, string>
+  totals: {
+    runs: number
+    done: number
+    cancelled: number
+    cancel_rate: number
+    reviewed: number
+    review_fail: number
+    review_fail_rate: number
+    p95_seconds: number | null
+    unit_cost_cny: number | null
+    throughput_per_day: number
+    waiting_time_seconds: number | null
+    usage: {
+      records: number
+      prompt_tokens: number
+      completion_tokens: number
+      cached_tokens: number
+      cache_hit_rate: number
+      cost_cny: number
+    }
+  }
+  daily: {
+    date: string
+    done: number
+    cancelled: number
+    reviewed: number
+    review_fail: number
+    prompt_tokens: number
+    completion_tokens: number
+    cached_tokens: number
+    cache_hit_rate: number
+    cost_cny: number
+  }[]
+  projects: Record<string, unknown>[]
+  comparison?: {
+    throughput_delta: number
+    rework_rate_delta: number
+    cancel_rate_delta: number
+    p95_delta_seconds: number | null
+    warnings: string[]
+  }
+}
+
+export interface EvalManifestSummaryT {
+  name: string
+  version: number
+  baseline: string
+  project: string
+  tasks: number
+  blind: number
+  heldout: number
+  path: string
+}
+
+export interface EvalReportRowT {
+  id: string
+  kind: string
+  split: string
+  task_id: string
+  baseline: string
+  outcome: string
+  review_verdict: string
+  acceptance: { command: string[]; passed: boolean; exit_code: number | null
+    output: string; duration_seconds: number }[]
+  success: boolean
+  reason: string
+  manual_revision_minutes: number
+  waiting_minutes: number
+}
+
+export interface EvalReportT {
+  format: string
+  generated_at: string
+  eval: string
+  version: number
+  manifest_sha256: string
+  baseline: string
+  project: string
+  summary: {
+    tasks: number
+    success: number
+    success_rate: number
+    blind: { tasks: number; success: number; success_rate: number }
+    heldout: { tasks: number; success: number; success_rate: number }
+    manual_revision_minutes_total: number
+    waiting_minutes_total: number
+    manual_success_rate: number | null
+    manual_revision_minutes: number | null
+  }
+  tasks: EvalReportRowT[]
+  warnings: string[]
+}
+
+export interface EvalJobT {
+  id: string
+  status: 'running' | 'done' | 'error'
+  project: string
+  manifest: string
+  started_at: string
+  finished_at?: string
+  error?: string
+  report?: EvalReportT
+}
+
+export interface AlertRuleT {
+  enabled: boolean
+  channels: string[]
+  cooldown_seconds: number
+  repeat_interval_seconds: number
+  max_repeats: number
+  projects: string[]
+  priorities: string[]
+}
+
+export interface AlertsCfgT {
+  enabled: boolean
+  scan_seconds: number
+  max_per_minute: number
+  language: string
+  email: {
+    enabled: boolean
+    smtp_host: string
+    smtp_port: number
+    security: string
+    username: string
+    from: string
+    to: string[]
+    subject_prefix: string
+    verify_tls: boolean
+    timeout_seconds: number
+    password_masked: string
+    password_configured: boolean
+  }
+  webhook: {
+    enabled: boolean
+    verify_tls: boolean
+    timeout_seconds: number
+    headers: Record<string, string>
+    url_configured: boolean
+    url_masked: string
+    secret_masked: string
+    secret_configured: boolean
+  }
+  rules: Record<string, AlertRuleT>
+}
+
+export interface AlertDeliveryT {
+  at: string
+  kind: string
+  channel: string
+  ok: boolean
+  error: string
+  project: string
+  task_id: string
+}
+
 export interface AppStateT {
   version: string
   config_path: string
+  /** 凭据后端：keyring=OS 凭据库；file=0600 headless 降级；env=只读注入 */
+  secret_store?: {
+    backend: string
+    file: string
+    file_secret: boolean
+    file_mode: string
+    secure_backend: boolean
+    read_only: boolean
+  }
+  /** 命令/LSP Runner 健康（15s 缓存；未配置时 configured=false = 本地模式） */
+  runner_health?: {
+    configured: boolean
+    available: boolean | null
+    mode: string
+    label: string
+    root: string
+    jobs: number
+    latency_ms: number
+    error: string
+    checked_at: number
+  }
   /** 程序自更新状态机（与 ProjectT.update 同构；看板轮询取这里） */
   update?: ProjectT['update']
   /** 上次升级结果：后端一次性曝光（读后即清）；ok=false 时弹窗并已自动打开安装日志 */
@@ -498,6 +735,10 @@ export interface AppStateT {
     max_context_tokens: number
     enable_thinking: boolean
     timeout_seconds: number
+    /** 厂商故障（429/5xx/超时/网络）原地重试次数（不含首次） */
+    retry_count: number
+    /** 每次重试前最短冷却秒数（0 = 内置指数退避） */
+    retry_cooldown_seconds: number
     /** 扩展请求体（OpenAI 兼容）：逐键合并进 chat/completions 请求 */
     extra_body?: Record<string, unknown> | null
     /** 工具调用协议：native=原生 function calling；text=文本协议兜底 */
@@ -516,6 +757,7 @@ export interface AppStateT {
     max_review_rounds: number
     allow_test_commands: boolean
     squash_merge: boolean
+    security_enabled?: boolean
   }
   scheduler: {
     running: boolean
@@ -547,9 +789,19 @@ export interface AppStateT {
     token_masked: string
     token_configured: boolean
     auto_check: boolean
+    channel?: 'latest' | 'stable'
   }
   /** 任务结束提醒开关（完成/受阻时提示音 + 系统通知；cancelled 不提醒） */
   notify_cfg: { sound: boolean; system: boolean }
+  /** 外部告警（邮件 / Webhook）：密码与 URL 只回掩码 */
+  alerts_cfg?: AlertsCfgT
+  alerts_status?: {
+    enabled: boolean
+    queue: number
+    last_error: string
+    recent: AlertDeliveryT[]
+    channels: { email: boolean; webhook: boolean }
+  }
   /** 数据脱敏设置（发送模型厂商前本地掩除敏感信息；处理只在内存、任务结束即清除） */
   masking_cfg: {
     enabled: boolean
@@ -668,6 +920,55 @@ export interface AppStateT {
   }
   /** 全局访问权限：模式 + 审批超时（分钟） */
   permissions_cfg: { mode: PermissionMode; timeout_minutes: number }
+  /** 通用 Harness 注册表（名称 → 启动契约）；默认空 = 全部 builtin */
+  harnesses?: Record<string, {
+    executable: string
+    args: string[]
+    input: 'stdin' | 'prompt_file'
+    output: 'jsonl' | 'text'
+    timeout_seconds: number
+    model_identity: string
+    reports_usage: boolean
+  }>
+  /** 操作级风险策略（SEC-02）：六档风险决策 + 额外拒绝 glob */
+  operation_policy_cfg: {
+    enabled: boolean
+    rules: Record<string, 'allow' | 'ask' | 'deny'>
+    deny_patterns: string[]
+  }
+  /** 任务级事务沙盒（SEC-01 MVP）：仅 worktree 文件回滚 */
+  transactional_sandbox_cfg?: {
+    enabled: boolean
+    mode: 'worktree'
+    rollback_on: string[]
+  }
+  /** 最小权限执行层（SEC-03）：环境净化 + 可选命令前缀 */
+  exec_sandbox_cfg?: {
+    enabled: boolean
+    scrub_env: boolean
+    env_deny_patterns: string[]
+    env_allow: string[]
+    command_prefix: string[]
+  }
+  /** 代码图谱（CTX-01）：索引开关与上限 */
+  code_graph_cfg?: {
+    enabled: boolean
+    max_files: number
+    max_file_kb: number
+  }
+  /** 可选 LSP 语义层（multilspy） */
+  lsp_cfg?: {
+    enabled: boolean
+    timeout_seconds: number
+    max_results: number
+    languages: string[]
+  }
+  /** 动态重规划（ORC-01）：触发开关、次数与耗时倍数 */
+  replan_cfg?: {
+    enabled: boolean
+    max_replans: number
+    time_multiplier: number
+  }
   /** 当前挂起的人工审批请求（5s 轮询刷新；处理后条目消失） */
   approvals: ApprovalT[]
   /** 外部审批 Provider 注册表（secret 只回掩码） */
@@ -984,6 +1285,42 @@ export const api = {
     return get(`/api/runs?${qs.toString()}`) as Promise<{ ok: boolean; runs: RunSummaryT[] }>
   },
   /** 某角色的用量明细（与「按 Agent 角色用量」聚合行同源同口径） */
+  evalPreview: (project: string, path: string) =>
+    get(`/api/eval/preview?project=${encodeURIComponent(project)}`
+        + `&path=${encodeURIComponent(path)}`) as Promise<{
+      ok: boolean; manifest: EvalManifestSummaryT
+    }>,
+  evalRun: (project: string, path: string) =>
+    post('/api/eval/run', { project, path }) as Promise<{
+      ok: boolean; job: EvalJobT
+    }>,
+  evalJob: (id: string) =>
+    get(`/api/eval/job?id=${encodeURIComponent(id)}`) as Promise<{
+      ok: boolean; job: EvalJobT
+    }>,
+  evalExport: async (id: string): Promise<Blob> => {
+    const r = await fetch(`/api/eval/export?id=${encodeURIComponent(id)}`,
+                          { headers: authHeaders() })
+    handle401(r, '/api/eval/export')
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}))
+      throw new Error(j.message || j.error || `HTTP ${r.status}`)
+    }
+    return r.blob()
+  },
+  metrics: (days = 30, compare = true, project = '') => {
+    const qs = new URLSearchParams({ days: String(days) })
+    if (compare) qs.set('compare', '1')
+    if (project) qs.set('project', project)
+    return get(`/api/metrics?${qs.toString()}`) as Promise<{ ok: boolean; metrics: MetricsT }>
+  },
+  replanHistory: (project = '', limit = 100) => {
+    const qs = new URLSearchParams({ limit: String(limit) })
+    if (project) qs.set('project', project)
+    return get(`/api/replan?${qs.toString()}`) as Promise<{
+      ok: boolean; project: string; plans: ReplanHistoryT[]
+    }>
+  },
   usageRoleEntries: (role: string, limit = 30) =>
     get(`/api/usage/role?role=${encodeURIComponent(role)}&limit=${limit}`) as Promise<{
       ok: boolean; role: string; entries: UsageRoleEntryT[]
@@ -1076,9 +1413,10 @@ export const api = {
     post('/api/llm/test', p) as Promise<{
       ok: boolean; message: string; reply: string; elapsed_seconds: number
     }>,
-  /** 人工把关提交页「AI 生成」：按项目生效模型读工作区 diff 生成一条提交说明 */
-  generateCommitMessage: (name: string) =>
-    post('/api/commit-message', { name }) as Promise<{
+  /** 人工把关提交页「AI 生成」：按项目生效模型读工作区 diff 生成一条提交说明；
+   *  exclude 与提交接口同格式，生成时跳过页面已排除的文件 */
+  generateCommitMessage: (name: string, exclude?: Record<string, string[]>) =>
+    post('/api/commit-message', { name, ...(exclude ? { exclude } : {}) }) as Promise<{
       ok: boolean; message?: string; elapsed_seconds?: number
     }>,
   browse: (path: string) => post('/api/browse', { path }) as Promise<DirListing>,
@@ -1130,6 +1468,11 @@ export const api = {
       error?: string
     }>,
   config: (p: Record<string, unknown>) => post('/api/config', p),
+  /** 外部告警通道测试：绕过规则/冷却同步发一条测试告警 */
+  alertTest: (channel: 'email' | 'webhook') =>
+    post('/api/alerts/test', { channel }) as Promise<{
+      ok: boolean; channel: string; error: string
+    }>,
   /** 手动触发一次配置备份（按 backup.target 落地） */
   backup: () => post('/api/backup', {}) as Promise<{
     ok: boolean; path: string; handle: string; kind: string

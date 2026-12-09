@@ -20,6 +20,10 @@ CONFIG_EXAMPLE = """\
 llm:
   # 协议类型：openai（OpenAI 兼容，覆盖 DeepSeek/GLM/Kimi/通义/Ollama/vLLM 等）或 anthropic
   provider: openai
+  # 二选一：首次启动会把明文 api_key 迁入 OS 凭据库（Windows 凭据管理器 /
+  # macOS Keychain / Linux Secret Service），成功后此处自动改写为：
+  #   api_key_ref: "secret://orcsy/llm/default"
+  # 也可直接填 api_key_ref（Docker/headless 用 ORCSY_SECRET_BACKEND=env 注入）。
   api_key: "sk-xxxx"
   # OpenAI 兼容服务示例：
   #   DeepSeek:  https://api.deepseek.com/v1        model: deepseek-chat
@@ -35,6 +39,8 @@ llm:
   enable_thinking: false     # 请求侧开启模型思考（anthropic 必须；多数兼容服务默认返回）
   timeout_seconds: 300       # 单次模型请求超时（秒）；-1 = 不超时（挂起时看板「强制停止」
                              # 可打断）；思考型模型/长任务建议 600~900 或 -1
+  retry_count: 5             # 厂商故障（429/5xx/超时/网络）原地重试次数（不含首次；0 = 不重试）
+  retry_cooldown_seconds: 0  # 每次重试前至少等待秒数；0 = 内置指数退避（2/4/8/15/30s）
   tool_protocol: native      # 工具调用协议：native=原生 function calling；text=文本
                              # 协议兜底（服务端工具解析器与推理输出互斥的中转用）
   extra_body: {}             # 扩展请求体（OpenAI 兼容）：逐键合并进 chat/completions；
@@ -64,7 +70,7 @@ budget:                      # 预算硬闸：超限停止执行；默认关闭
   max_tokens_per_project_per_day: 0  # 单项目当日上限（本地自然日）；0 = 不限制
   max_cost_per_task_cny: 0           # 单任务成本上限（元）；需在 prices 配单价才生效
   # prices:                          # 每百万 tokens 的人民币单价
-  #   deepseek-chat: {prompt: 1.0, completion: 2.0}
+  #   deepseek-chat: {prompt: 1.0, completion: 2.0, cache: 0.2}  # cache 缺省=按 prompt 单价
 
 resilience:                  # 熔断停机：连续失败/窗口失败率触发项目暂停
   enabled: true
@@ -152,10 +158,54 @@ permissions:
                              # projects[].permission_mode 覆盖
   timeout_minutes: 30        # 审批挂起超时（分钟，1~1440）：无人响应自动拒绝，任务不会永久挂起
 
+operation_policy:            # 操作级风险策略（SEC-02，默认关闭；开启后 deny 优先）
+  enabled: false             # full_access 也不绕过 deny；commit/merge 默认询问、deploy 默认拒绝
+  rules:                     # 风险档：read / test / local_write / commit / merge / deploy
+    read: allow              # 只读
+    test: allow              # 测试命令
+    local_write: allow       # 本地写文件/构建/安装
+    commit: ask              # git commit / tag
+    merge: ask               # git merge / rebase / pull
+    deploy: deny             # git push / npm publish / kubectl / helm / scp 等
+  deny_patterns: []          # 额外拒绝的 glob（对完整命令字符串匹配，如 "git push --force*"）
+
+exec_sandbox:                # 最小权限执行层（SEC-03，默认关闭；仅作用于 Agent run_command）
+  enabled: false
+  scrub_env: true            # 移除敏感环境变量（KEY/TOKEN/SECRET/PASSWORD/CREDENTIAL/AUTH）
+  env_deny_patterns: ["*KEY*", "*TOKEN*", "*SECRET*", "*PASSWORD*", "*CREDENTIAL*", "*AUTH*"]
+  env_allow: []              # 例外保留的变量名（如 ORCSY_DEBUG）
+  command_prefix: []         # 可选沙箱前缀 argv，如 ["bwrap", "--unshare-net", "--dev-bind", "/", "/"]
+                             # Windows 无内置隔离；不配前缀时仅做环境净化
+
+transactional_sandbox:     # 任务级事务沙盒（SEC-01 MVP，默认关闭；仅每任务 worktree）
+  enabled: false
+  mode: worktree            # 首版只支持 worktree
+  rollback_on: [cancelled, execution_error]
+                            # 触发回滚：cancelled / execution_error；审查/CI/质量门失败默认保留成果供返工
+
+code_graph:                  # 代码图谱索引（CTX-01，默认关闭）：Agent 先用 code_map 锁定候选文件
+  enabled: false
+  max_files: 5000            # 单次索引文件上限（100~20000）
+  max_file_kb: 512           # 单文件大小上限（16~4096 KB）；超限跳过
+  # 支持 Python / JS / TS / Vue / Go / Rust / C# / Java / Kotlin 符号与本地导入边；
+  # 索引按文件 mtime/size 增量缓存到 <配置目录>/state/code_graph/。
+
+lsp:                         # LSP 语义层（multilspy，默认关闭）
+  enabled: false             # 开启后 code_map 支持 definition/references/document_symbols/workspace_symbols
+  timeout_seconds: 20        # 语言服务器启动/查询超时
+  max_results: 100           # 单次最多返回结果
+  languages: [python]        # 允许启动的 LSP：python/typescript/javascript/go/rust/java/csharp/cpp/php/ruby/kotlin/dart/elixir
+
+replan:                      # 动态重规划（ORC-01，默认关闭）
+  enabled: false
+  max_replans: 2             # 每个计划最多重规划次数（1~10），超出交人工
+  time_multiplier: 2.0       # 实际耗时超过 estimate_minutes 的倍数触发（1.0~10.0）
+
 update:
   repo: https://gitee.com/java-and-net/Orcsy   # 更新源仓库：Gitee / GitHub 均可（默认官方 Gitee 源，可改成自己的镜像；Release 附件放安装包）
   token: ""                    # 私有仓库的私人令牌；公开仓库可留空
   auto_check: true             # 启动后自动检查一次更新
+  channel: latest              # 更新通道：latest（最高版本）/ stable（Release 说明标注「发布通道：stable」的最新版本）
 
 task_approval:                 # 任务审批门：任务执行前挂起等人在看板同意/拒绝（默认关闭）
   enabled: false               # 未标注的任务是否也需要审批；任务文件里 requires_human_approval: true/false 优先于此开关
@@ -172,6 +222,42 @@ task_comments:                 # 任务评论区：评论里 @成员 触发只�
 notify:
   sound: true                  # 任务结束提示音：完成/受阻时播程序内置提示音（cancelled 不提醒）
   system: true                 # 系统通知：完成/受阻时弹托盘气泡（看板没开也能收到；--no-tray 启动则无渠道）
+
+alerts:                        # 外部告警（邮件 / Webhook）：任务完成/受阻/审查退回/待审批/
+  enabled: false               #   熔断/预算暂停时推送给提前设定的人；默认关闭，配置后开启。
+  scan_seconds: 30             # 状态事件扫描周期（10~300 秒）
+  max_per_minute: 30           # 全局限流：所有通道合计每分钟最多发送条数
+  email:
+    enabled: false
+    smtp_host: ""              # SMTP 服务器，如 smtp.example.com
+    smtp_port: 465
+    security: ssl              # ssl | starttls | none
+    username: ""
+    # password: ""             # 建议不写明文：看板保存时自动存 SecretStore，只留 password_ref
+    password_ref: ""
+    from: ""                   # 留空 = username
+    to: []                     # 收件人列表，如 ["ops@example.com"]
+    subject_prefix: "[Orcsy]"
+    verify_tls: true
+    timeout_seconds: 15
+  webhook:
+    enabled: false
+    url: ""                    # 如 https://hooks.example.com/orcsy（本机回环允许）
+    # secret: ""               # 可选 HMAC 签名密钥；建议看板保存走 SecretStore
+    secret_ref: ""
+    verify_tls: true
+    timeout_seconds: 10
+    headers: {}
+  # 规则可按事件覆盖：enabled/channels/cooldown_seconds/
+  # repeat_interval_seconds/max_repeats/projects/priorities
+  rules:
+    task_done: {enabled: true, channels: [email, webhook]}
+    task_blocked: {enabled: true, channels: [email, webhook], cooldown_seconds: 300}
+    review_rejected: {enabled: true, channels: [email, webhook], cooldown_seconds: 600}
+    review_pending: {enabled: false, channels: [email]}
+    approval_pending: {enabled: true, channels: [email, webhook], repeat_interval_seconds: 1800, max_repeats: 6}
+    project_paused: {enabled: true, channels: [email, webhook], repeat_interval_seconds: 3600, max_repeats: 6}
+    budget_paused: {enabled: false, channels: [email]}
 
 masking:
   enabled: true                # 数据脱敏：密码/密钥等敏感信息发送模型厂商前在本地掩除
@@ -197,6 +283,8 @@ masking:
 #                            #   命令白名单与访问权限审批门约束）；false = 纯只读审查
 #   squash_merge: true       #   返工任务通过审查后 merge --squash 收敛 WIP 提交为
 #                            #   单提交；false = 一律 --no-ff
+#   security_enabled: true   #   独立安全审查轮：AI 审查前做确定性密钥扫描 + 可选
+#                            #   依赖 CVE；默认开启，不额外调用模型
 
 # subagent:                  # 子代理并发预算（delegate_explore 打给厂商的并发请求数）：
 #   max_parallel: 4          #   同一配额池（base_url + api_key + model）的在途请求上限 1~16。
@@ -303,7 +391,7 @@ masking:
 #     role: pm                 #   角色类型：pm | backend | frontend | qa | devops | ui_critic | security | custom
 #     llm:                     #   独立模型绑定（缺省字段继承全局 llm）
 #       model: claude-3-7-sonnet-20250219
-#     max_turns: 20            #   工具循环轮数上限
+#     max_turns: 40            #   工具循环轮数上限
 #     extra_prompt: "拆分子任务时写清接口契约与验收命令"
 #   backend_default:
 #     name: "后端开发"
@@ -321,6 +409,20 @@ masking:
 #     llm:
 #       model: gpt-4o
 #     allow_test_scripts: false # 是否允许编写自动化测试脚本（默认只读不改源码）
+
+# 通用 Harness（P1，可选）：本机可信 CLI 注册表；默认全部 builtin。
+# 项目设置 runner: external + harness: <名称> 后，代码任务交给该 CLI 执行；
+# 仅支持已启用 Git worktree 的代码任务，PM/QA 仍走内置 Agent。
+# harnesses:
+#   local-coder:
+#     executable: /opt/coder/bin/coder   # 必须绝对路径
+#     args: ["run", "--non-interactive", "--output", "jsonl"]
+#     input: stdin                       # stdin | prompt_file
+#     output: jsonl                      # jsonl（text 仅诊断，不自动判成功）
+#     timeout_seconds: 1800
+#     model_identity: ""                 # 开启审查时必填，用于证明独立模型
+#     reports_usage: false               # 硬预算开启时必须为 true，且终结事件带 usage
+harnesses: {}
 
 # 受管项目列表：每个项目由一个独立 Agent 负责。
 # 推荐直接在看板「项目与设置」页可视化新建（会自动创建任务目录与 AGENT.md）；
@@ -365,11 +467,33 @@ projects: []
 #    # premerge_test_command:          # argv 字符串数组，不经过 shell
 #    #   - npm
 #    #   - test
+#    # ci:                             # 合入前 CI 门禁：lint / 类型 / 构建 / 测试（默认关闭）
+#    #   enabled: true                 #   步骤按顺序在任务 worktree 的已提交成果上执行
+#    #   steps:
+#    #     - name: lint                #   1~40 字符，步骤内唯一
+#    #       command: [ruff, check, .] #   argv 数组，不经过 shell，须在命令白名单内
+#    #       timeout_seconds: 300      #   1~3600，默认 300
+#    #     - name: unit
+#    #       command: [uv, run, python, tests/run_all.py, --unit-only]
+#    #       timeout_seconds: 600
+#    #       required: false           #   可选步骤失败只告警，不阻断合入（默认 true）
+#    # quality_gate:                   # 确定性质量门（VAL-01）：幻觉依赖/未处理异步/退化产物
+#    #   enabled: true                 #   默认关闭；在 LLM 审查前执行，FAIL 时审查不得通过
+#    #   fail_on: major                #   major（默认，blocker/major 阻断）| blocker
+#    #   exclude:                      #   跳过的路径 glob（相对项目根）
+#    #     - "**/migrations/**"
+#    #   cve_mode: off                 #   off / auto / online / offline；offline 读 cve_snapshot
+#    #   cve_snapshot: security/cve-snapshot.json  # 项目内相对路径（offline 必填）
+#    # code_graph:                   # 项目级代码图谱覆盖（部分覆盖全局）
+#    #   enabled: true
+#    #   max_files: 2000
+#    # replan:                       # 项目级重规划覆盖（部分覆盖全局）
+#    #   max_replans: 3
 #    # team:                           # 多模型 Agent 项目小组编排（自由组合角色）：
 #    #   enabled: true                 #   开启小组模式（强制开启按任务 Worktree 沙盒隔离）
 #    #   execution_mode: parallel_worktree # 并发策略：parallel_worktree（安全并发）/ sequential（串行）
 #    #   chain_within_cycle: true      #   同周期内依赖解锁后是否链式推进下游任务（默认开）
-#    #   max_qa_rounds: 3              #   QA 发现 Bug 后的最大回归测试轮数（熔断防死循环）
+#    #   max_qa_rounds: 3              #   QA 发现 Bug 后的最大回归测试轮数（-1 = 不设上限）
 #    #   fallback_role: backend        #   无 PM 时的未指派任务兜底认领角色
 #    #   members:                      #   小组成员列表：
 #    #     - id: pm
@@ -468,6 +592,32 @@ def cmd_validate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_runner(args: argparse.Namespace) -> int:
+    """命令执行 Runner 服务（Docker 独立容器；不读取 /data 配置）。"""
+    from .runner import serve
+
+    tcp = None
+    if getattr(args, "tcp", ""):
+        host, sep, port = str(args.tcp).rpartition(":")
+        if not sep or not host or not port.isdigit():
+            print(f"--tcp 格式应为 HOST:PORT：{args.tcp}")
+            return 1
+        tcp = (host, int(port))
+    socket_path = str(getattr(args, "socket", "") or "").strip()
+    if not socket_path and tcp is None:
+        print("必须提供 --socket 或 --tcp")
+        return 1
+    try:
+        serve(socket_path=socket_path or None, tcp=tcp,
+              root=getattr(args, "root", "/projects"))
+    except KeyboardInterrupt:
+        pass
+    except Exception as e:  # noqa: BLE001 — CLI 顶层给出可读错误
+        print(f"Runner 启动失败：{e}")
+        return 1
+    return 0
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     from .config import load_config
     from .logging_setup import anchored_log_path, rotate_and_cleanup, setup_logging
@@ -488,6 +638,17 @@ def cmd_run(args: argparse.Namespace) -> int:
     if rotate_msg:
         print(f"日志维护：{rotate_msg}", file=sys.stderr, flush=True)
     setup_logging(config.logging.level, str(log_file))
+    from .runner import configure_from_env
+    from .lsp import configure_lsp
+    from .secret_store import migrate_config_secrets
+    from .config import save_config
+    configure_from_env()
+    configure_lsp(config.lsp)
+    if migrate_config_secrets(config):
+        try:
+            save_config(config)
+        except Exception as e:  # noqa: BLE001 — 迁移写盘失败不阻断启动
+            print(f"警告：凭据迁移已写入 SecretStore，但 config.yaml 保存失败：{e}")
     scheduler = Scheduler(config)
 
     import atexit
@@ -795,6 +956,16 @@ def cmd_web(args: argparse.Namespace) -> int:
         _config_fatal(e)
         return 1
 
+    from .lsp import configure_lsp
+    from .secret_store import migrate_config_secrets
+    from .config import save_config
+    configure_lsp(config.lsp)
+    if migrate_config_secrets(config):
+        try:
+            save_config(config)
+        except Exception as e:  # noqa: BLE001 — 迁移写盘失败不阻断启动
+            print(f"警告：凭据迁移已写入 SecretStore，但 config.yaml 保存失败：{e}")
+
     # 端口/地址：命令行 > 配置文件；端口冲突时自动换一个空闲端口
     host = args.host or config.web.host
     port = args.port if args.port is not None else config.web.port
@@ -878,6 +1049,17 @@ def cmd_web(args: argparse.Namespace) -> int:
     except Exception:
         pass
 
+    from .runner import configure_from_env
+    from .lsp import configure_lsp
+    from .secret_store import migrate_config_secrets
+    from .config import save_config
+    configure_from_env()
+    configure_lsp(config.lsp)
+    if migrate_config_secrets(config):
+        try:
+            save_config(config)
+        except Exception as e:  # noqa: BLE001 — 迁移写盘失败不阻断启动
+            print(f"警告：凭据迁移已写入 SecretStore，但 config.yaml 保存失败：{e}")
     scheduler = Scheduler(config)
     state = AppState(config, scheduler, log_path=str(log_file))
     _load_page()  # 启动即缓存看板页面（冻结环境下 _MEI 文件可能稍后不可读）
@@ -911,6 +1093,10 @@ def cmd_web(args: argparse.Namespace) -> int:
     scheduler.run_issues_forever_background()
     # 定时备份：独立线程，30 秒轮询一次到期判断
     scheduler.run_backup_schedule_forever()
+    # 外部告警扫描（待审批/熔断/预算）：独立线程，按 alerts.scan_seconds 周期
+    scheduler.run_alerts_forever_background()
+    # 任务看门狗：状态已被改走/文件已删但执行线程仍在挂起时，主动停止
+    scheduler.run_watchdog_forever_background()
 
     if config.web.open_browser and not args.no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
@@ -1103,6 +1289,52 @@ def cmd_archive_project(args: argparse.Namespace) -> int:
         return 1
 
 
+def cmd_eval(args: argparse.Namespace) -> int:
+    """生成盲测评测报告；可选导出可复现工件包。"""
+    import json
+    from pathlib import Path as _Path
+
+    from .evaluation import build_report, export_bundle, load_manifest
+
+    try:
+        manifest_path = _Path(args.manifest).expanduser().resolve()
+        manifest = load_manifest(manifest_path)
+        project = _Path(args.project or manifest.project or ".").expanduser().resolve()
+        report = build_report(manifest, project=project, manifest_path=manifest_path)
+        text = json.dumps(report, ensure_ascii=False, indent=2)
+        if args.out:
+            out = _Path(args.out).expanduser()
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(text + "\n", encoding="utf-8")
+            print(f"评测报告已生成：{out}")
+        else:
+            print(text)
+        if args.export:
+            config = None
+            project_name = args.project_name
+            try:
+                cfg_path = find_config(args.config or None)
+                from .config import load_config
+                config = load_config(cfg_path, require_api_key=False)
+                if not project_name:
+                    for p in config.projects:
+                        if p.path.resolve() == project:
+                            project_name = p.name
+                            break
+            except Exception:  # noqa: BLE001 — 无配置时仍导出基础工件
+                config = None
+            bundle = export_bundle(report, manifest, _Path(args.export),
+                                   config=config, project_name=project_name)
+            print(f"评测工件包已导出：{bundle}")
+        summary = report.get("summary") or {}
+        print(f"成功率：{summary.get('success_rate', 0):.1%} "
+              f"（{summary.get('success', 0)}/{summary.get('tasks', 0)}）")
+        return 0
+    except Exception as e:  # noqa: BLE001
+        print(f"错误: {e}", file=sys.stderr)
+        return 1
+
+
 def cmd_reset_password(args: argparse.Namespace) -> int:
     """重置看板访问密码为管理员输入的密码（PBKDF2-SHA256 密文写入 config.yaml）。"""
     import getpass
@@ -1179,7 +1411,7 @@ def main(argv: list[str] | None = None) -> int:
         argv = ["web", *argv]
     parser = argparse.ArgumentParser(
         prog="orcsy",
-        description="Orcsy — Agent 任务编排系统：定时扫描各项目任务列表，由大模型 Agent 按优先级完成功能开发与 bug 修复。",
+        description="Orcsy — Agent 任务编排系统：定时扫描各项目任务列表（手写 Markdown 或远程 Issues 导入），由大模型 Agent 按优先级完成功能开发与 bug 修复。",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command")
@@ -1238,6 +1470,29 @@ def main(argv: list[str] | None = None) -> int:
     p_ar.add_argument("--include-runs", action="store_true",
                       help="附带 runs/<项目> 运行台账")
     p_ar.set_defaults(func=cmd_archive_project)
+    p_runner = sub.add_parser(
+        "runner", help="命令执行 Runner 服务（Docker 独立容器，不读取 /data）")
+    p_runner.add_argument(
+        "--socket", default=os.environ.get("ORCSY_RUNNER_SOCKET",
+                                           "/run/orcsy/runner.sock"),
+        help="Unix socket 路径（默认 /run/orcsy/runner.sock）")
+    p_runner.add_argument(
+        "--tcp", default="",
+        help="测试/源码模式：监听 HOST:PORT（仅建议绑定 127.0.0.1）")
+    p_runner.add_argument(
+        "--root", default=os.environ.get("ORCSY_RUNNER_ROOT", "/projects"),
+        help="允许执行命令的根目录（cwd 必须位于其中，默认 /projects）")
+    p_runner.set_defaults(func=cmd_runner)
+
+    p_eval = sub.add_parser("eval", help="盲测评测报告（ECO-01）与工件导出（ECO-02）")
+    p_eval.add_argument("--manifest", required=True, help="评测清单 eval.yaml")
+    p_eval.add_argument("--project", default="", help="被测项目路径（缺省用清单 project）")
+    p_eval.add_argument("--out", default="", help="报告输出路径（缺省打印到 stdout）")
+    p_eval.add_argument("--export", default="", help="工件包输出目录（可选）")
+    p_eval.add_argument("--project-name", default="",
+                        help="config.yaml 中的项目名（导出运行轨迹时用）")
+    p_eval.add_argument("--config", default="", help="配置文件路径（导出策略快照用）")
+    p_eval.set_defaults(func=cmd_eval)
     p_pwd = sub.add_parser("reset-password", aliases=["passwd"],
                            help="重置看板访问密码为管理员输入的密码（密文存储至 config.yaml）")
     p_pwd.add_argument("password", nargs="?", default=None,

@@ -214,7 +214,8 @@ def check_skill_injection() -> None:
         exe_dir = tmp / "Go" / "bin"
         exe_dir.mkdir(parents=True)
         fake_go = exe_dir / "go.exe"
-        fake_go.write_text("", encoding="utf-8")
+        # 非 0 字节：_resolve_new_install 会跳过 WindowsApps 式 0 字节别名
+        fake_go.write_text("stub", encoding="utf-8")
         # 把目录塞进探测表尾部做受控测试（_TOOL_PATH_DIRS 本身不可变的兜底验证
         # 由 _resolve_new_install 的目录参数化保证）
         import orcsy.tools as T
