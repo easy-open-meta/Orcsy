@@ -232,7 +232,10 @@ def check_error_keeps_pending_for_rescan() -> None:
         ex = TaskExecutor(proj, task_llm, review_cfg=review_cfg, review_llm=review_cfg.llm,
                           worktree_isolation=True)
         from orcsy.agent import ProjectAgent
-        agent = ProjectAgent(proj, task_llm, review_cfg=review_cfg)
+        # 补审走 agent.executor：构造时必须与执行侧同样的 worktree 模式
+        # （commit_and_merge=True → 隔离默认开启），否则会按工作区模式补审。
+        agent = ProjectAgent(proj, task_llm, review_cfg=review_cfg,
+                             commit_and_merge=True)
         # 审查脚本非法（cannot_do）→ verdict=error
         ScriptedLLM.scripts = {
             "task": TASK_SCRIPT,
@@ -342,8 +345,11 @@ def check_kill_recovery() -> None:
         agent._write_back_result(task, result)
         t = parse_task_file(task.path)
         assert t.review_pending is True, t.review_pending
-        reset = recover_interrupted_tasks(proj)
-        assert task.id not in reset, "pending 任务不应被启动恢复重置"
+        recover_interrupted_tasks(proj)
+        # 恢复只保证状态不是 in_progress（供补审扫描接续）；review_pending
+        # 保留、执行 Agent 不会被重跑，不再长期显示为「执行中」。
+        t_after = parse_task_file(task.path)
+        assert t_after.status == "open" and t_after.review_pending is True,             (t_after.status, t_after.review_pending)
     print("⑤ 审查中强杀 → 现场保全 → recover 不重置 ✅")
 
 

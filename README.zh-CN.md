@@ -4,7 +4,7 @@
 
 📖 **[用户指南（Wiki）](docs/用户指南.md)** —— 面向普通使用者的安装部署、功能说明与逐步操作教程。
 
-> Orcsy 是一个接入任意大模型 API 的 Agent 任务编排系统：把任务写成 Markdown，定时调度器扫描每个受管项目的 `tasks/` 目录，按 P0 → P4 优先级派发给该项目专属 Agent，Agent 在独立 git worktree 里真实地读写代码、跑测试，完成后经**独立审查门**把关、增量落地主分支工作区，**最终提交由人工确认**——幂等派发、租约续跑、预算/熔断与任务级运行台账全程留痕，Web 看板可视化掌控的可信无人值守闭环。
+> Orcsy 是一个接入任意大模型 API 的 Agent 任务编排系统：任务可以写成 Markdown 放进受管项目的 `tasks/`，也可以从 GitHub / Gitee / GitLab / Gitea 的远程 Issues 自动导入；定时调度器扫描任务清单，按 P0 → P4 优先级派发给该项目专属 Agent，Agent 在独立 git worktree 里真实地读写代码、跑测试，完成后经**独立审查门**把关、增量落地主分支工作区，**最终提交由人工确认**——幂等派发、租约续跑、预算/熔断与任务级运行台账全程留痕，Web 看板可视化掌控的可信无人值守闭环。
 
 ![version](https://img.shields.io/badge/version-0.38.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
 
@@ -34,7 +34,7 @@
 - **可信无人值守流水线** —— 独立审查模型做合并前把关（不通过自动返工）、幂等派发 + TTL 租约与 stale-lease 校验、崩溃后续跑不重复提交、人工把关提交页、高风险合入前风险审批（单人或 GitLab/GitHub/飞书/钉钉多人会签，看板可视化配置 Provider 并提供权限提示）、token/成本硬闸、熔断停机与写操作审计；合入前 CI 步骤与确定性质量门（幻觉依赖 / 未处理异步 / 明文密钥泄露）在 AI 审查前拦截坏改动，审查发现会核对真实文件与行号，每轮运行留下完成证据，任务级事务可在取消/异常时回滚 worktree 文件。
 - **🧭 自适应执行** —— 计划快照 + 动态重规划：假设失效、同类型连续失败或耗时超预估时暂停下游而不是级联失败；外部编码 CLI 通过 Harness 注册表接入，按 JSONL 终结事件回报。
 - **🧠 项目记忆与上下文** —— `ARCHITECTURE.md` 架构黑板报 + `PROJECT_NOTES.md` 经验记忆（每任务注入，满额归档到 `LONG_TERM_MEMORY.md`）、批次共享剪贴板传递临时端口/凭证、摘要式上下文裁剪让早期事实不丢、只读 `delegate_explore` 并发子代理、代码图谱（`code_map`）与提示词缓存记账，让大仓库和重复运行更省上下文/成本。
-- **任意大模型，Markdown 即任务** —— OpenAI 兼容与 Anthropic 协议均原生 function calling（DeepSeek / GLM / Kimi / 通义 / Ollama / vLLM…）；每任务一个 `.md`、每项目一份 `AGENT.md`，支持项目级专属模型。
+- **任意大模型，Markdown 与 Issues 皆任务** —— OpenAI 兼容与 Anthropic 协议均原生 function calling（DeepSeek / GLM / Kimi / 通义 / Ollama / vLLM…）；每任务一个 `.md`、每项目一份 `AGENT.md`，支持项目级专属模型；也可绑定远程仓库把 open Issue 单向导入任务队列（标签映射优先级、定时拉取、含归档去重）。
 - **🛠️ 工具沙箱与三级审批** —— 文件工具禁锢在项目内、90+ 命令白名单（9 大生态）、三档权限 + 看板审批队列，缺工具链时按内置技能静默安装（国内自动切镜像直下）；操作级六档风险（只读/测试/本地写入/提交/合并/部署 → 允许/询问/拒绝，deny 优先）、`run_command` 环境净化与可选 bwrap/firejail 前缀；跨平台命令引导会注入当前系统 / shell / 路径分隔符，强制 argv 语义、拦截 shell 运算符，并在失败时提示用 `where`/`which` 确认而不是盲试多个 shell。
 - **🌐 本地调试与浏览器自动化** —— 纯 Python CDP 直连 Chrome / Edge（结构化快照、按 ref 点击输入、截图、Console/Network），配合 `dev_server_*` 与 `http_request`，默认关闭、按需开启。
 - **🛡️ 默认安全** —— 密钥发送模型前本地掩除、写回文件自动还原；应用自身 HTTP 统一出网白名单；非回环监听强制登录（PBKDF2 密文存储）；外部工具返回（web_fetch / http_request / 浏览器 / 开发服务日志 / 会话剪贴板）统一标注为不可信数据，剥离隐藏 HTML，命中高置信注入话术会落台账并阻止高影响后续操作。
@@ -52,7 +52,7 @@
 2. 可勾选「初始化示例任务」在数据目录放置示例模板；**config.yaml 无需手动初始化**——首次启动时自动生成在数据目录 `%APPDATA%\Orcsy`（Roaming，本地实体，不受 OneDrive 干扰）；
 3. 打开看板，在「项目与设置」页填写 `llm.api_key`、`base_url`、`model` 并新建项目（也可直接编辑 `%APPDATA%\Orcsy\config.yaml`，`projects[].path` 用**绝对路径**）；
 4. 从开始菜单/桌面打开「任务编排系统」→ 浏览器自动打开看板；
-5. 在看板上新建任务（或往项目 `tasks/` 目录里放任务文件），点「立即扫描一轮」或等定时调度。
+5. 在看板上新建任务、往项目 `tasks/` 目录里放任务文件，或从项目卡片「拉取 Issues」导入远程 Issue，点「立即扫描一轮」或等定时调度。
 
 安装包自带卸载器；卸载时可选是否删除用户数据（`%APPDATA%\Orcsy`）。
 
@@ -238,7 +238,7 @@ Agent 干活时会读工作区文件、执行命令——里面的 API 密钥、
 
 ### 任务文件
 
-每个任务一个 Markdown 文件，放在项目的 `tasks/` 目录，文件名即任务 ID。YAML frontmatter 写元信息，正文写需求/现象/验收标准：
+每个任务一个 Markdown 文件，放在项目的 `tasks/` 目录，文件名即任务 ID。任务可以手写，也可以在项目设置里绑定远程仓库（GitHub / Gitee / GitLab / Gitea），把 open Issue 一键或定时导入；导入后同样落成 `tasks/` 里的 Markdown 文件，可继续编辑。YAML frontmatter 写元信息，正文写需求/现象/验收标准：
 
 ```markdown
 ---

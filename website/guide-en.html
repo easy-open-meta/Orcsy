@@ -285,12 +285,13 @@ in the project folder.</p>
 <h2 id="2-what-orcsy-is-and-what-it-can-do-for-you">2. What Orcsy is and
 what it can do for you</h2>
 <h3 id="21-one-sentence">2.1 One sentence</h3>
-<p><strong>Orcsy is a tool that turns a written task into work done for
-you.</strong> You describe what you want in a Markdown file. Orcsy
-periodically checks the task list, hands the task to an AI agent, and
-lets it read code, edit files, and run tests inside your project. When
-it finishes, a <strong>second model reviews the work
-independently</strong>, the changes land in the working tree
+<p><strong>Orcsy is a tool that turns a written task — or an imported
+Issue — into work done for you.</strong> You describe what you want in a
+Markdown file, or let Orcsy import open Issues from GitHub / Gitee /
+GitLab / Gitea as tasks. Orcsy periodically checks the task list, hands
+the task to an AI agent, and lets it read code, edit files, and run tests
+inside your project. When it finishes, a <strong>second model reviews the
+work independently</strong>, the changes land in the working tree
 <strong>awaiting your confirmation to commit</strong> — and every step
 leaves a run ledger you can replay.</p>
 <p>A simple way to picture the roles:</p>
@@ -375,10 +376,14 @@ acceptance criteria.</p>
 <ul>
 <li>create a task by clicking in the dashboard;</li>
 <li>drop a <code>.md</code> file into <code>tasks/</code>;</li>
-<li>edit the file in any text editor.</li>
+<li>edit the file in any text editor;</li>
+<li>bind a remote repository (GitHub / Gitee / GitLab / Gitea) in project
+settings and import open Issues on demand or on a schedule (see
+<a href="#104-issue-import">10.4 Issue import</a>).</li>
 </ul>
-<p>All three are equivalent, because the dashboard edits those same
-files.</p>
+<p>The first three are equivalent, because the dashboard edits those same
+files; imported Issues also become regular Markdown task files under
+<code>tasks/</code> and stay editable.</p>
 <h3 id="33-agent">3.3 Agent</h3>
 <p>Each project has its own dedicated Agent. It is not a robot that sits
 around all day; it is an executor that wakes up when there is a
@@ -1038,6 +1043,10 @@ scheduler cycle; the task currently running is unaffected.</p>
 </blockquote>
 <hr />
 <h2 id="7-create-and-manage-tasks">7. Create and manage tasks</h2>
+<p>Tasks come from three sources: create them on a project card or in the
+dialog, drop <code>.md</code> files into the project's <code>tasks/</code>
+folder, or import remote Issues (GitHub / Gitee / GitLab / Gitea — see
+<a href="#104-issue-import">10.4 Issue import</a>).</p>
 <h3 id="71-fastest-way-quick-add-on-the-card">7.1 Fastest way: quick add
 on the card</h3>
 <p>On the <strong>Dashboard</strong>, inside a project card:</p>
@@ -3788,7 +3797,7 @@ commands</td>
 </tr>
 <tr>
 <td>Task</td>
-<td>A Markdown file describing what to do</td>
+<td>A task file describing what to do; written as Markdown or imported from a remote Issue</td>
 </tr>
 <tr>
 <td>Priority (P0–P4)</td>

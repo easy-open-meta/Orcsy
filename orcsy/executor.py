@@ -58,6 +58,24 @@ from .worktree import WORKTREE_DIR, WorktreeManager, safe_wt_name  # noqa: F401
 # 只读验证型角色：报 Bug 后必须等待回归（completed 不直接归档），且无文件改动时
 # 报 completed 属正常验收而非空转（与 QA 同语义）。Phase 2 新增 ui_critic / security。
 READONLY_VERIFY_ROLES = ("qa", "ui_critic", "security")
+# 会阻断本轮验收、必须等修复后回归的 Bug 级别；minor 只登记不阻塞。
+BLOCKING_BUG_SEVERITIES = ("blocker", "major")
+
+
+def _bug_gate(role: str, action: str, bug_count: int,
+              blocking: bool) -> str:
+    """只读验证角色的收尾策略：返回 wait / done / ""（走常规分支）。
+
+    - 有 Bug 但全部是 minor：登记后直接完成，不进入无限回归循环；
+    - 有 blocker/major（或模型显式 wait_retest）：等待修复后回归；
+    - 无 Bug 的 wait_retest 仍走 wait（由后续写回逻辑提示「未创建 Bug」）。
+    """
+    verify = role in READONLY_VERIFY_ROLES
+    if bug_count and verify and not blocking and action in ("completed", "wait_retest"):
+        return "done"
+    if action == "wait_retest" or (verify and bug_count and action == "completed"):
+        return "wait"
+    return ""
 
 
 @dataclass
@@ -99,6 +117,8 @@ class TaskResult:
     role: str = ""
     agent_name: str = ""
     created_bugs: list[str] = field(default_factory=list)
+    # 本轮是否登记了 blocker/major Bug（决定只读验证角色是否继续等待回归）
+    blocking_bugs: bool = False
     wait_retest: bool = False
     reassigned_to: str = ""
 
@@ -347,6 +367,21 @@ class TaskExecutor:
         """返回本任务应使用的临时沙盒分支名。"""
         return self.worktree_mgr.task_branch(task)
 
+    def uses_isolated_worktree(self) -> bool:
+        """本任务是否真的在独立 worktree 中执行。
+
+        嵌套 Git 仓库/gitlink 会把 worktree 隔离强制关掉、只读角色也不产生
+        代码，此时 `.worktree-arranger` 可能从未创建。补审/审查必须先问这个，
+        否则会把不存在的目录当审查根（工具全部报「目录不存在」）。
+        """
+        return bool(self.is_git_repo and self.worktree_isolation and self.produces_code)
+
+    def review_work_root(self, task: Task | None = None) -> Path:
+        """审查工具的根目录：隔离模式用 worktree，工作区模式用项目主目录。"""
+        if self.uses_isolated_worktree():
+            return self._task_worktree(task)
+        return Path(self.project.path)
+
     def _stage_branch(self) -> str:
         return self.worktree_mgr.stage_branch()
 
@@ -392,6 +427,7 @@ class TaskExecutor:
         evidence: dict = {}
         transaction_out: dict = {}
         created_bugs: list[str] = []
+        bug_severities: list[str] = []
         wt_path = self._task_worktree(task)
         branch = self._task_branch(task)
         use_worktree = self.is_git_repo and self.worktree_isolation and self.produces_code
@@ -437,6 +473,7 @@ class TaskExecutor:
                 task, guide_content, skills or [], usage_out=usage,
                 stop_event=stop_event,
                 created_bugs_out=created_bugs,
+                created_bug_severities_out=bug_severities,
                 on_progress=_on_progress,
                 recorder=recorder,
                 budget_tracker=budget_tracker,
@@ -452,19 +489,27 @@ class TaskExecutor:
             result.notes = response.notes
             result.files_changed = response.files_changed
             result.created_bugs = list(created_bugs)
+            result.blocking_bugs = any(
+                s in BLOCKING_BUG_SEVERITIES for s in bug_severities)
             result.reassigned_to = str(usage.pop("_reassigned_to", "") or "")
+            bug_gate = _bug_gate(self.team_role, response.action,
+                                 len(created_bugs), result.blocking_bugs)
 
             if result.reassigned_to:
                 # PM 调用了 reassign_task 直接转交责任角色：保持任务 open，等待下游认领
                 if use_worktree:
                     self._cleanup_worktree_changes(wt_path)
                 result.outcome = "open"
-            elif response.action == "wait_retest" or (
-                self.team_role in READONLY_VERIFY_ROLES
-                and created_bugs and response.action == "completed"
-            ):
-                # 只读验证角色（QA/ui_critic/security）新建了 Bug 任务后必须等待
-                # 前置 Bug 修复再回归，不能直接归档 done
+            elif bug_gate == "done":
+                # 只有 minor 问题：Bug 已登记，本任务直接完成，不进入等待回归循环
+                if use_worktree:
+                    self._cleanup_worktree_changes(wt_path)
+                result.outcome = "done"
+                result.review = self._skipped_review(
+                    "仅登记 minor 问题，不等待回归（Bug 任务已在队列）")
+            elif bug_gate == "wait":
+                # 只读验证角色（QA/ui_critic/security）存在 blocker/major：
+                # 等待前置 Bug 修复后再回归，不能直接归档 done
                 if use_worktree:
                     self._cleanup_worktree_changes(wt_path)
                 result.wait_retest = True
@@ -627,6 +672,7 @@ class TaskExecutor:
                     on_progress=None, usage_out: dict | None = None,
                     stop_event=None,
                     created_bugs_out: list[str] | None = None,
+                    created_bug_severities_out: list[str] | None = None,
                     recorder=None,
                     budget_tracker=None,
                     evidence_out: dict | None = None,
@@ -783,6 +829,9 @@ class TaskExecutor:
                 evidence_out.update(ctx.evidence)
             if created_bugs_out is not None and ctx.created_bugs:
                 created_bugs_out.extend(ctx.created_bugs)
+            if (created_bug_severities_out is not None
+                    and ctx.created_bug_severities):
+                created_bug_severities_out.extend(ctx.created_bug_severities)
             if usage_out is not None and ctx.reassigned_to:
                 usage_out["_reassigned_to"] = ctx.reassigned_to
             if usage_out is not None and ctx.subagent_usage:
@@ -1207,7 +1256,7 @@ class TaskExecutor:
         """构建审查上下文并执行审查 agent（见 review.review_task）。"""
         from .review import review_task  # 局部导入避免 executor→review 循环依赖
 
-        target_wt = wt_path or self._task_worktree(task)
+        target_wt = wt_path or self.review_work_root(task)
         skills = self._load_skills_for_review()
         gate = self._make_approval_gate(task)
         try:
@@ -1325,7 +1374,9 @@ class TaskExecutor:
         result.block_reason = "stale_lease"
         result.notes = (result.notes + "\n" if result.notes else "") + msg
         append_progress(task.path, f"⛔ {msg}")
-        return "blocked", None
+        # 保留已有审查结论（若已跑完审查）：调用方会赋给 result.review，
+        # 否则本次 blocked 的审查节/run_end verdict 会被 None 覆盖丢失。
+        return "blocked", result.review
 
     def _mark_review_resume(self, task: Task, result: TaskResult) -> None:
         """WIP 提交已落，记录续跑标记（进程被杀后启动恢复可只补审查/合并）。"""
@@ -1468,16 +1519,21 @@ class TaskExecutor:
         """主工作区 + 嵌套 Git 仓库的合并 diff/状态（工作区模式审查与台账用）。
 
         父仓库的 `git diff` 只显示 gitlink 指针，不包含子仓库文件改动；
-        这里把每个嵌套仓库的 `status --short` 与 `git diff` 一并拼上，供审查
-        Agent 看到真实改动。未跟踪文件 `git diff HEAD` 不可见，附带内容预览
-        （限量截断防误入的大目录撑爆上下文）。异常一律降级为空片段，不影响主流程。
+        这里把每个嵌套仓库的 `status --short`、未跟踪新文件内容预览与
+        `git diff HEAD`（含已暂存改动）一并拼上，供审查 Agent / AI 生成提交
+        说明看到真实改动。子仓库已单独提交、父仓库指针待更新时，再补一段
+        子仓库提交摘要（提交标题 + numstat），避免只看到两行 Subproject commit。
+        未跟踪文件 `git diff` 不可见，附带内容预览（限量截断防大目录撑爆上下文）。
+        异常一律降级为空片段，不影响主流程。
         """
         parts: list[str] = []
         if self.is_git_repo:
             try:
                 parent = self.git.run("diff", "HEAD") or ""
+                # 未跟踪预览放在 diff 之前：分段解析（提交说明生成）时它属于
+                # 本仓库的前导信息，不会粘在最后一个文件 diff 的尾部被截断。
                 untracked = self._untracked_preview()
-                block = (parent.strip() + "\n" if parent.strip() else "") + untracked
+                block = (untracked + "\n" if untracked.strip() else "") + parent
                 if block.strip():
                     parts.append(block)
             except GitError:
@@ -1487,26 +1543,87 @@ class TaskExecutor:
             if not (repo / ".git").exists():
                 continue
             try:
-                status = Git(repo).run("status", "--short") or ""
-                diff = Git(repo).run("diff") or ""
-                if status.strip() or diff.strip():
+                repo_git = Git(repo)
+                status = repo_git.run("status", "--short") or ""
+                try:
+                    # 含已暂存改动：人工/工具执行过 git add 后 git diff 为空，
+                    # 只读普通 diff 会漏掉整个仓库的改动内容
+                    diff = repo_git.run("diff", "HEAD") or ""
+                except GitError:
+                    # 空仓库（尚无 HEAD）：退回已暂存 + 未暂存两段
+                    try:
+                        staged = repo_git.run("diff", "--cached") or ""
+                    except GitError:
+                        staged = ""
+                    try:
+                        unstaged = repo_git.run("diff") or ""
+                    except GitError:
+                        unstaged = ""
+                    diff = (staged + "\n" + unstaged).strip()
+                pointer = self._gitlink_commit_summary(rel)
+                untracked = self._untracked_preview(
+                    repo, max_files=30, max_chars_per_file=1200)
+                if status.strip() or diff.strip() or pointer.strip() or untracked.strip():
                     parts.append(
                         f"### nested repo: {rel}\n"
                         + (status.strip() + "\n" if status.strip() else "")
+                        + pointer
+                        + (untracked + "\n" if untracked.strip() else "")
                         + diff)
             except GitError as e:
                 parts.append(f"### nested repo: {rel}\n（读取改动失败：{e}）")
         return "\n\n".join(p for p in parts if p.strip())
 
-    def _untracked_preview(self, max_files: int = 50,
+    def _gitlink_commit_summary(self, rel: str) -> str:
+        """子仓库已单独提交、父仓库指针待更新时的改动摘要。
+
+        人工把关页会把子仓库指针当一条待提交改动，但父仓库 `git diff HEAD`
+        只显示两行 Subproject commit，看不到子仓库真实内容。这里按父仓库
+        记录的旧指针..子仓库 HEAD 列出提交标题与逐文件增删行数（限量）。
+        """
+        try:
+            line = self.git.run("ls-tree", "HEAD", "--", rel)
+        except GitError:
+            return ""
+        fields = line.split()
+        if len(fields) < 3 or fields[1] != "commit":
+            return ""
+        old = fields[2]
+        child = Git(Path(self.project.path) / rel)
+        try:
+            head = (child.run("rev-parse", "--verify", "HEAD") or "").strip()
+        except GitError:
+            return ""
+        if not head or head == old:
+            return ""
+        old7, head7 = old[:7], head[:7]
+        header = (f"# nested repo committed（子仓库已提交，父仓库指针待更新）："
+                  f"{old7} -> {head7}")
+        try:
+            logs = child.run("log", "--oneline", "--no-decorate",
+                             "--max-count=20", f"{old}..{head}") or ""
+            numstat = child.run("diff", "--numstat", f"{old}..{head}") or ""
+        except GitError:
+            return header + "\n（旧指针在子仓库中不存在，无法展开提交明细）\n"
+        rows = [ln for ln in numstat.splitlines() if ln.strip()]
+        if len(rows) > 80:
+            rows = rows[:80] + [f"…（其余 {len(rows) - 80} 个变更文件省略）"]
+        body = "\n".join(x for x in (logs.strip(), "\n".join(rows)) if x.strip())
+        return header + "\n" + body + "\n"
+
+    def _untracked_preview(self, repo: Path | None = None, max_files: int = 50,
                            max_chars_per_file: int = 2000) -> str:
         """未跟踪文件的路径 + 内容预览（git diff HEAD 看不到新文件）。
 
+        repo 缺省为主项目；嵌套仓库传子仓库根目录，一并覆盖子仓库新增文件
+        （git status 对未跟踪目录只报目录名，不给文件内容）。
         只取文本文件前 N 字符；二进制/超大文件只列路径。限量防误入的
-        node_modules 等大目录撑爆上下文。
+        node_modules 等大目录撑爆上下文。内容行统一缩进两格，保证按
+        `diff --git` / `### nested repo:` 分段解析时不会误判结构。
         """
+        root = Path(repo) if repo is not None else Path(self.project.path)
         try:
-            out = self.git.run("ls-files", "--others", "--exclude-standard")
+            out = Git(root).run("ls-files", "--others", "--exclude-standard")
         except GitError:
             return ""
         paths = [p for p in out.splitlines() if p.strip()][:max_files]
@@ -1515,7 +1632,7 @@ class TaskExecutor:
         more = f"\n…（未跟踪文件超过 {max_files} 个，已截断）" if len(paths) >= max_files else ""
         blocks: list[str] = []
         for rel in paths:
-            path = Path(self.project.path) / rel
+            path = root / rel
             try:
                 if not path.is_file():
                     continue
@@ -1523,7 +1640,8 @@ class TaskExecutor:
                     blocks.append(f"?? {rel}（大文件，未读取内容）")
                     continue
                 head = path.read_text(encoding="utf-8", errors="replace")[:max_chars_per_file]
-                blocks.append(f"?? {rel}\n{head}")
+                indented = "\n".join("  " + ln for ln in head.splitlines())
+                blocks.append(f"?? {rel}\n{indented}")
             except OSError:
                 continue
         return "\n".join(blocks) + more

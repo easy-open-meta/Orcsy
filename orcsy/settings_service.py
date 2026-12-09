@@ -19,7 +19,8 @@ from typing import TYPE_CHECKING
 from . import masking, notify
 from .auth import hash_password, is_password_hashed, verify_password
 from .concurrency import configure_limiter
-from .secret_store import (LLM_SECRET_REF, REVIEW_SECRET_REF,
+from .secret_store import (ALERT_SMTP_SECRET_REF, ALERT_WEBHOOK_SECRET_REF,
+                           LLM_SECRET_REF, REVIEW_SECRET_REF,
                            get_secret_store, make_ref, prepare_llm_mapping)
 from .config import (
     LOCAL_DEBUG_BROWSERS,
@@ -43,6 +44,7 @@ from .config import (
     UpdateConfig,
     WebConfig,
     assert_review_model_distinct,
+    parse_alerts_config,
     resolve_llm,
     resolve_review_llm,
     review_enabled_for,
@@ -172,6 +174,18 @@ def save_settings(state: AppState, data: dict) -> dict:
                        or state.config.llm.tool_protocol)
         if protocol not in ("native", "text"):
             raise ValueError(f"llm.tool_protocol 只能是 native 或 text（当前：{protocol}）。")
+        try:
+            retry_count = int(llm.get("retry_count", state.config.llm.retry_count))
+            retry_cooldown = int(llm.get("retry_cooldown_seconds",
+                                         state.config.llm.retry_cooldown_seconds))
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"重试次数/冷却时间必须是整数：{e}") from e
+        if not 0 <= retry_count <= 19:
+            raise ValueError("llm.retry_count 应为 0~19（0 = 不重试）")
+        if not 0 <= retry_cooldown <= 3600:
+            raise ValueError("llm.retry_cooldown_seconds 应为 0~3600 秒（0 = 内置退避）")
+        from .llm import configure_runtime_timeout
+        configure_runtime_timeout(ts)
         state.config.llm = LLMConfig(
             provider=provider,
             api_key=api_key, api_key_ref=api_key_ref,
@@ -182,6 +196,8 @@ def save_settings(state: AppState, data: dict) -> dict:
             enable_thinking=bool(llm.get("enable_thinking",
                                          state.config.llm.enable_thinking)),
             timeout_seconds=ts,
+            retry_count=retry_count,
+            retry_cooldown_seconds=retry_cooldown,
             extra_body=extra_body,
             tool_protocol=protocol,  # type: ignore[arg-type]
         )
@@ -274,8 +290,7 @@ def save_settings(state: AppState, data: dict) -> dict:
     # 日志保留天数：0 表示关闭自动归档与清理；体积上限同理（0 = 不限制）。
     # 都不能用 `or` 兜底——0 是显式关闭意图，不是「未填」
     # 日志级别/文件路径：level 立即生效（调整 console handler 级别，文件日志
-    # 恒记 DEBUG 不受影响）；file 路径写入配置，下次启动生效（运行中不换文件，
-    # 避免丢失现有日志流）
+    # 恒记 DEBUG 不受影响）；file 路径保存后热切换文件 handler，不再等重启。
     log_cfg = data.get("logging") or {}
     if "logging" in data:
         rd = int(log_cfg.get("retention_days", state.config.logging.retention_days))
@@ -304,6 +319,15 @@ def save_settings(state: AppState, data: dict) -> dict:
             new_file = str(raw_file).strip()
             if new_file:
                 state.config.logging.file = new_file
+                # 仅在显式修改文件路径时热切换；无关的 logging 保存（如只改
+                # 保留天数）不碰 handler，避免测试/运行中无谓地打开新文件。
+                try:
+                    from .logging_setup import anchored_log_path, reconfigure_log_file
+                    note = reconfigure_log_file(str(anchored_log_path(state.config)))
+                    if note:
+                        log.info(note)
+                except Exception as e:  # noqa: BLE001 — 日志切换是旁路
+                    log.warning("日志文件热切换失败（保留原文件）：%s", e)
 
     # 运行台账（V1-R1）：分块保存；改目录触发后台迁移（迁移中拒绝修改）
     if "runlog" in data:
@@ -503,6 +527,44 @@ def save_settings(state: AppState, data: dict) -> dict:
             system=bool(not_cfg.get("system", state.config.notify.system)),
         )
         notify.configure(state.config.notify)
+
+    # 外部告警（邮件 / Webhook）：分块保存；密码/签名密钥三态——
+    # 缺键=保持、空串=清除、非空=写 SecretStore 并存 ref（无凭据库时回退明文）
+    if "alerts" in data:
+        al_raw = data.get("alerts") or {}
+        if not isinstance(al_raw, dict):
+            raise ValueError("alerts 配置必须是字典（键值对）。")
+        al_raw = dict(al_raw)
+        store = get_secret_store()
+        for section, ref_value, plain_field, ref_field in (
+                ("email", ALERT_SMTP_SECRET_REF, "password", "password_ref"),
+                ("webhook", ALERT_WEBHOOK_SECRET_REF, "secret", "secret_ref")):
+            sub = al_raw.get(section)
+            if not isinstance(sub, dict):
+                continue
+            sub = dict(sub)
+            if plain_field in sub:
+                value = str(sub.get(plain_field) or "").strip()
+                if value:
+                    if store is not None:
+                        store.set(ref_value, value)
+                        sub[ref_field] = ref_value
+                        sub[plain_field] = ""
+                    else:
+                        # SecretStore 未初始化（嵌入式/测试）：沿用明文语义
+                        sub[ref_field] = ""
+                        sub[plain_field] = value
+                else:
+                    sub[plain_field] = ""
+                    sub[ref_field] = ""
+                    if store is not None:
+                        try:
+                            store.delete(ref_value)
+                        except Exception:  # noqa: BLE001 — 清除失败不阻断保存
+                            pass
+            al_raw[section] = sub
+        state.config.alerts = parse_alerts_config(
+            al_raw, current=state.config.alerts)
 
     # 任务审批门 / 评论区 @Agent：分块保存，缺省字段保持现值（非法值 400 透传看板）
     if "task_approval" in data:

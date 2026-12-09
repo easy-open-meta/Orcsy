@@ -1553,7 +1553,7 @@ async function doEnable(pwd: string): Promise<void> {
     }
     try {
       await api.restartApp()
-      beginRestartWait()  // 遮罩 + 探测应用回归后自动 reload（登录页横幅提示密码）
+      beginRestartWait(undefined, 'restart')  // 遮罩 + 探测应用回归后自动 reload（登录页横幅提示密码）
     } catch (e: any) {
       // 源码/Docker 部署不支持程序内重启：配置已落盘，指引用户手动重启
       cEnableNote.value = '配置已保存，但程序内重启不可用（'
@@ -1982,7 +1982,8 @@ async function newFolder(): Promise<void> {
 
         <div class="duo" style="margin-top:6px">
           <div class="f1"><label>{{ t('QA 最大回归轮数（防死循环熔断）') }}</label>
-            <NInputNumber v-model:value="pDraft.team.max_qa_rounds" :min="1" :max="10" />
+            <NInputNumber v-model:value="pDraft.team.max_qa_rounds" :min="-1" :max="100" />
+            <div class="hint">{{ t('保存后立即生效；-1 = 不设上限；调高会自动重新入队因轮次超限受阻的任务。') }}</div>
           </div>
           <div class="f1" style="display:flex; flex-direction:column; justify-content:center;">
             <label class="checkline" style="margin-top:14px">

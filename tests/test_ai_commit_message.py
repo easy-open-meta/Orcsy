@@ -157,6 +157,84 @@ def check_multi_file_coverage() -> None:
         llm_mod.LLMClient = orig_client
 
 
+def _make_nested_project(root: Path) -> tuple[Path, Path, Path]:
+    """父仓库 + caresy-api / caresy-web 两个 gitlink 嵌套仓库。"""
+    parent = root / "nested"
+    parent.mkdir()
+    repos: dict[str, Path] = {}
+    for rel in ("caresy-api", "caresy-web"):
+        d = parent / rel
+        d.mkdir()
+        g = Git(d)
+        g.run("init")
+        g.run("config", "user.email", "t@t.c")
+        g.run("config", "user.name", "t")
+        (d / "app.cs" if rel == "caresy-api" else d / "App.vue").write_text(
+            "original\n", encoding="utf-8")
+        g.add_all()
+        g.commit("chore: init")
+        repos[rel] = d
+    p = Git(parent)
+    p.run("init")
+    p.run("config", "user.email", "t@t.c")
+    p.run("config", "user.name", "t")
+    p.add_all()
+    p.commit("chore: add nested repos")
+    return parent, repos["caresy-api"], repos["caresy-web"]
+
+
+def check_nested_repo_context() -> None:
+    """嵌套仓库生成提交说明：已暂存改动 / 新增文件内容 / 子仓库已提交指针都要覆盖。
+
+    回归：嵌套仓库曾只用 `git diff`（漏已暂存）且新增文件只给目录名，
+    后端改动在 prompt 里完全不可见，生成的提交说明只剩前端内容。
+    """
+    from orcsy.config import ProjectConfig
+    from orcsy.executor import TaskExecutor
+    from orcsy.llm import _commit_diff_brief
+
+    tmp = Path(tempfile.mkdtemp(prefix="ai-commit-nested-"))
+    try:
+        parent, api, web = _make_nested_project(tmp)
+        project = ProjectConfig(name="caresy", path=parent)
+        ex = TaskExecutor(project, llm_mod.LLMConfig(
+            api_key="k", base_url="http://localhost:9", model="m"))
+
+        # 后端：已跟踪文件修改并 git add（暂存）+ 未跟踪新文件；前端：普通未暂存修改
+        (api / "app.cs").write_text(
+            "original\n// BACKEND_STAGED_CHANGE\nvoid NewApi() {}\n", encoding="utf-8")
+        Git(api).add_all()
+        (api / "new_backend.cs").write_text(
+            "class NEW_BACKEND_FILE { }\n", encoding="utf-8")
+        (web / "App.vue").write_text(
+            "original\n<!-- FRONTEND_CHANGE -->\n", encoding="utf-8")
+
+        ctx = ex._workspace_diff()
+        brief = _commit_diff_brief(ctx)
+        assert "nested repo: caresy-api" in ctx, ctx[:500]
+        assert "BACKEND_STAGED_CHANGE" in brief, "已暂存的后端改动必须进入提交说明上下文"
+        assert "NEW_BACKEND_FILE" in brief, "未跟踪的后端新文件内容必须可见"
+        assert "FRONTEND_CHANGE" in brief, "前端改动应同时保留"
+        assert "caresy-api/app.cs" in brief and "caresy-api/new_backend.cs" in brief, \
+            "文件清单应带仓库前缀，模型才能区分前后端"
+        print("ok: 嵌套仓库已暂存/新增/未暂存改动全部进入提交说明上下文")
+
+        # 子仓库已单独提交、父仓库只剩指针：补提交标题 + numstat
+        child = Git(api)
+        child.add_all()
+        child.commit("feat: 后端新增健康检查接口")
+        child_head = child.rev_parse("HEAD")
+        ctx2 = ex._workspace_diff()
+        brief2 = _commit_diff_brief(ctx2)
+        assert "nested repo committed" in ctx2 and "feat: 后端新增健康检查接口" in brief2, \
+            "子仓库已提交内容应进入上下文"
+        assert child_head[:7] in ctx2 and "new_backend.cs" in brief2, brief2
+        print("ok: 子仓库已提交、父仓库指针待更新时补提交摘要与文件清单")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+
 def check_over_budget_truncation() -> None:
     calls = {}
 
@@ -271,6 +349,7 @@ def main() -> int:
     check_unknown_project()
     check_success_and_failure()
     check_multi_file_coverage()
+    check_nested_repo_context()
     check_over_budget_truncation()
     check_generation_timeout_values()
     check_generation_timeout_errors()

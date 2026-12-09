@@ -44,6 +44,10 @@ _SYSTEM_KEYS = frozenset({
     "qa_round", "created_by", "created_at", "finished_at",
     "manual_revision_minutes", "resume_run", "review_no_tests", "budget",
     "error",
+    # 受阻原因/说明：_mark_in_progress 领取时会清除，属系统状态。若纳入指纹，
+    # 重新入队的历史受阻任务会在「认领→清空→提交前校验」间自证变化，
+    # 每次都被判 stale_lease（2026-12-07 生产任务连续阻断根因）。
+    "block_reason", "block_notes",
     # 审批批准凭证：调度器领取时消费（删除该行），属系统状态而非用户内容
     "approval_granted",
 })

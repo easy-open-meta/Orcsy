@@ -846,6 +846,8 @@ def _agent_result_summary(description: str, max_chars: int) -> str:
         rest = body[idx + len(heading):]
         nxt = re.search(r"\n## (?!Agent 处理结果)", rest)
         section = rest[:nxt.start()].strip() if nxt else rest.strip()
+        # 系统结果节的起止标记（HTML 注释）不属于摘要内容
+        section = re.sub(r"<!--\s*orcsy:[^>]*-->\s*", "", section).strip()
     else:
         section = body.strip()
     if len(section) > max_chars:

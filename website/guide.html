@@ -267,8 +267,8 @@ Git 提交（如果项目是 Git 仓库）。</li>
 <hr />
 <h2 id="2-orcsy-是什么能帮你做什么">2. Orcsy 是什么，能帮你做什么</h2>
 <h3 id="21-一句话说明">2.1 一句话说明</h3>
-<p><strong>Orcsy 是一个「把任务写下来，就自动帮你做」的工具。</strong>
-你用一个 Markdown 文件描述要做什么，Orcsy 会定时检查任务清单，把任务交给
+<p><strong>Orcsy 是一个「把任务写下来（或从 Issue 导入），就自动帮你做」的工具。</strong>
+你可以用一个 Markdown 文件描述要做什么，也可以把 GitHub / Gitee / GitLab / Gitea 上的 open Issue 自动导入成任务；Orcsy 会定时检查任务清单，把任务交给
 AI
 助手，让它在你的项目里读代码、改文件、跑测试；完成后先由<strong>另一个模型独立审查</strong>，改动落到工作区<strong>等你确认提交</strong>——每一步都留有运行台账，随时可回放追溯。</p>
 <p>可以把它想象成：</p>
@@ -332,9 +332,10 @@ AI「这个项目有什么规矩」。</li>
 <li>在看板上点鼠标创建任务；</li>
 <li>直接往 <code>tasks/</code> 文件夹里拖一个 <code>.md</code>
 文件；</li>
-<li>用文本编辑器打开任务文件修改。</li>
+<li>用文本编辑器打开任务文件修改；</li>
+<li>在项目设置里绑定远程仓库（GitHub / Gitee / GitLab / Gitea），把 open Issue 一键或定时导入任务队列（详见 <a href="#104-issues-自动导入">10.4 Issues 自动导入</a>）。</li>
 </ul>
-<p>三种方式效果一样，因为看板改的就是这些文件。</p>
+<p>前三种方式效果一样，因为看板改的就是这些文件；Issue 导入后同样落成 <code>tasks/</code> 里的 Markdown 任务文件，可以继续编辑。</p>
 <h3 id="33-agentai-助手">3.3 Agent（AI 助手）</h3>
 <p>每个项目有自己专属的
 Agent。它不是一个常驻的机器人，而是「每次领到一个任务，就临时开工」的执行者。</p>
@@ -926,6 +927,7 @@ Test。你可以点项目卡片上的「AGENT.md」直接编辑，改成中文�
 </blockquote>
 <hr />
 <h2 id="7-创建和管理任务">7. 创建和管理任务</h2>
+<p>任务有三种来源：在项目卡片/对话框里新建、往项目 <code>tasks/</code> 目录放 <code>.md</code> 文件，或从远程 Issues 导入（GitHub / Gitee / GitLab / Gitea，见 <a href="#104-issues-自动导入">10.4 Issues 自动导入</a>）。</p>
 <h3 id="71-最快的方式卡片上的快速添加">7.1
 最快的方式：卡片上的快速添加</h3>
 <p>在「看板」页的项目卡片里：</p>
@@ -3081,7 +3083,7 @@ commit/push；</li>
 </tr>
 <tr>
 <td>任务（Task）</td>
-<td>一个 Markdown 文件，描述要做什么</td>
+<td>描述要做什么的任务文件；你手写 Markdown，或由远程 Issue 导入生成</td>
 </tr>
 <tr>
 <td>优先级（P0~P4）</td>

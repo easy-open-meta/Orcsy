@@ -145,6 +145,10 @@ def check_project_team_save_and_task_crud() -> None:
         assert p0["team"]["max_qa_rounds"] == 4
         assert len(p0["team_members_effective"]) == 3
         assert p0["worktree_isolation_effective"] is True
+        # 保存即生效：调度器当前配置已是新值，旧 Agent 判定时也能读到
+        assert state.scheduler.config.projects[0].team.max_qa_rounds == 4
+        if state.scheduler.agents:
+            assert state.scheduler.agents[0]._max_qa_rounds() == 4
 
         # 2. 任务创建、指派与依赖校验
         # 错误：指派不存在的角色
@@ -195,7 +199,38 @@ def check_project_team_save_and_task_crud() -> None:
             raise AssertionError("应阻止删除被项目引用的预设")
         except ValueError as e:
             assert "正被项目" in str(e)
-        print("ok: 项目小组配置保存落盘 / 任务依赖 CRUD 校验 / 环拦截 / 预设防误删保护")
+
+        # 4. 调高 QA 上限：历史因轮次超限受阻的任务自动重新入队
+        proj_obj = state.config.projects[0]
+        blocked_path = proj_obj.path / proj_obj.tasks_dir / "P1-qa-blocked.md"
+        blocked_path.write_text(
+            "---\ntitle: QA 超限任务\npriority: P1\nstatus: blocked\n"
+            "assignee: qa\nqa_round: 4\nblock_reason: qa_rounds_exceeded\n---\n\n"
+            "## Agent 处理结果\n\n- 原因：QA 联调回归已达上限（4/4 轮），转人工裁决\n",
+            encoding="utf-8")
+        res_bump = state.save_project({
+            "original_name": proj_name,
+            "name": proj_name,
+            "path": proj_obj.path.as_posix(),
+            "team": {
+                "enabled": True,
+                "execution_mode": "parallel_worktree",
+                "max_qa_rounds": 5,
+                "max_split_depth": 2,
+                "chain_within_cycle": True,
+                "fallback_role": "backend",
+                "members": [
+                    {"id": "pm", "profile": "pm"},
+                    {"id": "backend", "profile": "backend"},
+                    {"id": "qa", "profile": "qa"},
+                ],
+            },
+        })
+        assert res_bump["requeued"] == ["P1-qa-blocked"], res_bump
+        from orcsy.task_model import parse_task_file
+        assert parse_task_file(blocked_path).status == "open"
+        print("ok: 项目小组配置保存落盘 / 任务依赖 CRUD 校验 / 环拦截 / 预设防误删保护"
+              " / QA 上限调高自动重新入队")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

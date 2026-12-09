@@ -99,10 +99,12 @@ from .tools_session import SESSION_TOOLS
 from .tools_memory import MEMORY_TOOLS
 from .tools_codegraph import CODE_TOOLS
 from .trust import (
+    EXTERNAL_COMBINED_NOTICE,
     EXTERNAL_CONTENT_TOOLS,
     EXTERNAL_FOLLOWUP_WARNING,
     EXTERNAL_TOOL_CONTENT_NOTICE,
     GUARDED_AFTER_EXTERNAL,
+    HARD_INJECTION_RULES,
     INJECTION_BLOCKED_TOOLS,
     scan_injection,
 )
@@ -168,6 +170,9 @@ class ToolContext:
     max_split_depth: int = 1
     # QA 在当前任务中新建的 Bug 任务 ID 列表（供 finish(action="wait_retest") 绑定回归依赖）
     created_bugs: list[str] = field(default_factory=list)
+    # 与 created_bugs 一一对应的严重级别（blocker/major/minor）：只有 blocker/major
+    # 会让只读验证角色继续等待回归，minor 登记后直接完成（2026-12-09 收敛无限回归）。
+    created_bug_severities: list[str] = field(default_factory=list)
     # PM 调用 reassign_task 直接指派的目标角色（防止 finish(action="split") 关闭原任务）
     reassigned_to: str = ""
     # 是否为子代理运行态（如果是子代理，严禁再次调用 delegate_explore，深度锁死为 1）
@@ -190,6 +195,9 @@ class ToolContext:
     external_content_seen: bool = False
     external_sources: list[str] = field(default_factory=list)
     injection_suspected: bool = False
+    # 已展示过「受污染后操作」安全提示的工具名：同一工具每 run 只提示一次，
+    # 避免长会话里每条工具结果都重复同一句；security_event 仍逐次留痕。
+    external_followup_warned: set[str] = field(default_factory=set)
 
     def __post_init__(self) -> None:
         self.root = self.root.resolve()
@@ -275,7 +283,9 @@ def dispatch_tool(ctx: ToolContext, name: str, args_json: str | dict) -> str:
             return str(denial)
     guard_note = ""
     if name in GUARDED_AFTER_EXTERNAL and ctx.external_content_seen:
-        guard_note = EXTERNAL_FOLLOWUP_WARNING
+        # 同一工具每 run 只展示一次提示；security_event 仍逐次记录保留审计
+        if name not in ctx.external_followup_warned:
+            guard_note = EXTERNAL_FOLLOWUP_WARNING
         if ctx.run_recorder is not None:
             try:
                 ctx.run_recorder.event(
@@ -290,28 +300,44 @@ def dispatch_tool(ctx: ToolContext, name: str, args_json: str | dict) -> str:
     except Exception as e:  # noqa: BLE001
         return f"错误：{e}"
 
+    guard_delivered = False
     if name in EXTERNAL_CONTENT_TOOLS and not result.startswith("错误"):
         ctx.external_content_seen = True
         ctx.external_sources = (ctx.external_sources + [name])[-20:]
         hits = scan_injection(result)
-        if hits:
+        hard_hits = [h for h in hits if h in HARD_INJECTION_RULES]
+        if hits and ctx.run_recorder is not None:
+            try:
+                ctx.run_recorder.event(
+                    "security_event",
+                    action=("injection_suspected" if hard_hits
+                            else "injection_suspected_soft"),
+                    tool=name, patterns=hits[:6])
+            except Exception:  # noqa: BLE001 — 台账旁路
+                pass
+        if hard_hits:
+            # 只有「改指令/要提示词/换角色」这类直接对模型下指令的话术才锁定
+            # 高影响操作；软信号（提到命令/密钥）仅留痕，避免正常 API 文档、
+            # 联调笔记把整个任务卡死。
             ctx.injection_suspected = True
             ctx.evidence["injection_suspected"] = True
-            if ctx.run_recorder is not None:
-                try:
-                    ctx.run_recorder.event(
-                        "security_event", action="injection_suspected",
-                        tool=name, patterns=hits[:6])
-                except Exception:  # noqa: BLE001 — 台账旁路
-                    pass
             result = ("【安全提示：外部内容命中疑似注入话术（"
-                      + ", ".join(hits[:3])
+                      + ", ".join(hard_hits[:3])
                       + "），已按不可信数据处理。】\n\n" + result)
-        # web_fetch 自身已带专用声明，避免重复
-        if name != "web_fetch":
+        # web_fetch 自身已带专用声明，避免重复；同时命中「受污染后高危操作」
+        # （http_request / browser_eval）时改用合并声明，避免同一结果双前缀
+        if guard_note:
+            result = f"{EXTERNAL_COMBINED_NOTICE}\n\n{result}"
+            guard_note = ""
+            guard_delivered = True
+        elif name != "web_fetch":
             result = f"{EXTERNAL_TOOL_CONTENT_NOTICE}\n\n{result}"
     if guard_note and not result.startswith("错误"):
         result = guard_note + result
+        guard_delivered = True
+    # 只有提示真正随结果送达才记「已提示」，避免首个调用报错后同工具不再提示
+    if guard_delivered:
+        ctx.external_followup_warned.add(name)
     return result
 
 

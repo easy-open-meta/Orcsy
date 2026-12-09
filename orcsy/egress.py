@@ -374,6 +374,10 @@ def _collect_urls(config: object) -> list[str]:
             add(repo.get("url"))
             add(repo.get("api_base"))
     add(getattr(getattr(config, "update", None), "repo", ""))
+    # 外部告警的 Webhook 收件地址：配置即允许（SMTP 不是 HTTP，不经本闸）
+    alerts_cfg = getattr(config, "alerts", None)
+    webhook_cfg = getattr(alerts_cfg, "webhook", None)
+    add(getattr(webhook_cfg, "url", ""))
     # GitHub 更新源的 API 独立域名：repo 填 github.com 时 releases 查询走
     # api.github.com（updater 也会运行时放行兜底，这里提前推导可让审计/快照
     # 在首次检查更新前就可见）

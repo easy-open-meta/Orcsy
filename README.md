@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 📖 **[User Guide (Wiki)](docs/user-guide.md)** — installation, features, and step-by-step usage for non-technical users.
 
-> Orcsy is an Agent task-orchestration system that plugs into any LLM API. Write tasks as Markdown, and a scheduler scans each managed project's `tasks/` directory, dispatching them by priority (P0 → P4) to that project's dedicated Agent. The Agent reads and writes real code and runs tests inside an isolated git worktree; on completion an **independent review gate** audits the work, changes land incrementally in the main working tree, and the **final commit is confirmed by a human** — a trusted unattended loop with idempotent dispatch, lease-based resume, budget/circuit-breaker guards and per-task run ledgers, all visible on the web dashboard.
+> Orcsy is an Agent task-orchestration system that plugs into any LLM API. Write tasks as Markdown in a managed project's `tasks/`, or import them from remote Issues on GitHub / Gitee / GitLab / Gitea; a scheduler scans each task list, dispatching them by priority (P0 → P4) to that project's dedicated Agent. The Agent reads and writes real code and runs tests inside an isolated git worktree; on completion an **independent review gate** audits the work, changes land incrementally in the main working tree, and the **final commit is confirmed by a human** — a trusted unattended loop with idempotent dispatch, lease-based resume, budget/circuit-breaker guards and per-task run ledgers, all visible on the web dashboard.
 
 ![version](https://img.shields.io/badge/version-0.38.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
 
@@ -34,7 +34,7 @@ English | [简体中文](README.zh-CN.md)
 - **Trusted unattended pipeline** — independent review model as a pre-merge gate (failures return for rework), idempotent dispatch with TTL leases and stale-lease checks, crash resume without duplicate commits, a human-gated commit/push page, high-risk pre-merge approval (single operator or a quorum via GitLab / GitHub / Feishu / DingTalk, with visual provider setup and per-vendor permission hints), token/cost hard gates, circuit breaker, and an append-only write audit log; pre-merge CI steps and deterministic quality gates (hallucinated dependencies, unhandled async, plaintext secret leaks) block bad changes before the AI review, review findings are verified against real files/lines, every run leaves completion evidence, and a task-level transaction can roll back worktree files on cancel/error.
 - **🧭 Adaptive execution** — plan snapshots and dynamic replanning pause downstream tasks instead of cascading failures when assumptions break, the same task type fails twice, or runtime blows past the estimate; external coding CLIs plug in through a harness registry with a JSONL completion contract.
 - **🧠 Project memory & context** — `ARCHITECTURE.md` architecture blackboard plus `PROJECT_NOTES.md` lessons (injected into every task; archives to `LONG_TERM_MEMORY.md` when full), a requirement-batch clipboard for temporary ports/credentials, summary-based context trimming that keeps early facts alive, read-only `delegate_explore` sub-agents, code graph indexing (`code_map`) and prompt-cache-aware accounting for large repositories and repeated runs.
-- **Any LLM, Markdown tasks** — OpenAI-compatible and Anthropic protocols with native function calling (DeepSeek / GLM / Kimi / Qwen / Ollama / vLLM…); one `.md` per task, one `AGENT.md` per project, optional per-project model binding.
+- **Any LLM, tasks from Markdown or Issues** — OpenAI-compatible and Anthropic protocols with native function calling (DeepSeek / GLM / Kimi / Qwen / Ollama / vLLM…); one `.md` per task, one `AGENT.md` per project, optional per-project model binding; or bind a remote repository to import open Issues one-way (label-based priority, scheduled pulls, archive dedupe).
 - **🛠️ Sandboxed tools & approvals** — file tools confined to the project, 90+ whitelisted commands across 9 ecosystems, three permission modes with a dashboard approval queue, silent toolchain installation (China mirrors included), operation-level risk classes (read/test/local_write/commit/merge/deploy → allow/ask/deny, deny wins), and an env-scrubbed `run_command` layer with an optional bwrap/firejail prefix; cross-platform command guidance injects the actual OS / shell / path separator, enforces argv-only semantics, rejects shell operators, and points failures to `where`/`which` instead of blind shell switching.
 - **🌐 Local debugging & browser automation** — built-in CDP client for Chrome / Edge (element snapshots, ref-based click/type, screenshots, console/network), plus `dev_server_*` and `http_request`; opt-in.
 - **🛡️ Security by default** — secrets are masked locally before model calls and restored when written back; unified egress allowlist for all app-initiated HTTP; dashboard login (PBKDF2) mandatory on any non-loopback bind; external tool output (web_fetch / http_request / browser / dev-server logs / session clipboard) is labeled untrusted, hidden HTML is stripped, high-confidence injection patterns are audited, and high-impact follow-up actions are blocked.
@@ -52,7 +52,7 @@ English | [简体中文](README.zh-CN.md)
 2. Optionally check "Initialize sample tasks" to place sample templates in the data directory; **no manual config.yaml setup needed** — it is auto-generated on first launch at `%APPDATA%\Orcsy` (Roaming; local files, unaffected by OneDrive);
 3. Open the dashboard, fill in `llm.api_key`, `base_url` and `model` on the "Projects & Settings" page and create a project (or edit `%APPDATA%\Orcsy\config.yaml` directly; `projects[].path` must be **absolute**);
 4. Launch "Task Orchestration System" from the Start menu / desktop → the dashboard opens in your browser;
-5. Create tasks on the dashboard (or drop task files into the project's `tasks/` directory), then click "Scan now" or wait for the scheduler.
+5. Create tasks on the dashboard, drop task files into the project's `tasks/` directory, or pull remote Issues from the project card, then click "Scan now" or wait for the scheduler.
 
 The installer ships with an uninstaller; during uninstall you may choose whether to delete user data (`%APPDATA%\Orcsy`).
 
@@ -240,7 +240,7 @@ Agents read workspace files and run commands — API keys and database passwords
 
 ### Task files
 
-One Markdown file per task, placed in the project's `tasks/` directory; the filename is the task ID. YAML frontmatter holds metadata, the body holds the requirement/symptoms/acceptance criteria:
+One Markdown file per task, placed in the project's `tasks/` directory; the filename is the task ID. Tasks can be written by hand, or imported from a bound remote repository (GitHub / Gitee / GitLab / Gitea) on demand or on a schedule; imported Issues also become regular Markdown files under `tasks/` and stay editable. YAML frontmatter holds metadata, the body holds the requirement/symptoms/acceptance criteria:
 
 ```markdown
 ---

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { NAutoComplete, NButton, NCard, NDynamicTags, NInput, NInputNumber, NModal, NProgress, NSelect, NSwitch, NTag, NTabs, NTabPane, NTooltip } from 'naive-ui'
 import { computed, nextTick, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
-import { api, type AuditEntryT, type MirrorRowT, type ModelInfo } from '../api'
+import { api, type AppStateT, type AuditEntryT, type MirrorRowT, type ModelInfo } from '../api'
 import { beginRestartWait, openDirBrowser, settingsSection, store } from '../store'
 import { cmpVersion, fmtTokens, fmtVer } from '../utils'
 import { miIcon } from '../mi'
@@ -94,6 +94,8 @@ const SETTING_GROUPS: SettingGroup[] = [
     items: [
       { key: 'notify', label: '提醒设置', icon: 'notifications',
         desc: '任务完成/受阻时提醒；手动停止不打扰。保存后立即生效。' },
+      { key: 'alerts', label: '告警通知', icon: 'campaign',
+        desc: '任务完成/受阻/审查退回、待审批、熔断与预算暂停时，通过邮件或 Webhook 推送给人；可设冷却与重复提醒间隔。' },
       { key: 'app', label: '应用', icon: 'settings',
         desc: '更新源、自更新检查、看板访问密码与开机自启动。' },
     ],
@@ -125,6 +127,7 @@ const SETTING_SEARCH_OPTIONS: SettingSearchItem[] = [
   { id: 'llm-base', section: 'llm', label: 'API 地址 base_url', match: 'API 地址 base_url', aliases: '接口 地址 代理' },
   { id: 'llm-context', section: 'llm', label: '上下文窗口', match: '上下文窗口 max_context_tokens', aliases: 'context 上下文长度' },
   { id: 'llm-timeout', section: 'llm', label: '请求超时', match: '请求超时', aliases: 'timeout 超时' },
+  { id: 'llm-retry', section: 'llm', label: '厂商故障重试', match: '厂商故障重试次数', aliases: '重试 冷却 429 5xx retry cooldown' },
   { id: 'llm-thinking', section: 'llm', label: '请求侧开启模型思考', match: '请求侧开启模型思考', aliases: 'thinking 思考 推理' },
   { id: 'llm-protocol', section: 'llm', label: '工具调用协议', match: '工具调用协议', aliases: 'function calling tool_protocol' },
   { id: 'llm-extra', section: 'llm', label: '扩展请求体 extra_body', match: '扩展请求体 extra_body', aliases: 'extra_body 请求体' },
@@ -178,6 +181,9 @@ const SETTING_SEARCH_OPTIONS: SettingSearchItem[] = [
   { id: 'egress-list', section: 'egress', label: '出网白名单', match: '出网白名单', aliases: 'egress 网络 白名单' },
   { id: 'notify-sound', section: 'notify', label: '提示音', match: '提示音', aliases: 'sound 声音 提醒' },
   { id: 'notify-system', section: 'notify', label: '系统通知', match: '系统通知', aliases: 'notification 通知 托盘' },
+  { id: 'alerts-email', section: 'alerts', label: '邮件告警', match: '邮件告警', aliases: 'email smtp 邮箱 通知' },
+  { id: 'alerts-webhook', section: 'alerts', label: 'Webhook 告警', match: 'Webhook 告警', aliases: 'webhook 回调 机器人 钉钉 飞书' },
+  { id: 'alerts-rules', section: 'alerts', label: '告警规则', match: '告警规则', aliases: '规则 冷却 重复 间隔' },
   { id: 'app-channel', section: 'app', label: '更新通道', match: '更新通道', aliases: 'channel stable latest 更新' },
   { id: 'app-autocheck', section: 'app', label: '自动检查更新', match: '自动检查更新', aliases: 'update 更新 检查' },
   { id: 'app-password', section: 'app', label: '看板访问密码', match: '看板访问密码', aliases: 'password 登录密码 鉴权' },
@@ -288,6 +294,7 @@ const draft = reactive({
   model: '', base_url: '', api_key: '',
   temperature: 0.2, max_tokens: 8192, max_context_tokens: 131072,
   enable_thinking: false, timeout_seconds: 300,
+  retry_count: 5, retry_cooldown_seconds: 0,
   // 扩展请求体（OpenAI 兼容）：textarea 里编辑 JSON 文本，保存时解析上报
   extra_body_json: '',
   tool_protocol: 'native' as 'native' | 'text',
@@ -1058,6 +1065,181 @@ function removeRiskApprover(idx: number): void {
 // ---- 任务结束提醒草稿（完成/受阻时提示音 + 系统通知；cancelled 不提醒） ----
 const notifyDraft = reactive({ sound: true, system: true })
 const notifySaving = shallowRef(false)
+
+// ---- 外部告警草稿（邮件 / Webhook + 事件规则；默认关闭） ----
+interface AlertRuleDraft {
+  enabled: boolean
+  channels: string[]
+  cooldown_seconds: number
+  repeat_interval_seconds: number
+  max_repeats: number
+}
+const ALERT_RULE_META: { key: string; label: string; desc: string; repeatable: boolean }[] = [
+  // repeatable=false：瞬时事件，发一次即结束，只用「冷却」去重，重复字段无意义
+  { key: 'task_done', label: '任务完成', repeatable: false,
+    desc: '任务正常完成并归档（含审查停用兜底放行）。' },
+  { key: 'task_blocked', label: '任务受阻', repeatable: false,
+    desc: '模型调用失败、QA 轮次超限、审查模型不可用等需要人工处理。' },
+  { key: 'review_rejected', label: '审查退回', repeatable: false,
+    desc: '审查不通过已自动返工；连续不通过转人工时也会发送。' },
+  { key: 'review_pending', label: '审查异常', repeatable: false,
+    desc: '审查执行失败，任务回到待办等待下轮补审。' },
+  // repeatable=true：持续状态，未处理期间按「重复间隔/次数」再次提醒
+  { key: 'approval_pending', label: '待审批', repeatable: true,
+    desc: '工具/风险/合入/任务审批等待人工处理。' },
+  { key: 'project_paused', label: '项目熔断', repeatable: true,
+    desc: '项目连续失败触发熔断暂停。' },
+  { key: 'budget_paused', label: '预算暂停', repeatable: true,
+    desc: '项目或全局预算超限自动暂停。' },
+]
+const ALERT_CHANNEL_OPTIONS = computed(() => [
+  { label: it('邮件'), value: 'email' },
+  { label: it('Webhook'), value: 'webhook' },
+])
+const ALERT_SECURITY_OPTIONS = computed(() => [
+  { label: 'SSL（465）', value: 'ssl' },
+  { label: 'STARTTLS（587）', value: 'starttls' },
+  { label: it('明文（不推荐）'), value: 'none' },
+])
+const alertsEnabled = ref(false)
+const alertScanSeconds = ref(30)
+const alertMaxPerMinute = ref(30)
+const alertEmail = reactive({
+  enabled: false, smtp_host: '', smtp_port: 465, security: 'ssl',
+  username: '', from: '', to: '', subject_prefix: '[Orcsy]',
+  verify_tls: true, timeout_seconds: 15,
+  password: '', password_masked: '', password_configured: false,
+})
+const alertWebhook = reactive({
+  enabled: false, url: '', secret: '', verify_tls: true, timeout_seconds: 10,
+  url_masked: '', url_configured: false, secret_masked: '', secret_configured: false,
+})
+const alertRules = reactive<Record<string, AlertRuleDraft>>({})
+for (const meta of ALERT_RULE_META) {
+  alertRules[meta.key] = {
+    enabled: true, channels: ['email', 'webhook'],
+    cooldown_seconds: 300, repeat_interval_seconds: 0, max_repeats: 0,
+  }
+}
+const alertsSaving = shallowRef(false)
+const alertTesting = reactive<Record<string, boolean>>({})
+const alertTestMsg = reactive<Record<string, string>>({})
+
+function applyAlertsCfg(s: AppStateT): void {
+  const cfg = s.alerts_cfg
+  if (!cfg) return
+  alertsEnabled.value = cfg.enabled
+  alertScanSeconds.value = cfg.scan_seconds ?? 30
+  alertMaxPerMinute.value = cfg.max_per_minute ?? 30
+  alertEmail.enabled = cfg.email?.enabled ?? false
+  alertEmail.smtp_host = cfg.email?.smtp_host ?? ''
+  alertEmail.smtp_port = cfg.email?.smtp_port ?? 465
+  alertEmail.security = cfg.email?.security ?? 'ssl'
+  alertEmail.username = cfg.email?.username ?? ''
+  alertEmail.from = cfg.email?.from ?? ''
+  alertEmail.to = (cfg.email?.to ?? []).join(', ')
+  alertEmail.subject_prefix = cfg.email?.subject_prefix ?? '[Orcsy]'
+  alertEmail.verify_tls = cfg.email?.verify_tls ?? true
+  alertEmail.timeout_seconds = cfg.email?.timeout_seconds ?? 15
+  alertEmail.password = ''
+  alertEmail.password_masked = cfg.email?.password_masked ?? ''
+  alertEmail.password_configured = cfg.email?.password_configured ?? false
+  alertWebhook.enabled = cfg.webhook?.enabled ?? false
+  alertWebhook.url = ''
+  alertWebhook.url_masked = cfg.webhook?.url_masked ?? ''
+  alertWebhook.url_configured = cfg.webhook?.url_configured ?? false
+  alertWebhook.secret = ''
+  alertWebhook.secret_masked = cfg.webhook?.secret_masked ?? ''
+  alertWebhook.secret_configured = cfg.webhook?.secret_configured ?? false
+  alertWebhook.verify_tls = cfg.webhook?.verify_tls ?? true
+  alertWebhook.timeout_seconds = cfg.webhook?.timeout_seconds ?? 10
+  for (const meta of ALERT_RULE_META) {
+    const rule = cfg.rules?.[meta.key]
+    const dst = alertRules[meta.key]
+    if (!dst || !rule) continue
+    dst.enabled = rule.enabled
+    dst.channels = [...rule.channels]
+    dst.cooldown_seconds = rule.cooldown_seconds
+    dst.repeat_interval_seconds = rule.repeat_interval_seconds
+    dst.max_repeats = rule.max_repeats
+  }
+}
+
+async function saveAlerts(): Promise<boolean> {
+  alertsSaving.value = true
+  try {
+    const email: Record<string, unknown> = {
+      enabled: alertEmail.enabled,
+      smtp_host: alertEmail.smtp_host.trim(),
+      smtp_port: alertEmail.smtp_port,
+      security: alertEmail.security,
+      username: alertEmail.username.trim(),
+      from: alertEmail.from.trim(),
+      to: alertEmail.to.split(/[,;\s]+/).map(x => x.trim()).filter(Boolean),
+      subject_prefix: alertEmail.subject_prefix.trim() || '[Orcsy]',
+      verify_tls: alertEmail.verify_tls,
+      timeout_seconds: alertEmail.timeout_seconds,
+    }
+    // 三态：输入为空 = 保持已存密钥；输入新值 = 换新（后端写入 SecretStore）
+    if (alertEmail.password.trim()) email.password = alertEmail.password.trim()
+    const webhook: Record<string, unknown> = {
+      enabled: alertWebhook.enabled,
+      verify_tls: alertWebhook.verify_tls,
+      timeout_seconds: alertWebhook.timeout_seconds,
+    }
+    if (alertWebhook.url.trim()) webhook.url = alertWebhook.url.trim()
+    if (alertWebhook.secret.trim()) webhook.secret = alertWebhook.secret.trim()
+    const rules: Record<string, unknown> = {}
+    for (const meta of ALERT_RULE_META) {
+      const r = alertRules[meta.key]
+      rules[meta.key] = {
+        enabled: r.enabled,
+        channels: r.channels,
+        cooldown_seconds: r.cooldown_seconds,
+        repeat_interval_seconds: r.repeat_interval_seconds,
+        max_repeats: r.max_repeats,
+      }
+    }
+    await api.config({
+      alerts: {
+        enabled: alertsEnabled.value,
+        scan_seconds: alertScanSeconds.value,
+        max_per_minute: alertMaxPerMinute.value,
+        email, webhook, rules,
+      },
+    })
+    alertEmail.password = ''
+    alertWebhook.secret = ''
+    message()?.(it('告警设置已保存并生效'))
+    return true
+  } catch (e: any) {
+    message()?.(e.message, 'error')
+    return false
+  } finally {
+    alertsSaving.value = false
+    void import('../store').then(m => m.refresh(true))
+  }
+}
+
+async function testAlertChannel(channel: 'email' | 'webhook'): Promise<void> {
+  alertTesting[channel] = true
+  alertTestMsg[channel] = ''
+  try {
+    // 测试用「当前表单」而不是上次保存的旧配置：先保存，避免填了参数
+    // 却提示 smtp_host/to 未配置。
+    if (!await saveAlerts()) {
+      alertTestMsg[channel] = it('保存失败，未发送测试')
+      return
+    }
+    const r = await api.alertTest(channel)
+    alertTestMsg[channel] = r.ok ? it('测试发送成功') : (r.error || it('测试发送失败'))
+    message()?.(alertTestMsg[channel], r.ok ? 'success' : 'error')
+  } catch (e: any) {
+    alertTestMsg[channel] = e.message
+    message()?.(e.message, 'error')
+  } finally { alertTesting[channel] = false }
+}
+
 // ---- 任务审批门草稿（执行前人工审批，roadmap #12）：全局开关 + 超时策略 ----
 // 分块保存：只带 task_approval 的请求不触碰其它配置
 const approvalDraft = reactive({ enabled: false, timeout_minutes: 0, timeout_action: 'block' as 'block' | 'reject' | 'remind' })
@@ -1190,6 +1372,7 @@ watch(() => store.state, (s) => {
   subagentDraft.adaptive = s.subagent_cfg?.adaptive ?? true
   notifyDraft.sound = s.notify_cfg?.sound ?? true
   notifyDraft.system = s.notify_cfg?.system ?? true
+  applyAlertsCfg(s)
   approvalDraft.enabled = s.task_approval_cfg?.enabled ?? false
   approvalDraft.timeout_minutes = s.task_approval_cfg?.timeout_minutes ?? 0
   approvalDraft.timeout_action = s.task_approval_cfg?.timeout_action ?? 'block'
@@ -1210,6 +1393,8 @@ watch(() => store.state, (s) => {
   draft.temperature = s.llm.temperature
   draft.max_tokens = s.llm.max_tokens
   draft.max_context_tokens = s.llm.max_context_tokens
+  draft.retry_count = s.llm.retry_count ?? 5
+  draft.retry_cooldown_seconds = s.llm.retry_cooldown_seconds ?? 0
   draft.enable_thinking = s.llm.enable_thinking
   draft.timeout_seconds = s.llm.timeout_seconds
   draft.extra_body_json = s.llm.extra_body && Object.keys(s.llm.extra_body).length
@@ -1582,6 +1767,8 @@ async function saveLlm(): Promise<void> {
       max_tokens: draft.max_tokens, max_context_tokens: draft.max_context_tokens,
       enable_thinking: draft.enable_thinking,
       timeout_seconds: draft.timeout_seconds,
+      retry_count: draft.retry_count,
+      retry_cooldown_seconds: draft.retry_cooldown_seconds,
       extra_body: extraBody,
       tool_protocol: draft.tool_protocol,
     }
@@ -1740,7 +1927,7 @@ async function saveSched(): Promise<void> {
         retention_days: draft.retention, max_total_mb: draft.max_total_mb,
       },
     })
-    message()?.(it('已保存（端口与日志文件路径下次启动生效；日志级别与归档清理立即生效）'))
+    message()?.(it('已保存（端口下次启动生效；日志文件路径、日志级别与归档清理立即生效）'))
   } catch (e: any) { message()?.(e.message, 'error') }
   void import('../store').then(m => m.refresh(true))
 }
@@ -2364,7 +2551,7 @@ function installPackage(): void {
       api.updateInstall(localPkg.value)
         .then(() => {
           // 挂目标版本（未知按当前版本核对）；遮罩立即出现，应用回归后自动刷新
-          beginRestartWait(target || store.state?.version || '')
+          beginRestartWait(target || store.state?.version || '', 'update')
           message()?.(it('正在静默升级，应用将短暂离线并自动重启'), 'success')
         })
         .catch((e: any) => { message()?.(e.message, 'error') })
@@ -2548,6 +2735,12 @@ const protocolOptions = computed(() => [
         <div class="f1"><label>{{ it('上下文窗口 max_context_tokens（上限同样跟随模型上报值）') }}</label><NInputNumber v-model:value="draft.max_context_tokens" :step="1024" :min="4096" :max="selectedSpec?.context_window || 2000000" /></div>
         <div class="f1"><label>{{ it('请求超时（秒，-1 = 不超时，挂起时可用看板「强制停止」打断）') }}</label><NInputNumber v-model:value="draft.timeout_seconds" :min="-1" :max="3600" /></div>
       </div>
+      <div class="frow">
+        <div class="f1"><label>{{ it('厂商故障重试次数（429/5xx/超时/网络错误，不含首次）') }}</label><NInputNumber v-model:value="draft.retry_count" :min="0" :max="19" /></div>
+        <div class="f1"><label>{{ it('重试冷却时间（秒，0 = 内置指数退避；每次重试前至少等待）') }}</label><NInputNumber v-model:value="draft.retry_cooldown_seconds" :min="0" :max="3600" /></div>
+      </div>
+      <p class="hint" style="margin: -4px 0 10px">{{ it('厂商故障时任务保持在执行中等待重试，不会立刻标受阻；达到次数上限才按原逻辑阻断。') }}</p>
+      <p class="hint" style="margin: -4px 0 10px">{{ it('请求超时设为 -1 表示不自动超时：厂商/中转卡死会一直等待，请在任务卡片点「强制停止」；建议设为 600~1800 秒并配合上面的重试。') }}</p>
       <label class="checkline" style="margin-bottom: 10px">
         <NSwitch v-model:value="draft.enable_thinking" />
         {{ it('请求侧开启模型思考') }}
@@ -2711,7 +2904,7 @@ const protocolOptions = computed(() => [
         <div class="f1"><label>{{ it('日志级别（立即生效；文件日志恒记 DEBUG）') }}</label>
           <NSelect v-model:value="draft.log_level" size="small"
                    :options="['DEBUG', 'INFO', 'WARNING', 'ERROR'].map(v => ({ label: v, value: v }))" /></div>
-        <div class="f1"><label>{{ it('日志文件路径（下次启动生效，留空 = logs/orcsy.log）') }}</label>
+        <div class="f1"><label>{{ it('日志文件路径（保存后立即生效，留空 = logs/orcsy.log）') }}</label>
           <NInput v-model:value="draft.log_file" size="small" placeholder="logs/orcsy.log" /></div>
       </div>
       <div class="sfoot"><NButton type="primary" @click="saveSched">{{ it('保存调度配置') }}</NButton></div>
@@ -2752,6 +2945,163 @@ const protocolOptions = computed(() => [
         </label></div>
       </div>
       <div class="sfoot"><NButton type="primary" :loading="notifySaving" @click="saveNotify">{{ it('保存提醒设置') }}</NButton></div>
+          </NCard>
+        </div>
+        <div v-if="settingsSection === 'alerts'">
+          <NCard size="small" class="scard">
+            <template #header><i class="ms">campaign</i> {{ it('告警通知') }}</template>
+            <template #header-extra>
+              <NButton size="small" type="primary" :loading="alertsSaving" @click="saveAlerts">{{ it('保存') }}</NButton>
+            </template>
+            <p class="hint">{{ it('任务完成/受阻、审查退回、待审批、项目熔断与预算暂停时，通过邮件或 Webhook 推送给人。默认关闭；告警失败不影响任务执行。') }}</p>
+            <div class="frow">
+              <div class="f1"><label class="checkline">
+                <NSwitch v-model:value="alertsEnabled" />
+                {{ it('启用外部告警') }}
+                <span class="hint">{{ it('总开关；关闭后所有规则与通道都不发送。') }}</span>
+              </label></div>
+              <div class="f2">
+                <div class="flabel">{{ it('状态扫描间隔（秒）') }}</div>
+                <NInputNumber v-model:value="alertScanSeconds" :min="10" :max="300" size="small" />
+              </div>
+              <div class="f2">
+                <div class="flabel">{{ it('每分钟最多发送') }}</div>
+                <NInputNumber v-model:value="alertMaxPerMinute" :min="1" :max="600" size="small" />
+              </div>
+            </div>
+
+            <div class="fsep" />
+            <div class="frow">
+              <div class="f1"><strong>{{ it('邮件告警') }}</strong></div>
+              <div class="f0"><NSwitch v-model:value="alertEmail.enabled" /></div>
+            </div>
+            <div class="frow">
+              <div class="f1"><div class="flabel">{{ it('SMTP 服务器') }}</div>
+                <NInput v-model:value="alertEmail.smtp_host" size="small" placeholder="smtp.example.com" /></div>
+              <div class="f2"><div class="flabel">{{ it('端口') }}</div>
+                <NInputNumber v-model:value="alertEmail.smtp_port" :min="1" :max="65535" size="small" /></div>
+              <div class="f2"><div class="flabel">{{ it('加密方式') }}</div>
+                <NSelect v-model:value="alertEmail.security" :options="ALERT_SECURITY_OPTIONS" size="small" /></div>
+              <div class="f2"><div class="flabel">{{ it('超时（秒）') }}</div>
+                <NInputNumber v-model:value="alertEmail.timeout_seconds" :min="1" :max="120" size="small" /></div>
+            </div>
+            <div class="frow">
+              <div class="f1"><div class="flabel">{{ it('用户名') }}</div>
+                <NInput v-model:value="alertEmail.username" size="small" /></div>
+              <div class="f1"><div class="flabel">{{ it('密码 / 授权码') }}</div>
+                <NInput v-model:value="alertEmail.password" type="password" show-password-on="click" size="small"
+                        :placeholder="alertEmail.password_configured ? it('已配置（留空保持）') : it('未配置')" /></div>
+              <div class="f1"><div class="flabel">{{ it('发件人') }}</div>
+                <NInput v-model:value="alertEmail.from" size="small" :placeholder="it('邮箱或 名称 <邮箱>；留空 = 用户名')" /></div>
+            </div>
+            <div class="frow">
+              <div class="f1"><div class="flabel">{{ it('收件人（逗号分隔）') }}</div>
+                <NInput v-model:value="alertEmail.to" size="small" placeholder="ops@example.com" /></div>
+              <div class="f2"><div class="flabel">{{ it('主题前缀') }}</div>
+                <NInput v-model:value="alertEmail.subject_prefix" size="small" /></div>
+              <div class="f2"><label class="checkline">
+                <NSwitch v-model:value="alertEmail.verify_tls" /> {{ it('校验 TLS 证书') }}</label></div>
+              <div class="f0"><NButton size="small" :loading="!!alertTesting.email" :title="it('先保存当前配置，再发送测试')" @click="testAlertChannel('email')">{{ it('发送测试') }}</NButton></div>
+            </div>
+            <div v-if="alertTestMsg.email" class="hint">{{ alertTestMsg.email }}</div>
+
+            <div class="fsep" />
+            <div class="frow">
+              <div class="f1"><strong>{{ it('Webhook 告警') }}</strong></div>
+              <div class="f0"><NSwitch v-model:value="alertWebhook.enabled" /></div>
+            </div>
+            <div class="frow">
+              <div class="f1"><div class="flabel">{{ it('Webhook 地址') }}</div>
+                <NInput v-model:value="alertWebhook.url" size="small"
+                        :placeholder="alertWebhook.url_configured ? (alertWebhook.url_masked || it('已配置（留空保持）')) : 'https://hooks.example.com/orcsy'" /></div>
+              <div class="f1"><div class="flabel">{{ it('签名密钥（可选）') }}</div>
+                <NInput v-model:value="alertWebhook.secret" type="password" show-password-on="click" size="small"
+                        :placeholder="alertWebhook.secret_configured ? it('已配置（留空保持）') : it('未配置')" /></div>
+              <div class="f2"><div class="flabel">{{ it('超时（秒）') }}</div>
+                <NInputNumber v-model:value="alertWebhook.timeout_seconds" :min="1" :max="120" size="small" /></div>
+              <div class="f2"><label class="checkline">
+                <NSwitch v-model:value="alertWebhook.verify_tls" /> {{ it('校验 TLS 证书') }}</label></div>
+              <div class="f0"><NButton size="small" :loading="!!alertTesting.webhook" :title="it('先保存当前配置，再发送测试')" @click="testAlertChannel('webhook')">{{ it('发送测试') }}</NButton></div>
+            </div>
+            <div v-if="alertTestMsg.webhook" class="hint">{{ alertTestMsg.webhook }}</div>
+
+            <div class="fsep" />
+            <div class="flabel"><strong>{{ it('告警规则') }}</strong>
+              <span class="hint">{{ it('逐事件设置开关、推送通道与防重复节奏；默认全部启用、冷却 300 秒、不重复提醒。') }}</span>
+            </div>
+            <div class="alert-legend">
+              <span><b>{{ it('冷却') }}</b>：{{ it('同一任务/项目在此时长内重复触发只发一次，防止刷屏（0 = 不限）。') }}</span>
+              <span><b>{{ it('重复间隔 / 次数') }}</b>：{{ it('仅对持续未处理的状态（待审批 / 项目熔断 / 预算暂停）生效：每隔 N 秒再提醒，最多 M 次（0 = 不重复）。') }}</span>
+            </div>
+            <div class="alert-rules">
+              <div class="arow arhead">
+                <span>{{ it('告警事件') }}</span>
+                <span>{{ it('启用') }}</span>
+                <span>{{ it('通道') }}</span>
+                <span :title="it('同一任务/项目在此时长内重复触发只发一次；0 = 不限')">{{ it('冷却（秒）') }}</span>
+                <span :title="it('仅持续状态事件生效：未处理时每隔多久再提醒')">{{ it('重复间隔（秒）') }}</span>
+                <span :title="it('重复提醒上限（不含首次）；0 = 不重复')">{{ it('重复次数') }}</span>
+              </div>
+              <div v-for="meta in ALERT_RULE_META" :key="meta.key" class="arow">
+                <span class="aname">
+                  <span>{{ it(meta.label) }}</span>
+                  <span class="adesc">{{ it(meta.desc) }}</span>
+                </span>
+                <span class="arnum">
+                  <span class="arflabel">{{ it('启用') }}</span>
+                  <NSwitch size="small" v-model:value="alertRules[meta.key].enabled" />
+                </span>
+                <span class="arnum">
+                  <span class="arflabel">{{ it('通道') }}</span>
+                  <NSelect multiple size="small" v-model:value="alertRules[meta.key].channels"
+                           :options="ALERT_CHANNEL_OPTIONS" />
+                </span>
+                <span v-if="meta.repeatable" class="arnum" :title="it('持续状态事件按扫描去重，不使用冷却')">
+                  <span class="arflabel">{{ it('冷却（秒）') }}</span>
+                  <span class="aroff">—</span>
+                </span>
+                <span v-else class="arnum">
+                  <span class="arflabel">{{ it('冷却（秒）') }}</span>
+                  <NInputNumber size="small" v-model:value="alertRules[meta.key].cooldown_seconds" :min="0" :max="86400" />
+                </span>
+                <template v-if="meta.repeatable">
+                  <span class="arnum">
+                    <span class="arflabel">{{ it('重复间隔（秒）') }}</span>
+                    <NInputNumber size="small" v-model:value="alertRules[meta.key].repeat_interval_seconds" :min="0" :max="86400" />
+                  </span>
+                  <span class="arnum">
+                    <span class="arflabel">{{ it('重复次数') }}</span>
+                    <NInputNumber size="small" v-model:value="alertRules[meta.key].max_repeats" :min="0" :max="100" />
+                  </span>
+                </template>
+                <template v-else>
+                  <span class="arnum" :title="it('仅持续未处理的状态事件支持重复提醒')">
+                    <span class="arflabel">{{ it('重复间隔（秒）') }}</span>
+                    <span class="aroff">—</span>
+                  </span>
+                  <span class="arnum" :title="it('仅持续未处理的状态事件支持重复提醒')">
+                    <span class="arflabel">{{ it('重复次数') }}</span>
+                    <span class="aroff">—</span>
+                  </span>
+                </template>
+              </div>
+            </div>
+            <div class="sfoot"><NButton type="primary" :loading="alertsSaving" @click="saveAlerts">{{ it('保存告警设置') }}</NButton></div>
+
+            <div class="fsep" />
+            <div class="flabel"><strong>{{ it('最近发送') }}</strong>
+              <span class="hint">{{ it('仅显示本次进程内最近 10 条实际投递结果，用于确认通道是否正常。') }}</span>
+            </div>
+            <div v-if="!(store.state?.alerts_status?.recent?.length)" class="hint">{{ it('暂无发送记录') }}</div>
+            <div v-else class="alert-log">
+              <div v-for="(d, i) in store.state?.alerts_status?.recent || []" :key="i" class="alog">
+                <span class="atime">{{ d.at }}</span>
+                <span>{{ d.channel }}</span>
+                <span>{{ d.kind }}</span>
+                <span :class="d.ok ? 'aok' : 'abad'">{{ d.ok ? it('成功') : it('失败') }}</span>
+                <span class="hint">{{ d.project }}/{{ d.task_id }}<template v-if="d.error"> · {{ d.error }}</template></span>
+              </div>
+            </div>
           </NCard>
         </div>
         <div v-if="settingsSection === 'masking'">
@@ -4137,6 +4487,33 @@ const protocolOptions = computed(() => [
 .hint { font-size: 12px; color: var(--faint); font-weight: 400; }
 .frow { display: flex; gap: 10px; margin-bottom: 10px; }
 .frow > div { display: flex; flex-direction: column; gap: 4px; }
+.flabel { font-size: 12.5px; color: var(--dim); display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.fsep { height: 1px; background: var(--line); margin: 14px 0; }
+/* 告警规则表：桌面六列；窄屏改两列纵排（表头隐藏，控件补行内标签） */
+.alert-legend { display: flex; flex-direction: column; gap: 2px; margin: 6px 0 2px;
+  font-size: 12px; color: var(--faint); line-height: 1.5; }
+.alert-legend b { color: var(--dim); font-weight: 600; }
+.alert-rules { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.arow { display: grid; grid-template-columns: 1.3fr 56px 1.5fr 96px 110px 88px; gap: 8px; align-items: center; }
+.arow > * { min-width: 0; }
+.arhead { font-size: 12px; color: var(--faint); }
+.aname { font-size: 13px; display: flex; flex-direction: column; gap: 2px; }
+.adesc { font-size: 11.5px; color: var(--faint); line-height: 1.35; }
+.arnum { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.arflabel { display: none; font-size: 11px; color: var(--faint); }
+.aroff { font-size: 12px; color: var(--faint); padding-top: 2px; }
+@media (max-width: 860px) {
+  .arow { grid-template-columns: 1fr 1fr; align-items: start;
+    border-top: 1px solid var(--line); padding-top: 8px; }
+  .arow.arhead { display: none; }
+  .aname { grid-column: 1 / -1; }
+  .arflabel { display: block; }
+}
+.alert-log { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.alog { display: flex; gap: 10px; align-items: baseline; font-size: 12px; color: var(--dim); flex-wrap: wrap; }
+.alog .atime { color: var(--faint); }
+.aok { color: var(--success, #18a058); }
+.abad { color: var(--error, #d03050); }
 .pathline { display: flex; gap: 8px; align-items: center; }
 .migbox { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
   margin-bottom: 10px; background: rgba(91, 140, 255, 0.06); }

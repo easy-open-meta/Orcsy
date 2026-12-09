@@ -157,6 +157,14 @@ def tool_create_tasks(ctx: ToolContext, args: dict) -> str:
                     f"错误：第 {idx + 1} 个子任务指派的角色 {assignee!r} 不可用或未启用。"
                     f"本项目当前可用角色：{', '.join(sorted(assignable_roles))}"
                 )
+            role_type = str((ctx.team_roles.get(assignee) or {}).get("role") or "")
+            if role_type in ("qa", "ui_critic", "security") and len(description) < 20:
+                return (
+                    f"错误：第 {idx + 1} 个子任务「{title}」指派给 {role_type}，"
+                    "必须提供 description 说明审查范围与验收标准（至少 20 字）。"
+                    "QA 写清模块/页面范围与验收命令；UI 审查写清 路由/页面清单 × "
+                    "视口(1440/375) × 主题(明/暗) 的覆盖矩阵，避免每轮重新猜审查范围。"
+                )
 
         labels_raw = it.get("labels")
         labels: list[str] = []
@@ -428,6 +436,7 @@ def tool_report_bug(ctx: ToolContext, args: dict) -> str:
         )
         created.append(p["stem"])
         ctx.created_bugs.append(p["stem"])
+        ctx.created_bug_severities.append(p["severity"])
 
     append_progress(
         Path(task.path),

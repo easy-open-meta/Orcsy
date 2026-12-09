@@ -138,6 +138,7 @@ from .project_chat import (
     read_chat,
 )
 from .agent import ProjectAgent
+from . import alerts
 from .approvals import MUTATING_TOOLS, RISKY_TOOLS, get_manager
 from .quorum_approval import get_manager as get_quorum_manager
 from .risk_approval import get_manager as get_risk_approval_manager
@@ -224,6 +225,9 @@ from .task_service import (
     reorder_tasks as _svc_reorder_tasks,
 )
 from .task_service import (
+    requeue_qa_blocked_tasks as _svc_requeue_qa_blocked_tasks,
+)
+from .task_service import (
     set_task_status as _svc_set_task_status,
 )
 from .task_service import (
@@ -269,6 +273,7 @@ _POST_AUDIT_ACTIONS = {
     "/api/task/delete-batch": "task.delete_batch",
     "/api/task/clear": "task.clear",
     "/api/config": "settings.save",
+    "/api/alerts/test": "alerts.test",
     "/api/project": "project.save",
     "/api/project/delete": "project.delete",
     "/api/project/commit": "project.commit",
@@ -330,6 +335,21 @@ def mask_secret(value: str) -> str:
     if len(v) <= 12:
         return "••••••••"
     return f"{v[:4]}…{v[-4:]}"
+
+
+def _mask_alert_url(url: str) -> str:
+    """告警 Webhook URL 常把 token 放在 path/query：回显只留 scheme://host/…"""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    try:
+        from urllib.parse import urlparse
+        parsed = urlparse(raw)
+        if parsed.hostname:
+            return f"{parsed.scheme}://{parsed.hostname}/…"
+    except ValueError:
+        pass
+    return "••••••••"
 
 
 def _http_status_hint(status: int) -> str:
@@ -553,6 +573,8 @@ class AppState:
         self.mirror_runtime = mirror_runtime_for(config)
         # 任务结束提醒开关（模块级旁路，同镜像源运行时随配置注入）
         notify.configure(config.notify)
+        # 外部告警（邮件 / Webhook）：配置注入；看板保存后随 _apply_config 热生效
+        alerts.configure(config)
         # 数据脱敏规则（模块级旁路，同 notify 随配置注入；看板保存后即时生效）
         masking.configure(config.masking)
         # 模型规格缓存（model id → context_window/max_output_tokens）：看板拉取
@@ -1209,6 +1231,61 @@ class AppState:
             data = Path(archive).read_bytes()
         return data, "application/zip", f"{job_id}.zip"
 
+    def _alerts_cfg_public(self) -> dict:
+        """告警配置回显：密码/签名密钥/URL 只给掩码与 configured，供设置页三态保存。"""
+        cfg = self.config.alerts
+        email = cfg.email
+        webhook = cfg.webhook
+        password_masked = mask_secret(email.password)
+        if not password_masked and email.password_ref:
+            password_masked = "••••••••"
+        secret_masked = mask_secret(webhook.secret)
+        if not secret_masked and webhook.secret_ref:
+            secret_masked = "••••••••"
+        return {
+            "enabled": cfg.enabled,
+            "scan_seconds": cfg.scan_seconds,
+            "max_per_minute": cfg.max_per_minute,
+            "language": cfg.language,
+            "email": {
+                "enabled": email.enabled,
+                "smtp_host": email.smtp_host,
+                "smtp_port": email.smtp_port,
+                "security": email.security,
+                "username": email.username,
+                "from": email.from_addr,
+                "to": list(email.to),
+                "subject_prefix": email.subject_prefix,
+                "verify_tls": email.verify_tls,
+                "timeout_seconds": email.timeout_seconds,
+                "password_masked": password_masked,
+                "password_configured": bool(email.password or email.password_ref),
+            },
+            "webhook": {
+                "enabled": webhook.enabled,
+                "verify_tls": webhook.verify_tls,
+                "timeout_seconds": webhook.timeout_seconds,
+                # 自定义头可能带 Authorization：只回键名 + 掩码值
+                "headers": {str(k): mask_secret(str(v)) for k, v in webhook.headers.items()},
+                "url_configured": bool(webhook.url),
+                "url_masked": _mask_alert_url(webhook.url),
+                "secret_masked": secret_masked,
+                "secret_configured": bool(webhook.secret or webhook.secret_ref),
+            },
+            "rules": {
+                kind: {
+                    "enabled": rule.enabled,
+                    "channels": list(rule.channels),
+                    "cooldown_seconds": rule.cooldown_seconds,
+                    "repeat_interval_seconds": rule.repeat_interval_seconds,
+                    "max_repeats": rule.max_repeats,
+                    "projects": list(rule.projects),
+                    "priorities": list(rule.priorities),
+                }
+                for kind, rule in cfg.rules.items()
+            },
+        }
+
     def full_state(self, summary: bool = False) -> dict:
         """全量看板状态。summary=True 为移动端轻量摘要：剔除 60KB 日志尾部与
         归档任务列表（手机蜂窝网络下的轮询流量从 ~80KB 压到几 KB）。"""
@@ -1382,6 +1459,8 @@ class AppState:
                 "max_context_tokens": self.config.llm.max_context_tokens,
                 "enable_thinking": self.config.llm.enable_thinking,
                 "timeout_seconds": self.config.llm.timeout_seconds,
+                "retry_count": self.config.llm.retry_count,
+                "retry_cooldown_seconds": self.config.llm.retry_cooldown_seconds,
                 "extra_body": self.config.llm.extra_body,
                 "tool_protocol": self.config.llm.tool_protocol,
             },
@@ -1441,6 +1520,9 @@ class AppState:
                 "sound": self.config.notify.sound,
                 "system": self.config.notify.system,
             },
+            # 外部告警（邮件 / Webhook）：密码/签名密钥/URL 只回掩码 + configured
+            "alerts_cfg": self._alerts_cfg_public(),
+            "alerts_status": alerts.status(),
             # 数据脱敏设置（custom_patterns 是用户自填正则，非密钥，直接回显）
             "masking_cfg": {
                 "enabled": self.config.masking.enabled,
@@ -2449,12 +2531,18 @@ class AppState:
 
     def _apply_config(self, new_cfg: AppConfig) -> None:
         self.config = new_cfg
+        from .llm import configure_runtime_timeout
+        configure_runtime_timeout(new_cfg.llm.timeout_seconds)
         from .lsp import configure_lsp
         configure_lsp(new_cfg.lsp)
         # 镜像源运行时随配置重建（custom/disabled 可能变了；测速边车路径不变）
         self.mirror_runtime = mirror_runtime_for(new_cfg)
+        # 技能库根目录随配置刷新（看板侧 agent 构建/技能列表共用）
+        self.skills_dir = skills_lib.skills_base(new_cfg)
         # 任务结束提醒开关随配置刷新（看板保存后立即生效，无需重启）
         notify.configure(new_cfg.notify)
+        # 外部告警规则/通道随配置刷新（发送线程按需启动）
+        alerts.configure(new_cfg)
         masking.configure(new_cfg.masking)
         # 出网白名单随配置热生效（模型/Issue/镜像/更新源主机重新推导）
         init_egress(new_cfg)
@@ -2492,6 +2580,8 @@ class AppState:
                                      risk_approval_cfg=cfg.risk_approval,
                                      approval_providers=cfg.approval_providers,
                                      approvers=cfg.approvers,
+                                     operation_policy=cfg.operation_policy,
+                                     exec_sandbox=cfg.exec_sandbox,
                                      transactional_sandbox=cfg.transactional_sandbox,
                                      code_graph=resolve_code_graph(cfg.code_graph, p),
                                      replan_cfg=resolve_replan(cfg.replan, p),
@@ -2572,6 +2662,7 @@ class AppState:
         proj = self._project_payload(data, original_name=original)
 
         names = [p.name for p in self.config.projects]
+        old_proj = None
         if original is None:
             if proj.name in names:
                 raise ValueError(f"项目名已存在：{proj.name}")
@@ -2583,6 +2674,7 @@ class AppState:
             idx = names.index(original)
             if proj.name != original and proj.name in names:
                 raise ValueError(f"项目名已存在：{proj.name}")
+            old_proj = self.config.projects[idx]
             self.config.projects[idx] = proj
             action = "修改"
             if proj.name != original:
@@ -2621,14 +2713,32 @@ class AppState:
         # 不动；git 不可用等失败只记日志，不阻断建项。
         git_notes = git_service.bootstrap_project_git(proj) if original is None else []
 
+        # QA 回归上限调高：此前因轮次超限受阻的任务立即重新入队，避免用户
+        # 看到「配置已保存但任务仍 blocked」而误以为必须重启。
+        requeued: list[str] = []
+        if (old_proj is not None and proj.team and old_proj.team
+                and proj.team.enabled):
+            old_cap = int(getattr(old_proj.team, "max_qa_rounds", 3))
+            new_cap = int(getattr(proj.team, "max_qa_rounds", 3))
+            # -1 = 不设上限，比较时当作无穷大
+            cap_value = lambda c: float("inf") if c < 0 else c  # noqa: E731
+            if cap_value(new_cap) > cap_value(old_cap):
+                try:
+                    requeued = _svc_requeue_qa_blocked_tasks(proj, new_cap)
+                except Exception:  # noqa: BLE001 — 自动重入队是旁路
+                    log.exception("调高 QA 回归上限后自动重新入队失败（忽略）")
+
         self.scheduler.reload_config(self.config)
         self._apply_config(self.config)
         self._save_config(self.config)
         log.info("Web %s项目 %s（%s）", action, proj.name, proj.path)
-        return {"ok": True, "created": created, "git": git_notes, "message":
+        return {"ok": True, "created": created, "git": git_notes, "requeued": requeued,
+                "message":
                 f"已{action}项目 {proj.name}"
                 + (f"，初始化了 {'、'.join(created)}" if created else "")
-                + (f"；{'；'.join(git_notes)}" if git_notes else "")}
+                + (f"；{'；'.join(git_notes)}" if git_notes else "")
+                + (f"；已自动重新入队 {len(requeued)} 个因 QA 轮次超限受阻的任务"
+                   if requeued else "")}
 
     def sync_project_issues(self, body: dict) -> dict:
         """拉取绑定仓库的 open Issues 导入任务队列（单向；去重含 done/ 归档）。"""
@@ -3901,6 +4011,9 @@ class WebHandler(BaseHTTPRequestHandler):
                 self._json(self.state.storage_probe(body))
             elif path == "/api/config":
                 self._json(self.state.save_settings(body))
+            elif path == "/api/alerts/test":
+                self._json(alerts.test_channel(
+                    self.state.config, str(body.get("channel") or "")))
             elif path == "/api/runlog/migration/retry":
                 self._json(self.state.retry_runlog_migration())
             else:

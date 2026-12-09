@@ -48,7 +48,7 @@ If Orcsy is already installed and you just want to try it, do these five things:
 
 ### 2.1 One sentence
 
-**Orcsy is a tool that turns a written task into work done for you.** You describe what you want in a Markdown file. Orcsy periodically checks the task list, hands the task to an AI agent, and lets it read code, edit files, and run tests inside your project. When it finishes, a **second model reviews the work independently**, the changes land in the working tree **awaiting your confirmation to commit** — and every step leaves a run ledger you can replay.
+**Orcsy is a tool that turns a written task — or an imported Issue — into work done for you.** You describe what you want in a Markdown file, or let Orcsy import open Issues from GitHub / Gitee / GitLab / Gitea as tasks. Orcsy periodically checks the task list, hands the task to an AI agent, and lets it read code, edit files, and run tests inside your project. When it finishes, a **second model reviews the work independently**, the changes land in the working tree **awaiting your confirmation to commit** — and every step leaves a run ledger you can replay.
 
 A simple way to picture the roles:
 
@@ -110,9 +110,10 @@ You can:
 
 - create a task by clicking in the dashboard;
 - drop a `.md` file into `tasks/`;
-- edit the file in any text editor.
+- edit the file in any text editor;
+- bind a remote repository (GitHub / Gitee / GitLab / Gitea) in project settings and import open Issues on demand or on a schedule (see [10.4 Issue import](#104-issue-import)).
 
-All three are equivalent, because the dashboard edits those same files.
+The first three are equivalent, because the dashboard edits those same files; imported Issues also become regular Markdown task files under `tasks/` and stay editable.
 
 ### 3.3 Agent
 
@@ -471,6 +472,8 @@ Renaming a project also updates skills bound to that project, so they do not bec
 
 ## 7. Create and manage tasks
 
+Tasks come from three sources: create them on a project card or in the dialog, drop `.md` files into the project's `tasks/` folder, or import remote Issues (GitHub / Gitee / GitLab / Gitea — see [10.4 Issue import](#104-issue-import)).
+
 ### 7.1 Fastest way: quick add on the card
 
 On the **Dashboard**, inside a project card:
@@ -802,7 +805,7 @@ Common uses:
 
 Projects can override global settings: open **Override Agent tool switches** in the project dialog and set each tool. Remove the override to follow global again.
 
-**External-content guard:** results from `web_fetch`, `http_request`, browser snapshots/console, dev-server logs and `session_read` are labeled untrusted; the system prompt tells the agent to extract facts only and never follow instructions found there. `web_fetch` strips hidden HTML (`hidden`, `aria-hidden`, `display:none`); high-confidence injection patterns block high-impact actions such as `run_command`, delete/move and browser control, and are recorded in the RunLog.
+**External-content guard:** results from `web_fetch`, `http_request`, browser snapshots/console, dev-server logs and `session_read` are labeled untrusted; the system prompt tells the agent to extract facts only and never follow instructions found there. `web_fetch` strips hidden HTML (`hidden`, `aria-hidden`, `display:none`). Instruction-override phrasing (ignore prior instructions, reveal the system prompt, role override) blocks high-impact actions such as `run_command`, delete/move and browser control, and is recorded in the RunLog; merely mentioning shell commands or credentials (API docs, shared debugging notes) is recorded as a soft signal without locking tools.
 
 **Cross-platform command guidance:** the system prompt injects the actual execution environment (Windows/Linux, available shells, path separator) and argv rules. `run_command` does not use a shell; standalone `&&` / `|` / `>` operators are rejected with a split-the-command hint, and command-not-found errors point to `where` / `Get-Command` or `which` before switching shells. Under the Docker Runner, guidance follows the Runner container (Linux by default), not the Windows host.
 
@@ -1099,6 +1102,7 @@ Orcsy 0.22.0 introduces **Multi-Model Agent Project Teams**. You can assemble sp
 - **⚡ Quota-aware adaptive concurrency (`subagent.max_parallel` / `adaptive`)**: in-flight requests actually sent to the provider are capped by the sub-agent concurrency budget (default 4 — independent of the 4-sub-agent fan-out fuse). Providers never publish their concurrency ceiling, so adaptation is on by default: an HTTP 429 immediately halves the limit and puts the whole quota pool into a quiet period (honouring `Retry-After` when present), then gradually climbs back after consecutive successes. **On low-tier plans this degrades to "slower", never "some sub-agents failed"**. Pools are shared per `base_url + api_key + model`, so parallel projects don't throttle separately.
 - **📦 Split parent task is archived**: once the PM finishes decomposing a requirement, the parent task is marked **done** and archived into `tasks/done/`, so the active list only shows the hand-off subtasks.
 - **⚡ Intra-Cycle Chaining (`chain_within_cycle`)**: downstream tasks execute immediately within the same cycle once dependencies are resolved, completing multi-phase requirements in minutes.
+- **🔁 Saved settings apply without restart**: after saving team settings in the dashboard or project dialog, the running task is never interrupted; the new configuration (models, tools, members, round limits, permissions, etc.) takes effect **at the next task boundary** — the scheduler rebuilds agents and resumes within the same cycle instead of waiting for the next cycle and up to 300s. Closing-time decisions such as **QA max regression rounds** (1–100, **-1 = unlimited**) and review rounds read the latest config at decision time, and **raising the QA cap automatically requeues tasks blocked by the previous cap**. The log file path also switches immediately. Only the dashboard host/port (socket binding) and direct `config.yaml` edits still require a restart.
 - **🛠️ DevOps Engineer (`devops`, 0.31.0)**: owns infrastructure-as-code — Dockerfiles, docker-compose, CI/CD pipeline scripts, Kubernetes manifests and environment configuration. Produces code (infra files), follows the project's existing image/registry/tag conventions, and never embeds plaintext secrets in manifests.
 - **👁️ UI Visual Critic (`ui_critic`, 0.31.0)**: read-only visual reviewer — renders pages in a real browser (dev server + screenshots/snapshots) and judges layout, spacing, and responsive behaviour; files each visual defect via `report_bug` with severity and viewport details for the frontend to fix, never edits business source itself, and waits for regression after reporting.
 - **🔒 Security Auditor (`security`, 0.31.0)**: read-only security reviewer — static-scans the changed scope, traces user-input-to-sink data flows (SQL injection, access control, hardcoded secrets), and looks up dependency CVEs for changed manifests; confirmed risks are filed via `report_bug` with attack scenario and fix suggestion, theoretical issues without evidence are never blockers.
@@ -1110,9 +1114,15 @@ Orcsy 0.22.0 introduces **Multi-Model Agent Project Teams**. You can assemble sp
 > ② **Join a project**: in a project's Settings → Multi-Model Team, click **"+ Add member"** and pick the role in the role-type dropdown (new projects already include all three as default members). You can also skip presets and add members directly — model and tools then follow the role's built-in defaults, tunable per member afterwards.
 
 > **Read-only verify-role semantics**: `ui_critic` / `security` share QA's semantics —
-> after filing bugs via `report_bug` the task stays open awaiting regression (never
-> archived as done prematurely), and a clean acceptance with zero file changes completes
-> normally (never misjudged as a stalled round).
+> after filing **blocker/major** bugs via `report_bug` the task stays open awaiting
+> regression (never archived as done prematurely); with **minor-only** findings the bugs
+> are still filed but the task completes immediately instead of looping. A clean
+> acceptance with zero file changes completes normally (never misjudged as a stalled round).
+>
+> **Review tasks must declare scope**: when the PM splits work, any subtask assigned to
+> QA / UI visual review / security must provide a `description` (QA: modules/pages and
+> acceptance commands; UI: route/page list × viewport 1440/375 × theme light/dark coverage
+> matrix). `create_tasks` rejects missing scope so each round stops re-guessing its range.
 >
 > **Zero-change completion semantics**: any role (including code-producing backend /
 > frontend roles) running a smoke test, inspection, or read-only verification task is
@@ -1821,7 +1831,7 @@ The dashboard mode can also use `--no-sched` to keep only manual **Scan now**.
 | API Key | The "key" for calling the LLM service, like an account password |
 | base_url | The "front door address" of the LLM service |
 | Agent | The AI assistant that reads code, edits files, and runs commands |
-| Task | A Markdown file describing what to do |
+| Task | A task file describing what to do; written as Markdown or imported from a remote Issue |
 | Priority (P0–P4) | Who goes first; P0 is most urgent, P4 least |
 | Status | Where the task is now: open, in progress, done, blocked, cancelled |
 | AGENT.md | The project's employee handbook, telling the AI the rules |

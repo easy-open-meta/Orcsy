@@ -16,11 +16,24 @@ const PAGE_SIZE = 6
 const page = shallowRef(1)
 const projects = computed<ProjectT[]>(() => store.state?.projects ?? [])
 const total = computed(() => projects.value.length)
-const pageCount = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
+
+// ---- 项目搜索：按名称/路径过滤，多项目时快速定位 ----
+const kw = shallowRef('')
+const filteredProjects = computed<ProjectT[]>(() => {
+  const q = kw.value.trim().toLowerCase()
+  if (!q) return projects.value
+  return projects.value.filter(p =>
+    p.name.toLowerCase().includes(q) || (p.path || '').toLowerCase().includes(q))
+})
+const matched = computed(() => filteredProjects.value.length)
+// 搜索词变化时回到第一页，避免停在过滤后的空页
+watch(kw, () => { page.value = 1 })
+
+const pageCount = computed(() => Math.max(1, Math.ceil(matched.value / PAGE_SIZE)))
 // 数据变少（移除项目）时收敛到合法页码，避免停在空页
 const safePage = computed(() => Math.min(page.value, pageCount.value))
 const pagedProjects = computed(() =>
-  projects.value.slice((safePage.value - 1) * PAGE_SIZE, safePage.value * PAGE_SIZE))
+  filteredProjects.value.slice((safePage.value - 1) * PAGE_SIZE, safePage.value * PAGE_SIZE))
 function onPageChange(pg: number): void {
   page.value = pg
 }
@@ -44,8 +57,8 @@ function setViewMode(mode: 'cards' | 'chat'): void {
 function selectChat(name: string): void {
   chatProject.value = name
 }
-// 选中群组被移除时回退到第一个
-watch(projects, (list) => {
+// 选中群组被移除（或搜索后不在结果里）时回退到第一个可见项目
+watch(filteredProjects, (list) => {
   if (chatProject.value && !list.some(p => p.name === chatProject.value)) {
     chatProject.value = list[0]?.name || ''
   }
@@ -418,7 +431,12 @@ async function quickAdd(p: ProjectT): Promise<void> {
 <template>
   <div class="projpage">
     <div class="head" v-if="store.state">
-      <span class="hint">{{ tFmt('共 {p0} 个受管项目 · 每页 {p1} 个，翻页按需渲染', { p0: total, p1: PAGE_SIZE }) }}</span>
+      <span v-if="!kw.trim()" class="hint">{{ tFmt('共 {p0} 个受管项目 · 每页 {p1} 个，翻页按需渲染', { p0: total, p1: PAGE_SIZE }) }}</span>
+      <span v-else class="hint">{{ tFmt('匹配 {p0} / {p1} 个项目', { p0: matched, p1: total }) }}</span>
+      <NInput v-model:value="kw" class="proj-search" size="small" clearable
+              :placeholder="it('搜索项目名称或路径')">
+        <template #prefix><i class="ms sm">search</i></template>
+      </NInput>
       <div class="viewmode">
         <NButton size="tiny" :type="viewMode === 'cards' ? 'primary' : 'default'" @click="setViewMode('cards')">
           <i class="ms sm">grid_view</i> {{ it('卡片') }}
@@ -430,6 +448,9 @@ async function quickAdd(p: ProjectT): Promise<void> {
     </div>
     <div v-if="store.state && !total" class="empty">
       <NEmpty :description="it('还没有项目，点右上「＋ 新建项目」添加')" />
+    </div>
+    <div v-else-if="store.state && viewMode === 'cards' && !matched" class="empty">
+      <NEmpty :description="tFmt('没有匹配「{p0}」的项目', { p0: kw.trim() })" />
     </div>
 
     <template v-if="viewMode === 'cards'">
@@ -685,7 +706,7 @@ async function quickAdd(p: ProjectT): Promise<void> {
     <template v-else>
       <div class="chatlayout">
         <aside class="chatside">
-          <button v-for="p in projects" :key="p.name" type="button" class="chatgroup"
+          <button v-for="p in filteredProjects" :key="p.name" type="button" class="chatgroup"
                   :class="{ active: p.name === chatProject }" @click="selectChat(p.name)">
             <span class="cg-head">
               <i class="ms sm">chat</i>
@@ -694,6 +715,9 @@ async function quickAdd(p: ProjectT): Promise<void> {
             </span>
             <span class="cg-preview">{{ p.chat?.last_body || it('暂无消息') }}</span>
           </button>
+          <div v-if="!filteredProjects.length && kw.trim()" class="chatside-empty">
+            {{ it('没有匹配的项目') }}
+          </div>
         </aside>
         <main class="chatmain">
           <ProjectChat v-if="chatProject" :project="chatProject" />
@@ -738,7 +762,12 @@ async function quickAdd(p: ProjectT): Promise<void> {
 
 <style scoped>
 .projpage { padding: 0 20px; overflow-x: clip; }
-.head { margin-bottom: 12px; display: flex; align-items: center; gap: 12px; }
+.head { margin-bottom: 12px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+/* 项目搜索：固定在顶部工具行，窄屏独占一行 */
+.proj-search { width: 260px; flex: none; }
+@media (max-width: 768px) {
+  .proj-search { width: 100%; order: 10; }
+}
 .viewmode { display: flex; gap: 6px; margin-left: auto; }
 .hint { font-size: 12px; color: var(--faint); }
 .empty { color: var(--faint); font-size: 13px; text-align: center; padding: 40px 0; }
@@ -780,6 +809,7 @@ async function quickAdd(p: ProjectT): Promise<void> {
 .chatgroup { display: flex; flex-direction: column; gap: 3px; width: 100%; border: 0; background: none; padding: 8px 10px; border-radius: 8px; cursor: pointer; text-align: left; color: var(--text); }
 .chatgroup:hover { background: rgba(91, 140, 255, 0.08); }
 .chatgroup.active { background: rgba(91, 140, 255, 0.14); }
+.chatside-empty { padding: 12px 10px; font-size: 12px; color: var(--faint); text-align: center; }
 .cg-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .cg-head .ms { flex: none; color: var(--faint); }
 .cg-name { flex: 1; font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

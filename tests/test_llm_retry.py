@@ -208,6 +208,62 @@ def check_backoff_sequence() -> None:
     print("ok: 退避序列 2/4/8/15/30/30s 递增")
 
 
+def check_configurable_retry() -> None:
+    """模型页配置：重试次数与冷却秒数生效（任务原地等待，不提前判死）。"""
+    import orcsy.llm as llm_mod
+    from orcsy.config import _coerce_llm
+
+    sleeps: list[float] = []
+    orig_sleep = llm_mod.time.sleep
+    llm_mod.time.sleep = lambda s: sleeps.append(s)
+    orig = httpx.post
+    httpx.post = lambda *a, **kw: FakeResp(503)
+    try:
+        c = LLMClient(LLMConfig(api_key="k", base_url="http://localhost:9",
+                                model="m", retry_count=2,
+                                retry_cooldown_seconds=7))
+        c.retry_backoff = (0, 0, 0)
+        c._stop_event = None
+        try:
+            c._post("http://localhost:9/x", {}, {})
+            raise AssertionError("应抛 LLMError")
+        except LLMError as e:
+            assert "已自动重试 2 次" in str(e), str(e)
+        assert sleeps == [7.0, 7.0], sleeps
+
+        sleeps.clear()
+        c0 = LLMClient(LLMConfig(api_key="k", base_url="http://localhost:9",
+                                 model="m", retry_count=0,
+                                 retry_cooldown_seconds=30))
+        c0.retry_backoff = (0, 0, 0)
+        c0._stop_event = None
+        try:
+            c0._post("http://localhost:9/x", {}, {})
+            raise AssertionError("应抛 LLMError")
+        except LLMError:
+            pass
+        assert sleeps == [], "retry_count=0 不应重试/等待"
+
+        parsed = _coerce_llm({"provider": "openai", "base_url": "http://x",
+                              "model": "m", "retry_count": 3,
+                              "retry_cooldown_seconds": 60})
+        assert parsed.retry_count == 3 and parsed.retry_cooldown_seconds == 60
+        for bad in ({"retry_count": -1}, {"retry_count": 20},
+                    {"retry_cooldown_seconds": -1},
+                    {"retry_cooldown_seconds": 3601}):
+            try:
+                _coerce_llm({"provider": "openai", "base_url": "http://x",
+                             "model": "m", **bad})
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"应拒绝非法重试配置：{bad}")
+    finally:
+        llm_mod.time.sleep = orig_sleep
+        httpx.post = orig
+    print("ok: 可配置重试次数/冷却秒数（0 = 不重试；非法值拒绝）")
+
+
 def main() -> int:
     check_retry_then_success()
     check_retry_status_codes()
@@ -215,6 +271,7 @@ def main() -> int:
     check_exhausted_timeout_guidance()
     check_stop_during_backoff()
     check_backoff_sequence()
+    check_configurable_retry()
     print("\nLLM 请求重试自检全部通过 ✅")
     return 0
 

@@ -148,7 +148,7 @@ function askApply(latest: string, notes: string): void {
     positiveText: t('立即更新'),
     negativeText: t('稍后再说'),
     onPositiveClick() {
-      beginRestartWait(latest) // 记录目标版本；页面自动探测应用回归，一上线就 reload 并核对
+      beginRestartWait(latest, 'update') // 记录目标版本；页面自动探测应用回归，一上线就 reload 并核对
       api.updateApply().catch(() => { /* 退出瞬间的连接失败属预期（已进入重启等待） */ })
       window.$message?.(t('正在安装，应用将短暂离线并在数秒后自动重启'), 'success')
     },
@@ -168,7 +168,7 @@ function askRestart(): void {
     negativeText: t('取消'),
     onPositiveClick() {
       restartingNow.value = true
-      beginRestartWait() // 不带目标版本：仅遮罩 + 探测回归后 reload
+      beginRestartWait(undefined, 'restart') // 手动重启：仅遮罩 + 探测回归后 reload，不伪造升级文案
       api.restartApp().catch(() => { /* 退出瞬间的连接失败属预期（已进入重启等待） */ })
       window.$message?.(t('正在重启，应用将短暂离线并在数秒后自动回来'), 'success')
     },
@@ -191,7 +191,11 @@ onMounted(() => {
       })
     }
     const pending = getPendingUpdate()
-    if (!pending) { ui.restarting = false; return }
+    // 手动重启没有版本挂单：不要被轮询状态清掉「重启中」遮罩（等探活 reload/超时）
+    if (!pending) {
+      if (ui.restartKind === 'update') ui.restarting = false
+      return
+    }
     if (s.update?.phase === 'error') {
       clearPendingUpdate()
       ui.restarting = false
@@ -213,6 +217,10 @@ onMounted(() => {
 const updateOverlayVisible = computed(() =>
   ui.restarting || (!!getPendingUpdate() &&
   ['downloading', 'applying', 'restarting'].includes(store.state?.update?.phase || '')))
+
+// 遮罩文案：安装更新 vs 用户手动重启（同一套等待/探活逻辑，文案不能混用）
+const overlayIsUpdate = computed(() =>
+  ui.restarting ? ui.restartKind === 'update' : true)
 
 // 版本核对 watch 的停止句柄（组件卸载时停表；曾因未赋值导致 onUnmounted ReferenceError）
 let pendingWatch: (() => void) | undefined
@@ -397,10 +405,16 @@ onUnmounted(() => { window.clearInterval(timer); pendingWatch?.() })
       <!-- 自更新进行中：全屏状态提示（禁止点击；应用重启后本页自动 reload 加载新版页面） -->
       <div v-if="updateOverlayVisible" class="upd-overlay">
         <div class="upd-box">
-          <div class="upd-title">{{ t('应用正常升级中....') }}</div>
-          <div class="upd-sub">{{ t('升级在后台静默进行（全程无 UAC 弹窗），应用将自动重启，') }}
-            {{ t('本页将在升级完成后自动刷新以加载新版本页面（请勿关闭本页）') }}</div>
-          <pre v-if="store.state?.update?.install_log_tail" class="upd-log">{{ store.state.update.install_log_tail }}</pre>
+          <template v-if="overlayIsUpdate">
+            <div class="upd-title">{{ t('应用正常升级中....') }}</div>
+            <div class="upd-sub">{{ t('升级在后台静默进行（全程无 UAC 弹窗），应用将自动重启，') }}
+              {{ t('本页将在升级完成后自动刷新以加载新版本页面（请勿关闭本页）') }}</div>
+          </template>
+          <template v-else>
+            <div class="upd-title">{{ t('应用正在重启…') }}</div>
+            <div class="upd-sub">{{ t('配置与代码变更将在重启后生效，本页会在应用恢复后自动刷新（请勿关闭本页）。') }}</div>
+          </template>
+          <pre v-if="overlayIsUpdate && store.state?.update?.install_log_tail" class="upd-log">{{ store.state.update.install_log_tail }}</pre>
         </div>
       </div>
       <!-- 登录层：鉴权开启且未登录时全屏接管（覆盖 App 壳，轮询已静默短路） -->

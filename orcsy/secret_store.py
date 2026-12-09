@@ -29,6 +29,9 @@ log = get_logger("secret_store")
 REF_PREFIX = "secret://"
 LLM_SECRET_REF = "secret://orcsy/llm/default"
 REVIEW_SECRET_REF = "secret://orcsy/review/default"
+# 外部告警通道的凭据（SMTP 密码 / Webhook HMAC 密钥）
+ALERT_SMTP_SECRET_REF = "secret://orcsy/alerts/smtp"
+ALERT_WEBHOOK_SECRET_REF = "secret://orcsy/alerts/webhook"
 SECRETS_FILENAME = "secrets.json"
 
 

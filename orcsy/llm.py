@@ -29,8 +29,10 @@ from . import USER_AGENT, masking
 from .budget import BudgetExceeded
 from .concurrency import get_budget
 from .config import LLMConfig
-from .egress import EgressDenied, check as egress_check
+from .egress import EgressDenied
+from .egress import check as egress_check
 from .logging_setup import get_logger
+from .loop_guard import PROGRESS_TOOLS, LoopGuard
 from .masking import MaskingSession
 from .tools import (
     FinishSignal,
@@ -40,6 +42,7 @@ from .tools import (
     tool_definitions_anthropic,
     tool_definitions_openai,
 )
+from .trust import strip_leading_notices
 
 log = get_logger("llm")
 
@@ -150,51 +153,131 @@ def test_connection(provider: str, base_url: str, api_key: str, model: str,
     return {"reply": reply[:200], "elapsed_seconds": elapsed}
 
 
+_NESTED_REPO_RE = re.compile(r'^###\s*nested repo:\s*(.+?)\s*$')
+_NUMSTAT_RE = re.compile(r'^(\d+|-)\t(\d+|-)\t(.+)$')
+
+
+def _is_gitlink_pointer_chunk(chunk: str) -> bool:
+    """是否为父仓库的 gitlink 指针噪声块（Subproject commit 两行）。
+
+    这类块没有文件内容；子仓库真实改动由 Executor 的指针摘要提供，
+    留在 prompt 里只会让模型把子仓库目录名当成一个「改动文件」。
+    只认「同一路径 + 改动行恰好是两条 Subproject commit」的标准形态，
+    避免误伤正文里恰好提到 Subproject 的真实小改动。
+    """
+    lines = [ln for ln in chunk.splitlines() if ln.strip()]
+    if not lines or len(lines) > 10:
+        return False
+    m = re.match(r'diff --git a/(\S+) b/(\S+)\s*$', lines[0])
+    if not (m and m.group(1) == m.group(2)):
+        return False
+    changed = [ln for ln in lines[1:]
+               if ln[0] in "+-" and not ln.startswith(("+++", "---"))]
+    return (len(changed) == 2
+            and all("Subproject commit" in ln for ln in changed))
+
+
 def _commit_diff_brief(diff_text: str, total_budget: int = 48000,
                        min_per_file: int = 400) -> str:
-    """把整段 git diff 整理为「改动文件全清单 + 按文件预算截断的 diff」。
+    """把工作区改动整理为「改动文件全清单 + 按预算截断的逐文件 diff」。
 
-    原实现把 diff 整体截断到前 12000 字符：大改动（几十上百个文件）时排在
-    后面的文件模型完全看不到，生成的说明覆盖不全。这里按 diff 的文件分界
-    （diff --git 行）拆块，先给完整文件清单，再按剩余预算均匀分配每文件
-    截断长度（下限 min_per_file），确保大改动也全覆盖。
+    输入既可能是纯 git diff（单仓库），也可能是 Executor._workspace_diff 的
+    多仓库拼接：主仓库 + `### nested repo: <rel>` 段落（status / 未跟踪文件
+    预览 / 子仓库提交摘要 / 逐文件 diff）。多仓库时必须保留段落归属与仓库
+    前缀，否则模型看到的只是同名相对路径加两行 Subproject commit，容易整段
+    漏掉某个仓库（如后端）的改动。
+    组织方式：先给带仓库前缀的完整文件清单（含未跟踪新文件与子仓库已提交
+    的文件），再按剩余预算均匀分配每文件截断长度（下限 min_per_file）。
     """
     diff = (diff_text or "").strip()
     if not diff:
         return ""
-    # 按 diff --git 行拆文件块（git diff 的标准分界）
-    parts = re.split(r'(?m)^(?=diff --git )', diff)
-    header = parts[0] if parts and not parts[0].startswith("diff --git ") else ""
-    chunks = [p for p in parts if p.startswith("diff --git ")]
-    if len(chunks) <= 1:
-        # 单文件或非标准格式：整体截断即可
+
+    # 1) 按嵌套仓库标记分节；标记前的部分属于主仓库（或纯单仓库 diff）
+    sections: list[tuple[str, str]] = []
+    label, lines = "", []
+    for line in diff.splitlines(keepends=True):
+        m = _NESTED_REPO_RE.match(line.strip())
+        if m:
+            sections.append((label, "".join(lines)))
+            label, lines = m.group(1).strip(), []
+        else:
+            lines.append(line)
+    sections.append((label, "".join(lines)))
+
+    # 2) 每节拆成前导信息（status / 未跟踪预览 / 指针摘要）与逐文件 diff
+    units: list[tuple[str, str]] = []
+    listing: list[str] = []
+
+    def add_listed(path: str, repo_label: str) -> None:
+        entry = f"{repo_label}/{path}" if repo_label else path
+        if entry and entry not in listing:
+            listing.append(entry)
+
+    for repo_label, body in sections:
+        body = body.strip()
+        if not body:
+            continue
+        parts = re.split(r'(?m)^(?=diff --git )', body)
+        preamble = "".join(p for p in parts if not p.startswith("diff --git "))
+        chunks = [p for p in parts if p.startswith("diff --git ")]
+        if preamble.strip():
+            units.append((f"{repo_label}：改动状态" if repo_label else "改动状态",
+                          preamble.strip()))
+            for ln in preamble.splitlines():
+                s = ln.strip()
+                if s.startswith("?? "):
+                    add_listed(s[3:].strip().rstrip("/"), repo_label)
+                m = _NUMSTAT_RE.match(ln)
+                if m:
+                    add_listed(m.group(3).strip(), repo_label)
+        for c in chunks:
+            if _is_gitlink_pointer_chunk(c):
+                continue  # 指针噪声：真实信息在指针摘要里
+            first = c.splitlines()[0]
+            m = re.match(r'diff --git a/(.+?) b/(.+)', first)
+            name = m.group(2) if m else "(未知文件)"
+            add_listed(name, repo_label)
+            units.append((f"{repo_label}/{name}" if repo_label else name,
+                          c.rstrip()))
+
+    if not units:
+        # 只剩指针噪声等不可解析内容：保持整体截断的兜底语义
         if len(diff) <= total_budget:
             return diff
         return diff[:total_budget] + "\n…（diff 已截断）"
+    if not listing:
+        # 非标准格式（如纯文本证据）：整体截断即可
+        text = "\n\n".join(u[1] for u in units)
+        if len(text) <= total_budget:
+            return text
+        return text[:total_budget] + "\n…（diff 已截断）"
 
-    # 文件清单（从每块的 diff --git a/... b/... 行提取路径）
-    names: list[str] = []
-    for c in chunks:
-        m = re.match(r'diff --git a/(.+?) b/(.+)', c.splitlines()[0])
-        if m:
-            names.append(m.group(2))
-
-    # 均匀分配预算：总预算扣除清单后按块均摊，每块保底 min_per_file
-    listing = ("Changed files ({}):\n" + "\n".join(f"- {n}" for n in names)
-               + "\n\nPer-file diffs:\n").format(len(names))
-    budget = max(total_budget - len(listing), min_per_file * len(chunks))
-    per = max(budget // len(chunks), min_per_file)
-
-    out = [listing]
+    # 3) 文件清单 + 预算分配：总预算扣除清单后按块均摊，每块保底 min_per_file
+    if len(listing) > 300:
+        listing_text = ("Changed files ({}):\n".format(len(listing))
+                        + "\n".join(f"- {n}" for n in listing[:300])
+                        + f"\n…（其余 {len(listing) - 300} 个文件省略）")
+    else:
+        listing_text = ("Changed files ({}):\n".format(len(listing))
+                        + "\n".join(f"- {n}" for n in listing))
+    out = [listing_text, "", "Per-file diffs:"]
+    available = max(total_budget - len(listing_text), min_per_file)
+    per = max(available // len(units), min_per_file)
     used = 0
-    for c in chunks:
-        seg = c if len(c) <= per else c[:per] + "\n…（该文件 diff 已截断）"
-        out.append(seg)
-        used += len(seg)
+    shown = 0
+    for title, text in units:
+        block = f"\n### {title}\n{text}"
+        if len(block) > per:
+            block = block[:per] + "\n…（该文件 diff 已截断）"
+        out.append(block)
+        used += len(block)
+        shown += 1
         if used >= total_budget:
-            out.append(f"\n…（剩余 {len(chunks)} 个文件的 diff 因篇幅截断，"
-                       "以文件清单为准）")
             break
+    if shown < len(units):
+        out.append(f"\n…（剩余 {len(units) - shown} 个文件/段落因篇幅截断，"
+                   "以文件清单为准）")
     return "\n".join(out)[:total_budget + 2000]
 
 
@@ -227,6 +310,7 @@ def generate_commit_message(provider: str, base_url: str, api_key: str,
         # 生成不是短连接探活：保留长超时和 <=0 不超时的配置语义。
         timeout_seconds=int(timeout_seconds),
     ))
+    client.apply_runtime_timeout = False
     prompt = (
         "You are a commit-message generator. Based on the git diff below, "
         "write ONE conventional-commit message in Chinese.\n"
@@ -236,6 +320,8 @@ def generate_commit_message(provider: str, base_url: str, api_key: str,
         "Then an empty line, then 2-6 bullet lines ('- ') summarizing the key "
         "changes grouped by module/file (merge trivial ones; skip noise).\n"
         "Cover ALL changed files listed below, not just the first few; "
+        "files from nested Git repositories are prefixed with their repository "
+        "path (e.g. backend/src/...), so cover every repository's changes too; "
         "do NOT invent changes that are not in the diff.\n\n"
         "Changed files and diffs:\n```\n" + body + "\n```\n\n"
         "Reply with the commit message text ONLY (no quotes, no explanation, "
@@ -524,6 +610,19 @@ _RETRY_HINT_HEADERS = (
 _RETRY_HINT_CAP_SECONDS = 120.0
 _DURATION_RE = re.compile(r"([\d.]+)\s*(ms|s|m|h)", re.IGNORECASE)
 
+# 「不超时」客户端的运行期安全上限：全局 timeout 改为正数后即时生效，
+# 避免已在执行的任务继续以 timeout=None 无限挂起（配置保存后下一次请求即生效）。
+_RUNTIME_UNLIMITED_TIMEOUT: int | None = None
+
+
+def configure_runtime_timeout(seconds: int) -> None:
+    global _RUNTIME_UNLIMITED_TIMEOUT
+    try:
+        value = int(seconds)
+    except (TypeError, ValueError):
+        value = -1
+    _RUNTIME_UNLIMITED_TIMEOUT = value if value > 0 else None
+
 
 def _parse_wait_value(raw: str) -> float | None:
     """解析一个等待时长值：纯秒数 / HTTP 日期 / 1s·100ms·6m0s 时长串。"""
@@ -572,14 +671,8 @@ def _parse_server_delay(resp) -> float | None:
 # 连续 N 轮未调用任何工具（只输出纯文本）视为卡住，升级强制收尾；
 # 否则「提醒」会无限循环（轮数不限的任务永不结束）
 _NO_TOOL_FORCE_TURNS = 3
-# 完全相同参数的同一工具调用第 N 次起在结果里附警告（模型打转止损，
-# 实测会 100+ 轮重读同一批文件）；计数仅存内存，任务结束即弃
-_REPEAT_CALL_WARN = 3
-# 轮询类调试工具豁免打转警告（等待条件/拉取新日志/查看快照天然会以相同参数调用）
-_POLLING_EXEMPT_TOOLS = frozenset({
-    "browser_snapshot", "browser_wait", "browser_console",
-    "browser_network", "dev_server_logs",
-})
+# 重复调用/重复观测/无新信息/复读的分层熔断见 loop_guard.py：
+# 只读工具仍由本文件的只读熔断负责，轮询工具豁免重复检测。
 
 
 class AgentResponse:
@@ -670,9 +763,22 @@ class LLMClient:
         # 执行、主线程 0.2s 轮询它——不超时（timeout_seconds=-1）时挂起的
         # 请求也能被看板「强制停止」秒级打断
         self._stop_event: object | None = None
-        # 瞬时故障重试参数（测试可覆盖以退避归零加速）
-        self.retry_attempts = _LLM_MAX_ATTEMPTS
+        # 瞬时故障重试参数（测试可覆盖以退避归零加速）；模型页可配置
+        # retry_count（重试次数，不含首次）与 retry_cooldown_seconds（最短冷却）
+        try:
+            retry_count = int(getattr(self.cfg, "retry_count", _LLM_MAX_ATTEMPTS - 1))
+        except (TypeError, ValueError):
+            retry_count = _LLM_MAX_ATTEMPTS - 1
+        self.retry_attempts = max(1, min(20, retry_count + 1))
+        try:
+            self.retry_cooldown = max(0, min(3600, int(
+                getattr(self.cfg, "retry_cooldown_seconds", 0) or 0)))
+        except (TypeError, ValueError):
+            self.retry_cooldown = 0
         self.retry_backoff: tuple[float, ...] = _LLM_RETRY_BACKOFF
+        # 是否接受全局「不超时安全上限」覆盖：长任务客户端默认接受；
+        # 一次性生成（commit message 等）显式关闭，保留 -1 = 永不超时语义。
+        self.apply_runtime_timeout = True
         # 数据脱敏会话（任务级）：出站 payload 掩除敏感信息，模型写回占位符
         # 时还原原文；映射仅存内存，任务循环结束即清除（masking.configure
         # 关闭总开关时 mask_payload 内部零开销透传）
@@ -846,7 +952,6 @@ class LLMClient:
         # 长任务的 QA 全流程 E2E 合理需要数百轮，硬墙会误杀正常推进。
         unlimited = max_turns is None or max_turns <= 0
         no_tool_turns = 0        # 连续未调用工具的轮数（连续过多升级强制收尾）
-        repeat_calls: Counter[tuple[str, str]] = Counter()  # (工具, 参数) → 次数
         file_read_counts: Counter[str] = Counter()         # path -> 累计读取次数（防死循环）
         consecutive_read_turns = 0                         # 连续只读/扫描未产生文件改动的次数
         read_warning_sent = False                          # 本轮连续只读是否已发过警告
@@ -854,6 +959,10 @@ class LLMClient:
         read_guard_tripped = False                         # 只读预算耗尽后进入「落盘检查点」
         read_guard_violations = 0                          # 检查点内仍尝试只读的次数
         read_guard_notice_pending = False                  # 需要在本轮工具结果后追加检查点提示
+        # 分层死循环护栏：相同参数/相同结果/滑动窗口/无新信息/复读。
+        # 关键：用「原始工具结果」做指纹——护栏警告在指纹计算之后才追加，
+        # 避免旧实现里「第 N 次」警告让相同结果永远不相等的问题。
+        loop_guard = LoopGuard()
         # 落盘检查点内仍继续只读/扫描的容忍次数：超过后强制收尾，防止
         # 模型对「禁止读取」指令完全无视导致新一轮无限扫描。
         _READ_GUARD_MAX_VIOLATIONS = 5
@@ -905,6 +1014,9 @@ class LLMClient:
                        reasoning=_clip_thinking(reasoning),
                        tool_calls=[{"name": n, "args": (a or "")[:300]}
                                    for _, n, a in tool_calls])
+            loop_guard.begin_turn()
+            turn_progressed = False
+            processed_call_ids: set[str] = set()
 
             if not tool_calls:
                 # 模型直接输出文字而非调用工具：提醒其走 finish 协议；
@@ -939,6 +1051,7 @@ class LLMClient:
                 if ctx.stop_event is not None and ctx.stop_event.is_set():
                     raise TaskStopped()
                 call_id, name, args_json = call
+                processed_call_ids.add(call_id)
                 self.dispatched_tools.append(name)
                 log.info("工具调用 [%d] %s %s", turn, name,
                          (args_json or "")[:120].replace("\n", " "))
@@ -1054,6 +1167,22 @@ class LLMClient:
                         except Exception:  # noqa: BLE001 — 台账旁路
                             pass
 
+                    # 分层死循环护栏：用原始结果做指纹（在追加任何护栏/
+                    # 只读提醒文案之前），相同参数/相同结果/窗口重复/
+                    # 无新信息/复读由 LoopGuard 统一判定。警告只发一次，
+                    # 不污染结果指纹。
+                    guard_verdict = loop_guard.observe_tool(
+                        name, args_json, strip_leading_notices(result),
+                        ok=tool_ok)
+                    if guard_verdict.message:
+                        result += "\n\n" + guard_verdict.message
+                        log.warning("循环护栏 [%d] %s：%s", turn, name,
+                                    guard_verdict.message.splitlines()[0][:160])
+                    if guard_verdict.should_stop:
+                        forced_reason = guard_verdict.stop_reason
+                    if tool_ok and name in PROGRESS_TOOLS:
+                        turn_progressed = True
+
                     read_warn_at, _read_break_at = _read_thresholds()
                     if produces_code and consecutive_read_turns >= read_warn_at \
                             and not read_warning_sent:
@@ -1065,18 +1194,10 @@ class LLMClient:
                             "不要继续扫描；如果任务过大，请调用 create_tasks 拆分后收尾，"
                             "或调用 finish（action=blocked）说明剩余工作。")
 
-                    # 完全相同参数的重复调用检测：给打转的模型一个止损信号
-                    repeat_calls[(name, args_json or "")] += 1
-                    repeats = repeat_calls[(name, args_json or "")]
-                    if name not in _POLLING_EXEMPT_TOOLS and repeats >= _REPEAT_CALL_WARN:
-                        if repeats == _REPEAT_CALL_WARN:
-                            log.warning("工具调用 [%d] %s 已 %d 次以完全相同的参数重复执行", turn, name, repeats)
-                        result += (
-                            f"\n\n⚠️ 提醒：这是第 {repeats} 次以完全相同的参数调用 {name}，"
-                            "重复执行不会产生新信息。请基于已有结果推进（写入/修改/下一步操作）；"
-                            "若已无法推进，请调用 finish（action=blocked）说明原因。"
-                        )
-                    log.debug("工具结果 [%d] %s：%s", turn, name, result[:200].replace("\n", " "))
+                    # 日志预览剥掉固定安全声明（模型收到的原文不变），
+                    # 否则 200 字符预览被声明占满、看不到真正结果
+                    log.debug("工具结果 [%d] %s：%s", turn, name,
+                              strip_leading_notices(result)[:200].replace("\n", " "))
                     self.messages.append(self._tool_result(call_id, result))
                     self._emit("tool_result", name=name, ok=not result.startswith("错误"),
                                result=_clip_thinking(result))
@@ -1098,6 +1219,31 @@ class LLMClient:
                             f"检查点内仍继续读取 {read_guard_violations} 次，"
                             "强制熔断收尾")
                         break
+                if forced_reason:
+                    # 循环护栏已判定熔断：不再执行本轮剩余工具调用
+                    break
+
+            # 循环护栏可能在多工具轮中途 break：给未执行的 tool_call 补一条
+            # 结果，保证 assistant(tool_calls) / tool 消息严格配对，否则收尾轮
+            # 请求会因协议不完整被厂商 400 拒绝。
+            if forced_reason:
+                for pending_id, _pn, _pa in tool_calls:
+                    if pending_id not in processed_call_ids:
+                        self.messages.append(self._tool_result(
+                            pending_id,
+                            "错误：循环护栏判定本轮在打转，剩余工具调用未执行。"))
+
+            # 轮次级护栏：无新信息计数 + 正文复读检测。整轮工具处理完再判，
+            # 避免把「一轮内多次调用」误当成多轮打转。
+            if not forced_reason:
+                turn_verdict = loop_guard.end_turn(
+                    assistant_msg.get("content") or "", turn_progressed)
+                if turn_verdict.message:
+                    self.messages.append(self._user(turn_verdict.message))
+                    log.warning("循环护栏 [%d] 轮级：%s", turn,
+                                turn_verdict.message.splitlines()[0][:160])
+                if turn_verdict.should_stop:
+                    forced_reason = turn_verdict.stop_reason
 
             # 检查点提示放在本轮全部工具结果之后，避免插在 assistant/tool
             # 消息中间破坏协议顺序。
@@ -1457,15 +1603,31 @@ class LLMClient:
     # ---- HTTP ----
 
     def _request_timeout(self):
-        """httpx 超时值：timeout_seconds <= 0（约定 -1）= 不超时，无限等待响应。"""
-        return None if self.cfg.timeout_seconds <= 0 else self.cfg.timeout_seconds
+        """httpx 超时值：timeout_seconds <= 0（约定 -1）= 不超时，无限等待响应。
+
+        运行期安全上限：看板把全局超时从 -1 改为正数后，已在执行、配置快照仍是
+        -1 的 LLMClient 也会用新值作为下一次请求的上限（否则要等任务重跑才生效）。
+        """
+        ts = int(self.cfg.timeout_seconds)
+        if ts <= 0:
+            if self.apply_runtime_timeout:
+                return _RUNTIME_UNLIMITED_TIMEOUT
+            return None
+        return ts
 
     def _timeout_error(self, e: Exception, attempts: int = 1) -> LLMTimeoutError:
         # 可行动指引：思考型模型 + 长上下文时单轮 300s 常不够，用户需要
         # 知道去哪儿调、任务怎么恢复，而不是只看到一个裸的 timed out
         retried = f"（含自动重试共 {attempts} 次尝试）" if attempts > 1 else ""
+        ts = int(self.cfg.timeout_seconds)
+        if ts <= 0 and _RUNTIME_UNLIMITED_TIMEOUT:
+            detail = f"{_RUNTIME_UNLIMITED_TIMEOUT} 秒内未返回（不超时模式的运行期安全上限）"
+        elif ts > 0:
+            detail = f"{ts} 秒内未返回"
+        else:
+            detail = "连接或读取等待超时"
         return LLMTimeoutError(
-            f"请求大模型超时：{self.cfg.timeout_seconds} 秒内未返回。{retried}"
+            f"请求大模型超时：{detail}。{retried}"
             "思考型模型/长上下文单轮生成常需更久，可在看板设置页「大模型接入」"
             "把「超时秒数」调大（如 600~900；-1 = 不超时，挂起时靠「强制停止」"
             "打断）后重试；本任务会被标为 blocked，重置为待办即可按原优先级重跑"
@@ -1567,6 +1729,9 @@ class LLMClient:
             if server_delay is not None:
                 # 厂商给了窗口就按它来（至少不早于本地退避），避免白撞
                 delay = max(delay, server_delay)
+            if self.retry_cooldown:
+                # 模型页配置的最短冷却：等待窗口不小于它（0 = 仅用内置退避）
+                delay = max(delay, float(self.retry_cooldown))
             if link_failure:
                 # 本机链路阵发故障（网关 RST 风暴）：全池随退避窗口一起静默，
                 # 别让同池其他 Agent 在风暴期满速撞墙放大失败率
@@ -1608,12 +1773,22 @@ class LLMClient:
 
         t = threading.Thread(target=worker, daemon=True, name="llm-request")
         t.start()
+        started = time.monotonic()
+        last_warn = 0.0
         while True:
             if stop.is_set():
                 raise TaskStopped()
             t.join(0.2)
             if not t.is_alive():
                 break
+            # 长等待可见性：timeout=-1 时请求可能无限挂起，定期告警提示人工介入
+            waited = time.monotonic() - started
+            if waited - last_warn >= 300:
+                log.warning(
+                    "LLM 请求已等待 %.0f 秒仍无响应（model=%s timeout=%s）；"
+                    "可在看板对任务点「强制停止」中止",
+                    waited, self.cfg.model, timeout)
+                last_warn = waited
         if "err" in out:
             # 原样抛回主线程：超时/传输错误的「重试 + 文案」统一收敛在 _post
             raise out["err"]
@@ -1627,6 +1802,7 @@ __all__ = [
     "test_connection",
     "list_models",
     "LLMError",
+    "configure_runtime_timeout",
     "AgentResponse",
     "finish_response",
     "LLMClient",

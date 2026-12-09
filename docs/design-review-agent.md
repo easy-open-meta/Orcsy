@@ -251,6 +251,7 @@ def review_task(project, task, result: TaskResult, work_root: Path,
 - **error**（审查调用大模型失败/超时/协议解析失败）：**不合并**；分支提交保留；`review_pending` 保持；状态回写审查失败说明；下轮「补审」扫描只重跑审查（不重跑任务、不重复消耗执行 token）；连续 error 达生效返工上限 → `status=blocked`（人工重新入队会整任务重跑，可接受）。
 - **skipped**（默认未配置 / 项目关闭 / 运行时守卫冲突）：直接走原合并路径（`_commit_and_merge`），归档时在结果节追加一行 `- 审查：未执行（原因）`；默认未配置态为中性标注，看板不告警。
 - **补审扫描**（`scan_and_work` 新增步骤）：`tasks/*.md` 中 `review_pending=true` 的文件 → 只执行审查门（复用 `review_task` + verdict 处理），不重跑 Agent。覆盖两类场景：审查 error 待重试、进程在「WIP 提交后、审查结论前」被强杀的残留。
+- **补审审查根跟随实际执行模式**（2026-12-08 修正）：只有真正走过 worktree 隔离并产出代码的任务才用 `.worktree-arranger/<task>`；含嵌套仓库（gitlink）回退主工作区、或未开启隔离的任务直接用 `project.path`。历史缺陷：补审固定拿 `.worktree-arranger` 当审查根，gitlink 项目上该目录从未创建，工具全部报「目录不存在」，模型逐路径空转 20+ 轮后被误判为审查不通过。配套两道止损：① `review_task` 在根不存在时直接返回 `verdict=error`（不启动模型循环，保持待审）；② 审查提示词要求环境故障时最多再试 2 个路径，确认后 `finish(action="cannot_do")`，映射为 error 而不是 fail——环境故障只按 error 重试，不触发返工判定。
 - **`recover_interrupted_tasks` 调整**（`agent.py:33`）：启动恢复跳过 `review_pending=true` 的任务（交给补审），仅重置普通 `in_progress` 残留——避免把已完成待审的任务整轮重跑。
 - `blocked`/`cannot_do`/`cancelled` 的 Agent 自报结果不进审查门（本就不合并不归档，worktree 清理照旧）。
 

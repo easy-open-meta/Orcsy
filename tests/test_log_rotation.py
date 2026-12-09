@@ -217,6 +217,29 @@ def check_web_roundtrip(tmp: Path) -> None:
     print("7. Web 层：max_total_mb 校验/落盘/回显，0 = 不限制、负数拒绝 ✅")
 
 
+def check_hot_swap(tmp: Path) -> None:
+    """日志文件路径热切换：保存设置后立即写新文件，旧句柄关闭。"""
+    import logging
+    tmp.mkdir(parents=True, exist_ok=True)
+    a, b = tmp / "a.log", tmp / "b.log"
+    ls.setup_logging("INFO", str(a))
+    log = ls.get_logger("hot-swap")
+    log.info("before-switch")
+    note = ls.reconfigure_log_file(str(b))
+    assert note and b.is_file(), note
+    log.info("after-switch")
+    for h in logging.getLogger("orcsy").handlers:
+        h.flush()
+    assert "after-switch" in b.read_text(encoding="utf-8")
+    assert "after-switch" not in a.read_text(encoding="utf-8")
+    # 同路径再切 = no-op（不重复挂 handler）
+    assert ls.reconfigure_log_file(str(b)) == ""
+    files = [h for h in logging.getLogger("orcsy").handlers
+             if isinstance(h, logging.FileHandler)]
+    assert len(files) == 1, files
+    print("8. 日志文件路径保存后热切换：立即写新文件、旧句柄关闭 ✅")
+
+
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="orcsy-logrotate-"))
     try:
@@ -227,10 +250,18 @@ def main() -> int:
         check_size_partial(tmp / "c5")
         check_size_full_and_off(tmp / "c6")
         check_web_roundtrip(tmp / "c7")
+        check_hot_swap(tmp / "c8")
         print("\n日志归档清理自检全部通过 ✅")
         return 0
     finally:
-        ls.get_logger("rotate-test").handlers.clear()
+        import logging
+        root = logging.getLogger("orcsy")
+        for h in list(root.handlers):
+            root.removeHandler(h)
+            try:
+                h.close()
+            except Exception:
+                pass
         shutil.rmtree(tmp, ignore_errors=True)
 
 

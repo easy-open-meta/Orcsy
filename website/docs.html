@@ -283,7 +283,7 @@ journalctl -u orcsy -f              <span class="c"># 跟踪日志（文件日�
       </table>
 
       <h3 id="doc-task">任务文件</h3>
-      <p>每个任务一个 Markdown 文件，放在项目的 <code>tasks/</code> 目录，文件名即任务 ID。YAML frontmatter 写元信息，正文写需求 / 现象 / 验收标准：</p>
+      <p>每个任务一个 Markdown 文件，放在项目的 <code>tasks/</code> 目录，文件名即任务 ID。任务可以手写，也可以在项目设置里绑定远程仓库，把 GitHub / Gitee / GitLab / Gitea 上的 open Issue 一键或定时导入（导入后同样落成这里的 Markdown 文件，可继续编辑）。YAML frontmatter 写元信息，正文写需求 / 现象 / 验收标准：</p>
       <pre class="code">---
 title: 修复登录页在 125% 缩放下的布局错位
 priority: P1            <span class="c"># P0~P4，数字越小越优先</span>

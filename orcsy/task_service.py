@@ -37,12 +37,15 @@ from .task_model import (
     _next_requeue_seq,
     _set_frontmatter_field,
     append_body_section,
+    append_progress,
     archive_task_file,
     detect_dependency_cycle,
     parse_task_file,
     priority_rank,
     read_dependency_overview,
     set_task_file_approval_granted,
+    set_task_file_block_notes,
+    set_task_file_block_reason,
     set_task_file_order,
     set_task_file_status,
 )
@@ -422,6 +425,19 @@ def set_task_status(agents: dict, data: dict) -> dict:
         raise ValueError("awaiting_approval 只能经审批接口（/api/task/approval/request）进入")
     if status not in VALID_STATUS:
         raise ValueError(f"状态不合法：{status}")
+    # 执行中的任务不允许直接改状态：状态一改，看板就失去「强制停止」入口，
+    # 而挂起的 LLM 请求（尤其 timeout=-1）会继续占住整轮扫描。
+    if status != "in_progress":
+        try:
+            from .task_control import get_task_controls
+            if get_task_controls().event(project, task_id) is not None:
+                raise ValueError(
+                    "任务正在执行，无法直接修改状态；请先在项目卡片点「强制停止」，"
+                    "等执行结束后再改状态")
+        except ValueError:
+            raise
+        except Exception:  # noqa: BLE001 — 看门狗/注册表异常不阻断状态服务
+            pass
     agent = agents.get(project)
     if agent is None:
         raise ValueError(f"未知项目：{project}")
@@ -501,7 +517,8 @@ def delete_task(agents: dict, data: dict) -> dict:
 def delete_tasks_batch(agents: dict, data: dict) -> dict:
     """批量删除任务：{project, ids: [...]}。单条缺失不阻断，返回删除/失败明细。"""
     project = str(data.get("project", "")).strip()
-    if not agents.get(project):
+    agent = agents.get(project)
+    if agent is None:
         raise ValueError(f"项目不存在：{project}")
     ids = data.get("ids")
     if not isinstance(ids, list) or not ids:
@@ -594,6 +611,44 @@ def get_task(agents: dict, params: dict) -> dict:
             "version_token": task_version_token(path, t.status)}
 
 
+def requeue_qa_blocked_tasks(project: object, new_cap: int) -> list[str]:
+    """QA 回归上限调高后，把因轮次超限受阻的任务自动重新入队。
+
+    只处理 ``status=blocked`` 且 ``qa_round < new_cap`` 的任务；历史任务
+    （旧版本未写 block_reason）按 block_notes/结果节里的固定文案兼容识别。
+    返回被重新入队的任务 ID 列表；任何单个文件异常都跳过，不影响其它任务。
+    """
+    tasks_dir = Path(getattr(project, "path")) / str(
+        getattr(project, "tasks_dir", "tasks") or "tasks")
+    if not tasks_dir.is_dir():
+        return []
+    unlimited = int(new_cap) < 0
+    cap_label = "不设上限" if unlimited else str(new_cap)
+    requeued: list[str] = []
+    for path in sorted(tasks_dir.glob("*.md")):
+        try:
+            task = parse_task_file(path)
+            if task.error or task.status != "blocked":
+                continue
+            if not unlimited and int(getattr(task, "qa_round", 0) or 0) >= int(new_cap):
+                continue
+            marker = f"{task.block_notes}\n{task.description[-2000:]}"
+            if (task.block_reason != "qa_rounds_exceeded"
+                    and "QA 联调回归已达上限" not in marker):
+                continue
+            set_task_file_status(path, "open")
+            set_task_file_block_reason(path, "")
+            set_task_file_block_notes(path, "")
+            append_progress(
+                path,
+                f"⬆ QA 回归上限调整为 {cap_label}，已自动重新入队"
+                f"（原第 {task.qa_round} 轮超限受阻）")
+            requeued.append(task.id)
+        except Exception:  # noqa: BLE001 — 单个任务异常不阻断其余任务
+            log.warning("自动重新入队 QA 受阻任务失败：%s", path, exc_info=True)
+    return requeued
+
+
 __all__ = [
     "FRONTMATTER_RE",
     "VALID_STATUS",
@@ -606,6 +661,7 @@ __all__ = [
     "get_task",
     "next_task_order",
     "reorder_tasks",
+    "requeue_qa_blocked_tasks",
     "set_task_status",
     "task_path",
     "task_version_token",

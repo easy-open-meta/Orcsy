@@ -39,6 +39,8 @@ llm:
   enable_thinking: false     # 请求侧开启模型思考（anthropic 必须；多数兼容服务默认返回）
   timeout_seconds: 300       # 单次模型请求超时（秒）；-1 = 不超时（挂起时看板「强制停止」
                              # 可打断）；思考型模型/长任务建议 600~900 或 -1
+  retry_count: 5             # 厂商故障（429/5xx/超时/网络）原地重试次数（不含首次；0 = 不重试）
+  retry_cooldown_seconds: 0  # 每次重试前至少等待秒数；0 = 内置指数退避（2/4/8/15/30s）
   tool_protocol: native      # 工具调用协议：native=原生 function calling；text=文本
                              # 协议兜底（服务端工具解析器与推理输出互斥的中转用）
   extra_body: {}             # 扩展请求体（OpenAI 兼容）：逐键合并进 chat/completions；
@@ -220,6 +222,42 @@ task_comments:                 # 任务评论区：评论里 @成员 触发只�
 notify:
   sound: true                  # 任务结束提示音：完成/受阻时播程序内置提示音（cancelled 不提醒）
   system: true                 # 系统通知：完成/受阻时弹托盘气泡（看板没开也能收到；--no-tray 启动则无渠道）
+
+alerts:                        # 外部告警（邮件 / Webhook）：任务完成/受阻/审查退回/待审批/
+  enabled: false               #   熔断/预算暂停时推送给提前设定的人；默认关闭，配置后开启。
+  scan_seconds: 30             # 状态事件扫描周期（10~300 秒）
+  max_per_minute: 30           # 全局限流：所有通道合计每分钟最多发送条数
+  email:
+    enabled: false
+    smtp_host: ""              # SMTP 服务器，如 smtp.example.com
+    smtp_port: 465
+    security: ssl              # ssl | starttls | none
+    username: ""
+    # password: ""             # 建议不写明文：看板保存时自动存 SecretStore，只留 password_ref
+    password_ref: ""
+    from: ""                   # 留空 = username
+    to: []                     # 收件人列表，如 ["ops@example.com"]
+    subject_prefix: "[Orcsy]"
+    verify_tls: true
+    timeout_seconds: 15
+  webhook:
+    enabled: false
+    url: ""                    # 如 https://hooks.example.com/orcsy（本机回环允许）
+    # secret: ""               # 可选 HMAC 签名密钥；建议看板保存走 SecretStore
+    secret_ref: ""
+    verify_tls: true
+    timeout_seconds: 10
+    headers: {}
+  # 规则可按事件覆盖：enabled/channels/cooldown_seconds/
+  # repeat_interval_seconds/max_repeats/projects/priorities
+  rules:
+    task_done: {enabled: true, channels: [email, webhook]}
+    task_blocked: {enabled: true, channels: [email, webhook], cooldown_seconds: 300}
+    review_rejected: {enabled: true, channels: [email, webhook], cooldown_seconds: 600}
+    review_pending: {enabled: false, channels: [email]}
+    approval_pending: {enabled: true, channels: [email, webhook], repeat_interval_seconds: 1800, max_repeats: 6}
+    project_paused: {enabled: true, channels: [email, webhook], repeat_interval_seconds: 3600, max_repeats: 6}
+    budget_paused: {enabled: false, channels: [email]}
 
 masking:
   enabled: true                # 数据脱敏：密码/密钥等敏感信息发送模型厂商前在本地掩除
@@ -455,7 +493,7 @@ projects: []
 #    #   enabled: true                 #   开启小组模式（强制开启按任务 Worktree 沙盒隔离）
 #    #   execution_mode: parallel_worktree # 并发策略：parallel_worktree（安全并发）/ sequential（串行）
 #    #   chain_within_cycle: true      #   同周期内依赖解锁后是否链式推进下游任务（默认开）
-#    #   max_qa_rounds: 3              #   QA 发现 Bug 后的最大回归测试轮数（熔断防死循环）
+#    #   max_qa_rounds: 3              #   QA 发现 Bug 后的最大回归测试轮数（-1 = 不设上限）
 #    #   fallback_role: backend        #   无 PM 时的未指派任务兜底认领角色
 #    #   members:                      #   小组成员列表：
 #    #     - id: pm
@@ -1055,6 +1093,10 @@ def cmd_web(args: argparse.Namespace) -> int:
     scheduler.run_issues_forever_background()
     # 定时备份：独立线程，30 秒轮询一次到期判断
     scheduler.run_backup_schedule_forever()
+    # 外部告警扫描（待审批/熔断/预算）：独立线程，按 alerts.scan_seconds 周期
+    scheduler.run_alerts_forever_background()
+    # 任务看门狗：状态已被改走/文件已删但执行线程仍在挂起时，主动停止
+    scheduler.run_watchdog_forever_background()
 
     if config.web.open_browser and not args.no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
@@ -1369,7 +1411,7 @@ def main(argv: list[str] | None = None) -> int:
         argv = ["web", *argv]
     parser = argparse.ArgumentParser(
         prog="orcsy",
-        description="Orcsy — Agent 任务编排系统：定时扫描各项目任务列表，由大模型 Agent 按优先级完成功能开发与 bug 修复。",
+        description="Orcsy — Agent 任务编排系统：定时扫描各项目任务列表（手写 Markdown 或远程 Issues 导入），由大模型 Agent 按优先级完成功能开发与 bug 修复。",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command")

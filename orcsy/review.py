@@ -162,6 +162,14 @@ def review_task(project: ProjectConfig, task: Task, work_root: Path,
     log = get_logger(f"review.{project.name}")
     started = time.monotonic()
     result = ReviewResult(verdict=VERDICT_ERROR, model=review_llm.model)
+    # 审查根是唯一事实来源：不存在时直接返回 error，不进模型循环。否则模型
+    # 会逐个目录换路径试探（工具全部报「目录不存在」），把环境故障误读成
+    # 代码问题，几十轮后给出「不通过」。
+    work_root = Path(work_root)
+    if not work_root.is_dir():
+        result.error = f"审查工作区不存在：{work_root}（审查未执行，修复后自动补审）"
+        log.warning("任务 %s 审查跳过：工作区不存在（%s）", task.id, work_root)
+        return result
     ctx = None
     controls = get_task_controls()
     stop_event = controls.begin(project.name, task.id)
@@ -231,8 +239,15 @@ def review_task(project: ProjectConfig, task: Task, work_root: Path,
             result.verdict = VERDICT_PASS
         elif resp.action == "blocked":
             result.verdict = VERDICT_FAIL
+        elif resp.action == "cannot_do":
+            # 审查 Agent 明确报告环境不可用（工作区读不到等）：按 error 保持
+            # 待审并自动补审。绝不能映射成 fail——环境故障不是代码缺陷，否则
+            # 会触发无意义的返工/受阻。
+            result.verdict = VERDICT_ERROR
+            detail = (resp.summary or resp.notes or "未说明原因").strip()
+            result.error = f"审查环境不可用（未访问到工作区）：{detail}"
         else:
-            # cannot_do/split 不是合法审查结论：按 error 处理（不合并、可重试）
+            # split/wait_retest 不是合法审查结论：按 error 处理（不合并、可重试）
             result.verdict = VERDICT_ERROR
             result.error = f"审查结论不合法：action={resp.action}"
         verify_review_issues(work_root, result.issues)

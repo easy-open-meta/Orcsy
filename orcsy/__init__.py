@@ -1,4 +1,4 @@
-"""Orcsy — Agent 任务编排系统：定时扫描各项目任务列表，由大模型 Agent 按优先级执行。"""
+"""Orcsy — Agent 任务编排系统：定时扫描各项目任务列表（手写 Markdown 或远程 Issues 导入），由大模型 Agent 按优先级执行。"""
 
 from __future__ import annotations
 

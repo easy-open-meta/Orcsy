@@ -16,7 +16,13 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.config import AppConfig, LLMConfig, ProjectConfig, SchedulerConfig
+from orcsy.config import (
+    AppConfig,
+    LLMConfig,
+    ProjectConfig,
+    ProjectTeamConfig,
+    SchedulerConfig,
+)
 from orcsy.scheduler import Scheduler
 
 
@@ -29,6 +35,12 @@ def _make_cfg(tmp: Path, model: str = "m1") -> AppConfig:
         projects=[ProjectConfig(name="p", path=proj_dir, enabled=True)],
         source_path=tmp / "config.yaml",
     )
+
+
+def _make_team_cfg(tmp: Path, cap: int, model: str = "m1") -> AppConfig:
+    cfg = _make_cfg(tmp, model)
+    cfg.projects[0].team = ProjectTeamConfig(enabled=True, max_qa_rounds=cap)
+    return cfg
 
 
 def test_reload_returns_immediately_during_running_cycle() -> None:
@@ -114,10 +126,81 @@ def test_sync_agents_if_stale_before_cycle() -> None:
     print("ok: 执行中变更配置，下一轮 run_cycle 开头自动补建并生效")
 
 
+def test_team_config_live_without_rebuild() -> None:
+    """看板改 QA 上限后，旧 Agent 的任务收尾判定立即读到新值（不等重建）。"""
+    with tempfile.TemporaryDirectory() as tmp:
+        sched = Scheduler(_make_team_cfg(Path(tmp), 3))
+        agent = sched.agents[0]
+        assert agent._max_qa_rounds() == 3
+        # 持锁调用 reload：后台重建线程会直接放弃，确保断言针对「旧 Agent」，
+        # 也避免后台线程在临时目录清理时仍在跑（Windows 会占住 state/）。
+        sched._cycle_lock.acquire()
+        try:
+            sched.reload_config(_make_team_cfg(Path(tmp), 5))
+            assert sched.config.projects[0].team.max_qa_rounds == 5
+            # 关键：不等待后台重建，旧 Agent 通过 config_provider 立即可读
+            assert agent._max_qa_rounds() == 5, agent._max_qa_rounds()
+        finally:
+            sched._cycle_lock.release()
+    print("ok: QA 上限在判定时读取当前配置（无需重启/等重建）")
+
+
+def test_rebuild_keeps_stale_when_newer_config_arrives() -> None:
+    """重建期间又保存了一次配置：不能把 stale 误清掉（否则丢更新）。"""
+    with tempfile.TemporaryDirectory() as tmp:
+        sched = Scheduler(_make_cfg(Path(tmp)))
+        import orcsy.scheduler as sched_mod
+        original = sched_mod.ProjectAgent
+
+        def racing_agent(*args, **kwargs):
+            sched._config_generation += 1  # 模拟重建过程中又保存了一次
+            return original(*args, **kwargs)
+
+        sched_mod.ProjectAgent = racing_agent
+        try:
+            sched._agents_stale = True
+            sched._cycle_lock.acquire()
+            try:
+                sched._rebuild_agents_locked()
+            finally:
+                sched._cycle_lock.release()
+            assert sched._agents_stale is True, "重建期间的新配置必须保留 stale"
+        finally:
+            sched_mod.ProjectAgent = original
+    print("ok: 重建期间的新保存不会被误判为已消费（代际保护）")
+
+
+def test_rebuild_failure_keeps_old_agents() -> None:
+    """配置重建抛异常：保留旧 Agent，run_cycle 不抛出、仍能继续调度。"""
+    with tempfile.TemporaryDirectory() as tmp:
+        sched = Scheduler(_make_cfg(Path(tmp)))
+        old_agents = list(sched.agents)
+        import orcsy.scheduler as sched_mod
+        original = sched_mod.ProjectAgent
+
+        def boom(*args, **kwargs):
+            raise RuntimeError("bad config")
+
+        sched_mod.ProjectAgent = boom
+        try:
+            sched._agents_stale = True
+            sched._sync_agents_if_stale()  # 不应抛出
+            stats = sched.run_cycle()      # 仍能跑旧 Agent
+        finally:
+            sched_mod.ProjectAgent = original
+        assert sched.agents == old_agents, "重建失败时应保留旧 Agent"
+        assert stats == {"p": 0}, stats
+        assert sched.last_reload_error, "应记录重建失败原因"
+    print("ok: 重建失败不杀调度线程（保留旧 Agent 继续运行）")
+
+
 def main() -> int:
     test_reload_returns_immediately_during_running_cycle()
     test_agents_rebuilt_when_idle()
     test_sync_agents_if_stale_before_cycle()
+    test_team_config_live_without_rebuild()
+    test_rebuild_keeps_stale_when_newer_config_arrives()
+    test_rebuild_failure_keeps_old_agents()
     print("\n保存设置不再阻塞（配置热重载异步化）全部测试通过 ✅")
     return 0
 

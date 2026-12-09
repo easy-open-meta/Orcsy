@@ -643,6 +643,58 @@ export interface EvalJobT {
   report?: EvalReportT
 }
 
+export interface AlertRuleT {
+  enabled: boolean
+  channels: string[]
+  cooldown_seconds: number
+  repeat_interval_seconds: number
+  max_repeats: number
+  projects: string[]
+  priorities: string[]
+}
+
+export interface AlertsCfgT {
+  enabled: boolean
+  scan_seconds: number
+  max_per_minute: number
+  language: string
+  email: {
+    enabled: boolean
+    smtp_host: string
+    smtp_port: number
+    security: string
+    username: string
+    from: string
+    to: string[]
+    subject_prefix: string
+    verify_tls: boolean
+    timeout_seconds: number
+    password_masked: string
+    password_configured: boolean
+  }
+  webhook: {
+    enabled: boolean
+    verify_tls: boolean
+    timeout_seconds: number
+    headers: Record<string, string>
+    url_configured: boolean
+    url_masked: string
+    secret_masked: string
+    secret_configured: boolean
+  }
+  rules: Record<string, AlertRuleT>
+}
+
+export interface AlertDeliveryT {
+  at: string
+  kind: string
+  channel: string
+  ok: boolean
+  error: string
+  project: string
+  task_id: string
+}
+
 export interface AppStateT {
   version: string
   config_path: string
@@ -683,6 +735,10 @@ export interface AppStateT {
     max_context_tokens: number
     enable_thinking: boolean
     timeout_seconds: number
+    /** 厂商故障（429/5xx/超时/网络）原地重试次数（不含首次） */
+    retry_count: number
+    /** 每次重试前最短冷却秒数（0 = 内置指数退避） */
+    retry_cooldown_seconds: number
     /** 扩展请求体（OpenAI 兼容）：逐键合并进 chat/completions 请求 */
     extra_body?: Record<string, unknown> | null
     /** 工具调用协议：native=原生 function calling；text=文本协议兜底 */
@@ -737,6 +793,15 @@ export interface AppStateT {
   }
   /** 任务结束提醒开关（完成/受阻时提示音 + 系统通知；cancelled 不提醒） */
   notify_cfg: { sound: boolean; system: boolean }
+  /** 外部告警（邮件 / Webhook）：密码与 URL 只回掩码 */
+  alerts_cfg?: AlertsCfgT
+  alerts_status?: {
+    enabled: boolean
+    queue: number
+    last_error: string
+    recent: AlertDeliveryT[]
+    channels: { email: boolean; webhook: boolean }
+  }
   /** 数据脱敏设置（发送模型厂商前本地掩除敏感信息；处理只在内存、任务结束即清除） */
   masking_cfg: {
     enabled: boolean
@@ -1402,6 +1467,11 @@ export const api = {
       error?: string
     }>,
   config: (p: Record<string, unknown>) => post('/api/config', p),
+  /** 外部告警通道测试：绕过规则/冷却同步发一条测试告警 */
+  alertTest: (channel: 'email' | 'webhook') =>
+    post('/api/alerts/test', { channel }) as Promise<{
+      ok: boolean; channel: string; error: string
+    }>,
   /** 手动触发一次配置备份（按 backup.target 落地） */
   backup: () => post('/api/backup', {}) as Promise<{
     ok: boolean; path: string; handle: string; kind: string

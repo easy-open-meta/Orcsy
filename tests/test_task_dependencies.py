@@ -166,7 +166,8 @@ def check_create_tasks_team_and_refs() -> None:
         r_ok = dispatch_tool(ctx, "create_tasks", {"tasks": [
             {"title": "后端登录接口", "assignee": "backend", "labels": ["api"]},
             {"title": "前端登录界面", "assignee": "frontend", "depends_on_refs": [0]},
-            {"title": "前后端联调验证", "assignee": "qa", "depends_on_refs": [0, 1]},
+            {"title": "前后端联调验证", "assignee": "qa", "depends_on_refs": [0, 1],
+             "description": "覆盖登录成功/失败/权限校验，验收命令 npm run test:run"},
         ]})
         assert "已创建 3 个子任务" in r_ok, r_ok
         t_fe = parse_task_file(td / "P1-前端登录界面.md")

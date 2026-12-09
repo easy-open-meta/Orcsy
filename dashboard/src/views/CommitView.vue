@@ -16,6 +16,23 @@ const project = computed(() =>
   store.state?.projects.find(p => p.name === projectName.value) ?? null)
 const files = computed<string[]>(() => project.value?.pending_git_changes?.files ?? [])
 
+// 嵌套仓库的展示名形如 "caresy-api/src/foo.cs"；调 diff/discard/commit 接口时
+// 必须拆成 repo + 相对该仓库的路径，否则后端会按主仓库路径解析（预览为空，
+// 排除项也会落到错误的仓库）。最长前缀优先，避免仓库名互为前缀时误拆。
+const nestedRepos = computed(() => {
+  const repos = (project.value?.pending_git_changes?.repos ?? [])
+    .map(r => r.repo).filter((r): r is string => !!r)
+  return repos.sort((a, b) => b.length - a.length)
+})
+
+function splitDisplay(display: string): { repo: string; path: string } {
+  for (const repo of nestedRepos.value) {
+    const prefix = `${repo}/`
+    if (display.startsWith(prefix)) return { repo, path: display.slice(prefix.length) }
+  }
+  return { repo: '', path: display }
+}
+
 // 当前选中文件与逐文件 diff 缓存（切回不重复请求；重新进入页面时清空重拉）
 const selected = shallowRef('')
 const diffCache = reactive<Record<string, string>>({})
@@ -29,6 +46,16 @@ const wrapLines = shallowRef(true)
 const excluded = reactive<Record<string, boolean>>({})
 const excludedList = computed(() => files.value.filter(f => excluded[f]))
 const includedList = computed(() => files.value.filter(f => !excluded[f]))
+
+// 排除项按仓库分组（新格式 {repo: [相对路径]}），主仓库用空字符串键
+function excludedByRepo(): Record<string, string[]> {
+  const out: Record<string, string[]> = {}
+  for (const f of excludedList.value) {
+    const { repo, path } = splitDisplay(f)
+    ;(out[repo] ??= []).push(path)
+  }
+  return out
+}
 
 const form = reactive({ message: '', push: false, submitting: false, err: '', aiBusy: false })
 
@@ -87,8 +114,23 @@ async function discardFiles(targets: string[]): Promise<void> {
   if (!targets.length) return
   discarding.value = targets
   try {
-    const res = await api.discardProjectFiles({ name: projectName.value, files: targets })
-    window.$message?.(res.message || t('已丢弃所选改动'), 'success')
+    // 改动可能横跨主仓库与多个嵌套仓库：按仓库分组调用（files 必须是各自
+    // 仓库内的相对路径，不能带 repo/ 前缀）
+    const groups = new Map<string, string[]>()
+    for (const f of targets) {
+      const { repo, path } = splitDisplay(f)
+      const list = groups.get(repo) ?? []
+      list.push(path)
+      groups.set(repo, list)
+    }
+    const msgs: string[] = []
+    for (const [repo, list] of groups) {
+      const res = await api.discardProjectFiles({
+        name: projectName.value, files: list, ...(repo ? { repo } : {}),
+      })
+      if (res.message) msgs.push(res.message)
+    }
+    window.$message?.(msgs.join('；') || t('已丢弃所选改动'), 'success')
     forgetDiff(targets)
     await refresh(true)
   } catch (e: any) {
@@ -125,7 +167,10 @@ async function loadDiff(file: string): Promise<void> {
   if (diffCache[file] !== undefined) return  // 已缓存直接展示
   loading.value = true
   try {
-    const r = await api.projectFileDiff({ name: projectName.value, file })
+    const { repo, path } = splitDisplay(file)
+    const r = await api.projectFileDiff({
+      name: projectName.value, file: path, ...(repo ? { repo } : {}),
+    })
     diffCache[file] = r.diff || '（无改动内容）'
     diffMeta[file] = {
       truncated: !!r.truncated,
@@ -227,9 +272,13 @@ async function submit(): Promise<void> {
       name: projectName.value,
       message: form.message.trim(),
       push: form.push,
-      exclude: excludedList.value,
+      // 按仓库分组的排除项；否则嵌套仓库文件会落到主仓库排除名单而失效
+      exclude: excludedByRepo(),
     })
     window.$message?.(res.message || t('已成功提交并把关入库！'), 'success')
+    // 提交成功后立即清空提交说明：仍有排除文件时会留在本页继续提交，
+    // 不清空会让下一次提交误用上一条说明
+    form.message = ''
     await refresh(true)
     // 全部提交完毕（没有剩余排除项）才回到项目页；还有排除文件时留在本页，
     // 让用户明确看到哪些文件未提交（列表会自动刷新为剩余文件）
