@@ -267,9 +267,10 @@ Git 提交（如果项目是 Git 仓库）。</li>
 <hr />
 <h2 id="2-orcsy-是什么能帮你做什么">2. Orcsy 是什么，能帮你做什么</h2>
 <h3 id="21-一句话说明">2.1 一句话说明</h3>
-<p><strong>Orcsy 是一个「把任务写下来（或从 Issue 导入），就自动帮你做」的工具。</strong>
-你可以用一个 Markdown 文件描述要做什么，也可以把 GitHub / Gitee / GitLab / Gitea 上的 open Issue 自动导入成任务；Orcsy 会定时检查任务清单，把任务交给
-AI
+<p><strong>Orcsy 是一个「把任务写下来（或从 Issue
+导入），就自动帮你做」的工具。</strong> 你可以用一个 Markdown
+文件描述要做什么，也可以把 GitHub / Gitee / GitLab / Gitea 上的 open
+Issue 自动导入成任务；Orcsy 会定时检查任务清单，把任务交给 AI
 助手，让它在你的项目里读代码、改文件、跑测试；完成后先由<strong>另一个模型独立审查</strong>，改动落到工作区<strong>等你确认提交</strong>——每一步都留有运行台账，随时可回放追溯。</p>
 <p>可以把它想象成：</p>
 <ul>
@@ -333,9 +334,12 @@ AI「这个项目有什么规矩」。</li>
 <li>直接往 <code>tasks/</code> 文件夹里拖一个 <code>.md</code>
 文件；</li>
 <li>用文本编辑器打开任务文件修改；</li>
-<li>在项目设置里绑定远程仓库（GitHub / Gitee / GitLab / Gitea），把 open Issue 一键或定时导入任务队列（详见 <a href="#104-issues-自动导入">10.4 Issues 自动导入</a>）。</li>
+<li>在项目设置里绑定远程仓库（GitHub / Gitee / GitLab / Gitea），把 open
+Issue 一键或定时导入任务队列（详见 <a href="#104-issues-自动导入">10.4
+Issues 自动导入</a>）。</li>
 </ul>
-<p>前三种方式效果一样，因为看板改的就是这些文件；Issue 导入后同样落成 <code>tasks/</code> 里的 Markdown 任务文件，可以继续编辑。</p>
+<p>前三种方式效果一样，因为看板改的就是这些文件；Issue 导入后同样落成
+<code>tasks/</code> 里的 Markdown 任务文件，可以继续编辑。</p>
 <h3 id="33-agentai-助手">3.3 Agent（AI 助手）</h3>
 <p>每个项目有自己专属的
 Agent。它不是一个常驻的机器人，而是「每次领到一个任务，就临时开工」的执行者。</p>
@@ -448,8 +452,11 @@ href="http://127.0.0.1:5116">http://127.0.0.1:5116</a>。</li>
 <ul>
 <li><strong>数据目录</strong>：<code>C:\Users\&lt;你的用户名&gt;\AppData\Roaming\Orcsy</code>
 <ul>
-<li><code>config.yaml</code>：配置文件（含 API
-Key，<strong>不要发给别人</strong>）；</li>
+<li><code>config.yaml</code>：配置文件（首次启动后只保留
+<code>api_key_ref</code>，不存明文 Key）；</li>
+<li><code>secrets.json</code>：仅在无 OS 凭据库的
+headless/文件降级模式出现（0600
+权限，<strong>不要发给别人</strong>）；</li>
 <li><code>skills\</code>：技能库；</li>
 <li><code>logs\</code>：运行日志；</li>
 <li><code>logs\usage.jsonl</code>：用量记录。</li>
@@ -467,24 +474,25 @@ Orcsy 卸载；卸载时可以选择是否一并删除数据目录。</li>
 <p>前提：电脑上已安装 <a href="https://docs.astral.sh/uv/">uv</a>（一个
 Python 环境管理工具）。没有 Python 也没关系，<code>uv</code> 会自动准备
 Python 3.11+。</p>
-<pre class="bash"><code># 1. 下载源码
-git clone https://gitee.com/java-and-net/Orcsy.git orcsy
-cd orcsy
-
-# 2. 安装依赖
-uv sync
-
-# 3. 生成配置和模板到 run/ 目录
-uv run orcsy init --dir run
-
-# 4. 编辑 run/config.yaml：至少填 api_key、base_url、model
-#    然后把 projects 指向你的项目（用绝对路径）
-
-# 5. 检查配置和任务格式
-uv run orcsy validate --config run/config.yaml
-
-# 6. 启动看板（同时启动定时调度，并自动打开浏览器）
-uv run orcsy web --config run/config.yaml</code></pre>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co"># 1. 下载源码</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> clone https://gitee.com/java-and-net/Orcsy.git orcsy</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="bu">cd</span> orcsy</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="co"># 2. 安装依赖</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> sync</span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a><span class="co"># 3. 生成配置和模板到 run/ 目录</span></span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy init <span class="at">--dir</span> run</span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a><span class="co"># 4. 编辑 run/config.yaml：至少填 api_key、base_url、model</span></span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a><span class="co">#    然后把 projects 指向你的项目（用绝对路径）</span></span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a><span class="co"># 5. 检查配置和任务格式</span></span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy validate <span class="at">--config</span> run/config.yaml</span>
+<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a><span class="co"># 6. 启动看板（同时启动定时调度，并自动打开浏览器）</span></span>
+<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy web <span class="at">--config</span> run/config.yaml</span></code></pre></div>
 <p>常用启动参数：</p>
 <table>
 <thead>
@@ -517,21 +525,23 @@ uv run orcsy web --config run/config.yaml</code></pre>
 </tbody>
 </table>
 <p>只想当命令行调度器、不要看板：</p>
-<pre class="bash"><code>uv run orcsy run --config run/config.yaml          # 持续调度
-uv run orcsy run --config run/config.yaml --once   # 只跑一轮就退出（适合计划任务/cron）</code></pre>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy run <span class="at">--config</span> run/config.yaml          <span class="co"># 持续调度</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy run <span class="at">--config</span> run/config.yaml <span class="at">--once</span>   <span class="co"># 只跑一轮就退出（适合计划任务/cron）</span></span></code></pre></div>
 <h3 id="44-方式三docker-部署服务器--nas">4.4 方式三：Docker 部署（服务器
 / NAS）</h3>
 <p>前提：服务器已安装 Docker 和 Docker Compose。</p>
-<pre class="bash"><code># 1. 在项目根目录构建并启动
-docker compose up -d --build
-
-# 2. 第一次启动会生成 ./orcsy-data/config.yaml
-#    因为容器对外监听 0.0.0.0，必须设置登录密码，否则会拒绝启动
-#    编辑 ./orcsy-data/config.yaml，把 web.auth_password 改成强密码
-docker compose restart
-
-# 3. 浏览器打开
-#    http://&lt;服务器IP&gt;:5116</code></pre>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="co"># 1. 在项目根目录构建并启动</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="ex">docker</span> compose up <span class="at">-d</span> <span class="at">--build</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="co"># 2. 第一次启动会生成 ./orcsy-data/config.yaml</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a><span class="co">#    因为容器对外监听 0.0.0.0，必须设置登录密码，否则会拒绝启动</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a><span class="co">#    编辑 ./orcsy-data/config.yaml，把 web.auth_password 改成强密码</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a><span class="ex">docker</span> compose restart</span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a><span class="co"># 3. 浏览器打开</span></span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a><span class="co">#    http://&lt;服务器IP&gt;:5116</span></span></code></pre></div>
 <p>目录对应关系：</p>
 <table>
 <thead>
@@ -557,14 +567,15 @@ docker compose restart
 <blockquote>
 <p><strong>Runner 说明：</strong> <code>docker compose up -d</code>
 会用同一个镜像启动两个容器：<code>orcsy</code>（看板/调度/LLM/<code>/data</code>）和
-<code>orcsy-runner</code>（执行 <code>run_command</code> 与可选 LSP 查询）。Runner
-只挂载 <code>./projects</code>，<strong>不挂
+<code>orcsy-runner</code>（执行 <code>run_command</code> 与可选 LSP
+查询）。Runner 只挂载 <code>./projects</code>，<strong>不挂
 <code>/data</code></strong>，因此 Agent 命令读不到
 <code>config.yaml</code> 和 API
 Key。用户仍然只部署一次，不需要再手工启动 Runner；Runner 不可用时
 <code>run_command</code> 会明确报错（fail
-closed），不会静默回退本地执行。<code>run_command</code> 与 LSP 已走 Runner；<code>dev_server_start</code>（默认关闭）与外部
-Harness 仍在 App 内执行，不可信项目请先保持关闭。数据挂载仍只有原来的
+closed），不会静默回退本地执行。<code>run_command</code> 与 LSP 已走
+Runner；<code>dev_server_start</code>（默认关闭）与外部 Harness 仍在 App
+内执行，不可信项目请先保持关闭。数据挂载仍只有原来的
 <code>./orcsy-data</code> 和 <code>./projects</code>，新增的
 <code>runner-sock</code> 只是临时通信卷。</p>
 </blockquote>
@@ -591,10 +602,11 @@ Harness 仍在 App 内执行，不可信项目请先保持关闭。数据挂载�
 <p><strong>(1) 卷挂载（适合自包含工具）</strong>——编辑
 <code>docker-compose.yml</code> 的
 <code>volumes</code>，把宿主机的工具目录挂进容器：</p>
-<pre class="yaml"><code>volumes:
-  - ./orcsy-data:/data
-  - ./projects:/projects
-  - ./team-tools:/usr/local/bin/team-tools   # 自定义工具目录</code></pre>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="fu">volumes</span><span class="kw">:</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">- </span><span class="at">./orcsy-data:/data</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">- </span><span class="at">./projects:/projects</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">- </span><span class="at">./team-tools:/usr/local/bin/team-tools   # 自定义工具目录</span></span></code></pre></div>
 <ul>
 <li>执行命令时 PATH 会自动追加
 <code>/usr/local/bin</code>、<code>/usr/local/go/bin</code>、<code>/opt/homebrew/bin</code>
@@ -609,10 +621,11 @@ Harness 仍在 App 内执行，不可信项目请先保持关闭。数据挂载�
 的 <code>env.vars</code>（或「设置 → 环境变量」）里配的任意键值对会注入
 Agent
 的全部子进程（执行命令、跑测试、构建、子代理），且优先于默认值：</p>
-<pre class="yaml"><code>env:
-  vars:
-    JAVA_HOME: /opt/jdk
-    PATH: /opt/team-tools:/usr/local/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin</code></pre>
+<div class="sourceCode" id="cb5"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="fu">env</span><span class="kw">:</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">vars</span><span class="kw">:</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">JAVA_HOME</span><span class="kw">:</span><span class="at"> /opt/jdk</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">PATH</span><span class="kw">:</span><span class="at"> /opt/team-tools:/usr/local/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin</span></span></code></pre></div>
 <p>注意 <code>PATH</code> 是<strong>整体替换</strong>（不展开
 <code>$PATH</code>），写全即可；看板保存即热生效。</p>
 <p><strong>(3) 让 Agent 自己装（env-setup
@@ -630,16 +643,17 @@ venv 默认无 pip 需先引导；重建容器后需重装）。</p>
 <h3 id="45-方式四linux-原生部署systemd">4.5 方式四：Linux
 原生部署（systemd）</h3>
 <p>前提：Linux 服务器、root 权限、已安装 <code>git</code>。</p>
-<pre class="bash"><code># 在源码根目录执行（需要 root）
-sudo bash deploy/linux/install.sh
-
-# 安装脚本会自动：
-# - 安装 uv
-# - 创建专用用户 orcsy
-# - 把程序放到 /opt/orcsy
-# - 把数据放到 /var/lib/orcsy
-# - 把受管项目目录设为 /srv/orcsy-projects
-# - 生成随机登录密码并打印在安装输出里</code></pre>
+<div class="sourceCode" id="cb6"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="co"># 在源码根目录执行（需要 root）</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="fu">sudo</span> bash deploy/linux/install.sh</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a><span class="co"># 安装脚本会自动：</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a><span class="co"># - 安装 uv</span></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a><span class="co"># - 创建专用用户 orcsy</span></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a><span class="co"># - 把程序放到 /opt/orcsy</span></span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a><span class="co"># - 把数据放到 /var/lib/orcsy</span></span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a><span class="co"># - 把受管项目目录设为 /srv/orcsy-projects</span></span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a><span class="co"># - 生成随机登录密码并打印在安装输出里</span></span></code></pre></div>
 <p>安装完成后：</p>
 <ol type="1">
 <li>浏览器打开 <code>http://&lt;服务器IP&gt;:5116</code>；</li>
@@ -648,10 +662,11 @@ sudo bash deploy/linux/install.sh
 <code>/srv/orcsy-projects/&lt;项目名&gt;</code>。</li>
 </ol>
 <p>常用管理命令：</p>
-<pre class="bash"><code>systemctl status orcsy          # 看运行状态
-sudo systemctl restart orcsy    # 改完 /var/lib/orcsy/config.yaml 后重启
-journalctl -u orcsy -f          # 实时看日志
-sudo bash deploy/linux/uninstall.sh   # 卸载（数据目录默认保留）</code></pre>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="ex">systemctl</span> status orcsy          <span class="co"># 看运行状态</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="fu">sudo</span> systemctl restart orcsy    <span class="co"># 改完 /var/lib/orcsy/config.yaml 后重启</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a><span class="ex">journalctl</span> <span class="at">-u</span> orcsy <span class="at">-f</span>          <span class="co"># 实时看日志</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a><span class="fu">sudo</span> bash deploy/linux/uninstall.sh   <span class="co"># 卸载（数据目录默认保留）</span></span></code></pre></div>
 <p>如果服务器开了防火墙，记得放行 5116 端口（或你自定义的端口）。</p>
 <h3 id="46-安装后检查清单">4.6 安装后检查清单</h3>
 <p>安装完成后，逐项确认：</p>
@@ -669,7 +684,8 @@ type="checkbox" />项目卡片没有红色「缺指引」标记；</label></li>
 <li><label><input
 type="checkbox" />能看到「运行日志」区域；</label></li>
 <li><label><input
-type="checkbox" />任务完成后能收到提示音/系统通知（如果开启）。</label></li>
+type="checkbox" />任务完成后能收到提示音/系统通知（如果开启）；人在外面时能收到邮件
+/ Webhook 告警（如果配置）。</label></li>
 </ul>
 <hr />
 <h2 id="5-第一次启动把大模型接上">5. 第一次启动：把大模型接上</h2>
@@ -707,7 +723,8 @@ Anthropic 兼容服务选 <code>anthropic</code></td>
 <tr>
 <td>API Key</td>
 <td>服务商控制台生成的密钥，通常以 <code>sk-</code> 开头</td>
-<td>只显示掩码；保存后写入 OS 凭据库/0600 文件，<code>config.yaml</code> 只留 <code>api_key_ref</code></td>
+<td>只显示掩码；保存后写入 OS 凭据库/0600 文件，config.yaml 只留
+<code>api_key_ref</code></td>
 </tr>
 <tr>
 <td>采样温度 temperature</td>
@@ -727,8 +744,23 @@ Anthropic 兼容服务选 <code>anthropic</code></td>
 <tr>
 <td>请求超时 timeout_seconds</td>
 <td>默认 <code>300</code> 秒</td>
-<td>长任务/思考模型可改
-<code>600</code>~<code>900</code>；<code>-1</code> 表示不超时</td>
+<td>长任务/思考模型建议
+<code>600</code>~<code>1800</code>；<code>-1</code>
+表示不超时——厂商/中转卡死会一直等待，需在看板对任务点「强制停止」</td>
+</tr>
+<tr>
+<td>厂商故障重试次数 retry_count</td>
+<td>默认 <code>5</code> 次</td>
+<td>429
+限流、5xx、超时、网络错误时<strong>任务保持执行中</strong>等待重试（不含首次请求，<code>0</code>
+= 不重试）；达到上限才按原逻辑标受阻</td>
+</tr>
+<tr>
+<td>重试冷却时间 retry_cooldown_seconds</td>
+<td>默认 <code>0</code></td>
+<td>每次重试前至少等待的秒数；<code>0</code> =
+使用内置指数退避（2/4/8/15/30 秒）。限流持续较久时可设
+<code>60</code>~<code>300</code></td>
 </tr>
 <tr>
 <td>请求侧开启模型思考</td>
@@ -737,12 +769,9 @@ Anthropic 兼容服务选 <code>anthropic</code></td>
 </tr>
 </tbody>
 </table>
-<p>首次启动会把 <code>config.yaml</code> 里的明文 API Key 迁入 OS 凭据库（Windows
-凭据管理器 / macOS Keychain / Linux Secret Service）；迁移后配置只保留
-<code>api_key_ref</code>。无凭据库的 headless/Docker 环境降级为 0600 的
-<code>secrets.json</code>，该文件仍不要上传或分享。</p>
 <p>「AI 生成提交说明」的单次请求也遵循上述超时配置（含 <code>-1</code>
 不超时），不会套用连接测试或模型列表查询的短请求上限。生成超时后可重试或手动填写提交说明；不会改变任务状态或工作区内容，无需重置任务为待办。</p>
+<p>执行中的任务不能直接在任务弹窗里改状态（避免状态一改就失去「强制停止」入口）；如果任务文件被删除、归档或状态被外部改走，后台看门狗会自动中止仍挂着的执行线程，调度器随即恢复。</p>
 <h3 id="53-常见服务怎么填">5.3 常见服务怎么填</h3>
 <table>
 <thead>
@@ -927,7 +956,10 @@ Test。你可以点项目卡片上的「AGENT.md」直接编辑，改成中文�
 </blockquote>
 <hr />
 <h2 id="7-创建和管理任务">7. 创建和管理任务</h2>
-<p>任务有三种来源：在项目卡片/对话框里新建、往项目 <code>tasks/</code> 目录放 <code>.md</code> 文件，或从远程 Issues 导入（GitHub / Gitee / GitLab / Gitea，见 <a href="#104-issues-自动导入">10.4 Issues 自动导入</a>）。</p>
+<p>任务有三种来源：在项目卡片/对话框里新建、往项目 <code>tasks/</code>
+目录放 <code>.md</code> 文件，或从远程 Issues 导入（GitHub / Gitee /
+GitLab / Gitea，见 <a href="#104-issues-自动导入">10.4 Issues
+自动导入</a>）。</p>
 <h3 id="71-最快的方式卡片上的快速添加">7.1
 最快的方式：卡片上的快速添加</h3>
 <p>在「看板」页的项目卡片里：</p>
@@ -1023,29 +1055,30 @@ P4；同一优先级内，按你在看板上拖拽的顺序</strong>。受阻后
 <h3 id="74-任务文件长什么样">7.4 任务文件长什么样</h3>
 <p>用文本编辑器打开
 <code>tasks/P2-修复登录页错位.md</code>，会看到：</p>
-<pre class="markdown"><code>---
-title: 修复登录页错位
-priority: P2
-status: open
-labels: [bug, ui]
-assignee:
-requires_human_approval: true   # 可选：执行前必须你同意（见 10.28）
----
-
-## 现象
-
-在 125% 缩放下，登录按钮溢出卡片右侧。
-
-## 复现步骤
-
-1. Windows 显示设置改为 125%；
-2. 打开登录页；
-3. 观察按钮位置。
-
-## 验收标准
-
-- [ ] 100% / 125% / 150% 缩放下布局正常
-- [ ] 不改变现有登录流程</code></pre>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode markdown"><code class="sourceCode markdown"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="co">---</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="an">title:</span><span class="co"> 修复登录页错位</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="an">priority:</span><span class="co"> P2</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a><span class="an">status:</span><span class="co"> open</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="an">labels:</span><span class="co"> [bug, ui]</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a><span class="an">assignee:</span></span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a><span class="an">requires_human_approval:</span><span class="co"> true   # 可选：执行前必须你同意（见 10.28）</span></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a><span class="co">---</span></span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a><span class="fu">## 现象</span></span>
+<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-12"><a href="#cb9-12" aria-hidden="true" tabindex="-1"></a>在 125% 缩放下，登录按钮溢出卡片右侧。</span>
+<span id="cb9-13"><a href="#cb9-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-14"><a href="#cb9-14" aria-hidden="true" tabindex="-1"></a><span class="fu">## 复现步骤</span></span>
+<span id="cb9-15"><a href="#cb9-15" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-16"><a href="#cb9-16" aria-hidden="true" tabindex="-1"></a><span class="ss">1. </span>Windows 显示设置改为 125%；</span>
+<span id="cb9-17"><a href="#cb9-17" aria-hidden="true" tabindex="-1"></a><span class="ss">2. </span>打开登录页；</span>
+<span id="cb9-18"><a href="#cb9-18" aria-hidden="true" tabindex="-1"></a><span class="ss">3. </span>观察按钮位置。</span>
+<span id="cb9-19"><a href="#cb9-19" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-20"><a href="#cb9-20" aria-hidden="true" tabindex="-1"></a><span class="fu">## 验收标准</span></span>
+<span id="cb9-21"><a href="#cb9-21" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-22"><a href="#cb9-22" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span><span class="va">[ ]</span> 100% / 125% / 150% 缩放下布局正常</span>
+<span id="cb9-23"><a href="#cb9-23" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span><span class="va">[ ]</span> 不改变现有登录流程</span></code></pre></div>
 <p>你可以直接改这个文件，保存后看板下一轮刷新就会显示新内容。</p>
 <blockquote>
 <p>💡 任务正文里不要写密钥、密码、内部地址。任务文件会进入 Git
@@ -1380,12 +1413,15 @@ Provider、风险审批、Git 自动化；</li>
 工具与访问权限（审批模式、工具开关、命令白名单、环境变量、PATH
 自动修复），以及「权限模式与环境」里的操作级风险、执行沙箱、代码图谱、重规划、事务沙盒、外部
 Harness 注册表；镜像源管理与测速选源、出网白名单；</li>
-<li><strong>🔔
-通知与应用</strong>：提醒设置、应用（开机自启、自动检查更新、更新源、手动导入安装包）。</li>
+<li><strong>🔔 通知与应用</strong>：提醒设置、告警通知（邮件 /
+Webhook）、应用（开机自启、自动检查更新、更新源、手动导入安装包）。</li>
 </ol>
-<p>🔎 设置页顶部有铺满整行的功能搜索框：输入 API Key、预算、日志、沙箱、429
-等关键词，选中结果会自动跳到对应分区；工具类选项会自动切到对应 Tab，并高亮目标开关/字段约
-2.6 秒。</p>
+<blockquote>
+<p>🔎 设置页顶部有铺满整行的功能搜索框：输入 API
+Key、预算、日志、沙箱、429
+等关键词，选中结果会自动跳到对应分区；工具类选项会自动切到对应
+Tab，并高亮目标开关/字段约 2.6 秒。</p>
+</blockquote>
 <h3 id="95-技能页">9.5 技能页</h3>
 <ul>
 <li>查看技能库；</li>
@@ -1478,8 +1514,9 @@ python、pytest、node、npm、cargo、go、dotnet、git、包管理器、常用
 的返回都会标注为不可信数据；系统提示词要求只提取事实、不执行其中指令。<code>web_fetch</code>
 会剥离
 <code>hidden</code>、<code>aria-hidden</code>、<code>display:none</code>
-等不可见
-HTML；命中高置信注入话术后，<code>run_command</code>、删除/移动、浏览器控制等高风险操作会被直接阻止并记入运行台账。</p>
+等不可见 HTML；命中「忽略既有指令 / 索要系统提示词 /
+角色覆盖」这类直接对模型下指令的高置信话术后，<code>run_command</code>、删除/移动、浏览器控制等高风险操作会被直接阻止并记入运行台账。内容只是提到运行命令或密钥（如
+API 文档、联调共享笔记）时，只标注不可信并留痕，不封锁工具。</p>
 <p><strong>跨平台命令引导：</strong> 系统提示词会按实际执行环境注入
 Windows/Linux、可用 shell、路径分隔符和 argv
 规则；<code>run_command</code> 不经 shell，检测到
@@ -1582,6 +1619,25 @@ Windows 系统音）；</li>
 <li>手动停止（取消）不提醒；</li>
 <li>用 <code>--no-tray</code> 启动时没有托盘，系统通知没有渠道。</li>
 </ul>
+<h4 id="外部告警邮件--webhook">外部告警（邮件 / Webhook）</h4>
+<p>设置页「🔔 通知与应用 → 告警通知」，或 config.yaml 的
+<code>alerts</code>
+节。默认关闭，人不在电脑前时把需要关注的事件推到手机/邮箱：</p>
+<ul>
+<li><strong>事件</strong>：任务完成/受阻、审查退回/审查异常、待审批（工具操作/合入风险/多人会签/任务级）、项目熔断、预算暂停；</li>
+<li><strong>通道</strong>：SMTP 邮件与 HTTP Webhook（可配 HMAC
+签名头）；每个通道旁有「发送测试」（会先保存当前表单再发送）；实际推送还需打开顶部总开关与对应通道开关；</li>
+<li><strong>规则</strong>：每个事件独立开关、通道、冷却秒数、重复提醒间隔与次数。冷却防同一事件短时间重复；重复只对「待审批/熔断/预算」等持续状态生效，处理完自动停止；全局每分钟发送上限防刷屏；</li>
+<li><strong>时机</strong>：完成任务/受阻/审查在任务收尾时发送；待审批等状态事件每
+30 秒扫描一次（可调）；</li>
+<li><strong>凭据</strong>：SMTP 密码 / Webhook
+签名密钥保存在本机凭据库（headless 环境为 0600
+<code>secrets.json</code>），config.yaml 只留 <code>secret://</code>
+引用，看板只回掩码；</li>
+<li><strong>出网</strong>：Webhook 地址自动加入出网白名单；SMTP
+是直连你配置的服务器，不走 HTTP 白名单；</li>
+<li><strong>旁路</strong>：告警发送失败只记日志与审计，不影响任务执行。</li>
+</ul>
 <h3 id="108-数据脱敏敏感信息不出本地">10.8
 数据脱敏（敏感信息不出本地）</h3>
 <p>Agent 干活时会读工作区文件、执行命令、接收任务描述——如果里面有 API
@@ -1593,7 +1649,7 @@ Windows 系统音）；</li>
 私钥块、<code>Bearer</code> 认证头、URL 里的 <code>token=</code>
 参数、数据库连接串密码段；</li>
 <li><strong>占位符可读</strong>：模型看到的是
-<code>[REDACTED:api_key:a1b2c3d4]</code>
+<code>[REDACTED:api_key:abc123]</code>
 这样的占位符，能区分多个不同密钥；</li>
 <li><strong>写回自动还原</strong>：模型把占位符写进文件（如「把密钥复制到
 CI 脚本」「改 .env
@@ -1662,16 +1718,18 @@ CI 脚本」「改 .env
 <code>orcsy reset-password</code>（或简写
 <code>orcsy passwd</code>）即可快捷重置密码（支持交互式隐藏输入），或使用
 <code>--clear</code> 清除密码恢复本机免密模式：
-<pre class="bash"><code>orcsy reset-password                    # 交互式安全重置（带隐藏输入与二次确认）
-orcsy reset-password &lt;新密码&gt;            # 命令行直接指定新密码
-orcsy reset-password --clear            # 清除密码，切回本机免密访问</code></pre></li>
+<div class="sourceCode" id="cb11"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> reset-password                    <span class="co"># 交互式安全重置（带隐藏输入与二次确认）</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> reset-password <span class="op">&lt;</span>新密码<span class="op">&gt;</span>            <span class="co"># 命令行直接指定新密码</span></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> reset-password <span class="at">--clear</span>            <span class="co"># 清除密码，切回本机免密访问</span></span></code></pre></div></li>
 <li><strong>Windows 安装版注意</strong>：安装目录下没有
 <code>orcsy</code> 命令，可执行文件是
 <strong><code>orcsy-web.exe</code></strong>。先退出托盘里的
 Orcsy，再打开 CMD / PowerShell，<code>cd</code> 到安装目录（默认
 <code>C:\Program Files\Orcsy</code>）执行：
-<pre class="bat"><code>orcsy-web.exe reset-password --clear    # 清除密码，切回本机免密访问
-orcsy-web.exe reset-password            # 或交互式重置新密码</code></pre>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode bat"><code class="sourceCode dosbat"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>orcsy-web.exe reset<span class="at">-password</span> -<span class="at">-clear</span>    # 清除密码，切回本机免密访问</span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>orcsy-web.exe reset<span class="at">-password</span>            # 或交互式重置新密码</span></code></pre></div>
 配置文件默认在
 <code>%APPDATA%\Orcsy\config.yaml</code>，普通权限即可修改，无需管理员；CLI
 只改配置文件，<strong>改完必须重启 Orcsy 才生效</strong>。</li>
@@ -1762,13 +1820,28 @@ Agent 下轮直接看到）；返工次数默认 2 次（全局可调
 次）与单任务轮数上限（<code>max_agent_turns</code>）都支持填
 <strong><code>-1</code> = 不设上限</strong>：</p>
 <ul>
-<li>返工次数填
+<li><p>返工次数填
 <code>-1</code>：审查不通过就<strong>一直返工</strong>，不会自动转「受阻」（适合"必须改到通过"的场景，注意会持续消耗
-token）；</li>
-<li>轮数上限填
-<code>-1</code>：任务可以跑任意多轮。系统仍有防死循环护栏兜底（同一文件被反复读超过
-5 次自动拦截；代码类角色连续 20 轮只读不写会强制熔断；连续 3
-轮不调工具视为卡住收尾），所以不会无限空转，但长任务确实可能跑很多轮。</li>
+token）；</p></li>
+<li><p>轮数上限填
+<code>-1</code>：任务可以跑任意多轮。系统仍有<strong>分层防死循环护栏</strong>兜底，不会无限空转，但长任务确实可能跑很多轮：</p>
+<ul>
+<li>同一文件累计读超过 5
+次直接拦截；代码类角色连续只读不写会先进入「落盘检查点」，无视后熔断；</li>
+<li>完全相同参数重复：3 次提醒、8 次熔断（<code>run_command</code>
+轮询服务放宽到 12 次）；</li>
+<li>参数变化但结果相同：3 次提醒、6 次熔断（<code>run_command</code> 10
+次；<code>ok</code>/成功等低信息量结果 12 次，避免误杀正常点击）；</li>
+<li>A/B 交替重复结果：最近 10 次调用中同一结果出现 5 次即熔断；</li>
+<li>连续多轮既没有文件改动、也没有新结果：10 轮提醒、16 轮熔断；</li>
+<li>连续复读相同说明且无进展：3 轮提醒、6 轮熔断；连续 3
+轮不调工具视为卡住收尾；</li>
+<li>纯轮询（截图/等待/日志）连续 60 次也会熔断，等待条件请用
+<code>browser_wait</code>。</li>
+</ul>
+<p>成功写文件/拆分任务会重置重复计数；<code>browser_snapshot</code>、<code>browser_wait</code>、<code>browser_console</code>、<code>browser_network</code>、<code>dev_server_logs</code>
+等轮询工具豁免。护栏只在检测到打转时提前收尾，不会给 <code>-1</code>
+强加整体轮数上限。</p></li>
 </ul>
 <p><strong>看板上的标记：</strong> 任务卡片上 <code>🔍 待审查</code>
 表示已完成正在审查或等待补审；<code>🔍 返工 ×N</code> 表示被审查退回过 N
@@ -1811,20 +1884,21 @@ shell、须在命令白名单内）、超时 1~3600 秒、是否必需；</li>
 blocker）、跳过路径 glob。</li>
 </ul>
 <p>也可以直接改 <code>config.yaml</code> 的项目节：</p>
-<pre class="yaml"><code>ci:
-  enabled: true
-  steps:
-    - name: lint
-      command: [&quot;ruff&quot;, &quot;check&quot;, &quot;.&quot;]
-      timeout_seconds: 300
-    - name: unit
-      command: [&quot;uv&quot;, &quot;run&quot;, &quot;python&quot;, &quot;tests/run_all.py&quot;, &quot;--unit-only&quot;]
-      timeout_seconds: 600
-      required: false
-quality_gate:
-  enabled: true
-  fail_on: major
-  exclude: [&quot;**/migrations/**&quot;]</code></pre>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="fu">ci</span><span class="kw">:</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">enabled</span><span class="kw">:</span><span class="at"> </span><span class="ch">true</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">steps</span><span class="kw">:</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="kw">- </span><span class="fu">name</span><span class="kw">:</span><span class="at"> lint</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="fu">command</span><span class="kw">:</span><span class="at"> </span><span class="kw">[</span><span class="st">&quot;ruff&quot;</span><span class="kw">,</span><span class="at"> </span><span class="st">&quot;check&quot;</span><span class="kw">,</span><span class="at"> </span><span class="st">&quot;.&quot;</span><span class="kw">]</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="fu">timeout_seconds</span><span class="kw">:</span><span class="at"> </span><span class="dv">300</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="kw">- </span><span class="fu">name</span><span class="kw">:</span><span class="at"> unit</span></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="fu">command</span><span class="kw">:</span><span class="at"> </span><span class="kw">[</span><span class="st">&quot;uv&quot;</span><span class="kw">,</span><span class="at"> </span><span class="st">&quot;run&quot;</span><span class="kw">,</span><span class="at"> </span><span class="st">&quot;python&quot;</span><span class="kw">,</span><span class="at"> </span><span class="st">&quot;tests/run_all.py&quot;</span><span class="kw">,</span><span class="at"> </span><span class="st">&quot;--unit-only&quot;</span><span class="kw">]</span></span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="fu">timeout_seconds</span><span class="kw">:</span><span class="at"> </span><span class="dv">600</span></span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="fu">required</span><span class="kw">:</span><span class="at"> </span><span class="ch">false</span></span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a><span class="fu">quality_gate</span><span class="kw">:</span></span>
+<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">enabled</span><span class="kw">:</span><span class="at"> </span><span class="ch">true</span></span>
+<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">fail_on</span><span class="kw">:</span><span class="at"> major</span></span>
+<span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">exclude</span><span class="kw">:</span><span class="at"> </span><span class="kw">[</span><span class="st">&quot;**/migrations/**&quot;</span><span class="kw">]</span></span></code></pre></div>
 <p><strong>边界</strong>：CI
 在任务分支的已提交成果上跑；「合并前复测」在隔离候选与最新基线合并后再跑一次，两者可同时开启。VAL-01
 首版支持 Python 与
@@ -1834,15 +1908,16 @@ JS/TS，只检查本次新增的导入与异步调用；重复块/复杂度为�
 <p>默认所有任务走内置 Agent。若想把「写代码」交给本机可信
 CLI（如企业自研编码器），可在 <code>config.yaml</code> 注册
 Harness：</p>
-<pre class="yaml"><code>harnesses:
-  local-coder:
-    executable: /opt/coder/bin/coder   # 必须绝对路径
-    args: [&quot;run&quot;, &quot;--non-interactive&quot;, &quot;--output&quot;, &quot;jsonl&quot;]
-    input: stdin                       # stdin | prompt_file
-    output: jsonl                      # text 仅诊断，不自动判成功
-    timeout_seconds: 1800
-    model_identity: &quot;&quot;                 # 开启审查时必填
-    reports_usage: false               # 硬预算开启时必须为 true</code></pre>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="fu">harnesses</span><span class="kw">:</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">local-coder</span><span class="kw">:</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">executable</span><span class="kw">:</span><span class="at"> /opt/coder/bin/coder   # 必须绝对路径</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">args</span><span class="kw">:</span><span class="at"> </span><span class="kw">[</span><span class="st">&quot;run&quot;</span><span class="kw">,</span><span class="at"> </span><span class="st">&quot;--non-interactive&quot;</span><span class="kw">,</span><span class="at"> </span><span class="st">&quot;--output&quot;</span><span class="kw">,</span><span class="at"> </span><span class="st">&quot;jsonl&quot;</span><span class="kw">]</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">input</span><span class="kw">:</span><span class="at"> stdin                       # stdin | prompt_file</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">output</span><span class="kw">:</span><span class="at"> jsonl                      # text 仅诊断，不自动判成功</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">timeout_seconds</span><span class="kw">:</span><span class="at"> </span><span class="dv">1800</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">model_identity</span><span class="kw">:</span><span class="at"> </span><span class="st">&quot;&quot;</span><span class="at">                 </span><span class="co"># 开启审查时必填</span></span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">reports_usage</span><span class="kw">:</span><span class="at"> </span><span class="ch">false</span><span class="at">               # 硬预算开启时必须为 true</span></span></code></pre></div>
 <p>看板也可直接维护同一份注册表：设置 → 工具与网络 → Agent
 工具与访问权限 → 权限模式与环境 →「外部 Harness 注册表」，用 JSON
 编辑并保存，立即生效；空对象表示全部走内置 Agent。</p>
@@ -1919,6 +1994,15 @@ HTTP 429 立即对半降并发并让整个配额池静默（优先按
 <li><strong>⚡
 同周期链式推进（chain_within_cycle）</strong>：依赖解锁后毫秒级连续接棒推进下一阶段，单个需求无需跨越多个
 300 秒调度周期即可完整闭环。</li>
+<li><strong>🔁
+配置保存即生效（无需重启）</strong>：在看板/项目对话框保存小组配置后，正在执行的任务不打断，<strong>最迟在当前任务结束后的下一个任务边界</strong>使用新配置（模型、工具、成员、轮数、权限等）——调度器会在同一周期内重建
+Agent 并续跑，不再等下一轮调度与最长 300
+秒的间隔。<code>QA 最大回归轮数</code>（正数 1~100，<strong>-1 =
+不设上限</strong>）、审查轮数这类收尾判定值在判定时直接读取最新配置；<strong>调高
+QA
+上限会自动重新入队</strong>此前因轮次超限受阻的任务。日志文件路径保存后也会立即切换。仍只有看板
+host/port（socket 绑定）与直接手改 <code>config.yaml</code>
+需要重启。</li>
 <li><strong>🛠️ 运维/DevOps
 工程师（<code>devops</code>，0.31.0）</strong>：专职容器化与交付面——Dockerfile、docker-compose、CI/CD
 流水线脚本、K8s
@@ -1952,13 +2036,22 @@ CVE 检索，追踪「用户输入 → 危险汇点」数据流（SQL
 <blockquote>
 <p><strong>只读验证角色语义</strong>：<code>ui_critic</code> /
 <code>security</code> 与 QA 同属「只读验证型角色」—— 通过
-<code>report_bug</code> 报出缺陷后任务保持打开进入等待回归（不会误归档
-done）； 验收通过无文件改动时正常完成（不误判空转 blocked）。</p>
-<p><strong>无文件改动的完成语义</strong>：任何角色（含后端/前端等代码角色）执行冒烟、巡检、只读核对类任务时，只要
-<code>finish(action="completed")</code> 且 <code>files_changed</code>
-为空，即使 worktree 没有实际改动也直接判 <code>done</code>。若 Agent
-声明了 <code>files_changed</code>
-但 worktree 实际没有任何改动，仍判 <code>blocked</code>，避免把自相矛盾的“假完成”当成成功。</p>
+<code>report_bug</code> 报出 <strong>blocker/major</strong>
+缺陷后任务保持打开进入等待回归（不会误归档 done）； 只有
+<strong>minor</strong> 问题时 Bug
+照常登记，但任务直接完成，不进入无限回归循环。
+验收通过无文件改动时正常完成（不误判空转 blocked）。</p>
+<p><strong>审查任务必须写范围</strong>：PM 拆单时，指派给 QA / UI
+视觉审查 / 安全审计的子任务必须提供
+<code>description</code>（QA：模块/页面范围与验收命令；UI：路由/页面清单
+× 视口 1440/375 × 主题 明/暗 的覆盖矩阵），未写会被
+<code>create_tasks</code> 拒绝，避免每轮重新猜审查范围。</p>
+<p><strong>无文件改动的完成语义</strong>：任何角色（含后端/前端等代码角色）执行冒烟、巡检、
+只读核对类任务时，只要 <code>finish(action="completed")</code> 且
+<code>files_changed</code> 为空， 即使 worktree 没有实际改动也直接判
+<code>done</code>。若 Agent 声明了 <code>files_changed</code> 但
+worktree 实际没有任何改动，仍判
+<code>blocked</code>，避免把自相矛盾的“假完成”当成成功。</p>
 </blockquote>
 <hr />
 <h3 id="1014-本地调试与-chromium-浏览器自动化local-debug">10.14
@@ -2042,7 +2135,8 @@ HEAD</strong>（撤销本次修改，文件本身保留）</td>
 <ul>
 <li>填写 Commit Message；勾选「同时推送到远程仓库」则额外执行
 <code>git push origin</code>；</li>
-<li>Commit Message 支持 <strong>「AI 生成」</strong>：由项目模型阅读当前工作区改动生成；已勾选「排除」的文件不会进入生成上下文（临时产物不会出现在说明里）；</li>
+<li>Commit Message 支持 <strong>「AI
+生成」</strong>：由项目模型阅读当前工作区改动生成；已勾选「排除」的文件不会进入生成上下文（临时产物不会出现在说明里）；</li>
 <li>点 <strong>「确认提交主分支」</strong> →
 只提交未被排除的文件；提交后主工作区恢复干净，内部 stage
 分支自动同步；</li>
@@ -2143,12 +2237,13 @@ Guard）</h3>
 <code>state/budget.json</code>，只统计开启预算后产生的模型调用；</li>
 <li>单价表示每百万 tokens 的人民币价格：</li>
 </ul>
-<pre class="yaml"><code>budget:
-  enabled: true
-  max_tokens_per_task: 300000
-  max_tokens_per_project_per_day: 5000000
-  prices:
-    deepseek-chat: {prompt: 1.0, completion: 2.0}</code></pre>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="fu">budget</span><span class="kw">:</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">enabled</span><span class="kw">:</span><span class="at"> </span><span class="ch">true</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">max_tokens_per_task</span><span class="kw">:</span><span class="at"> </span><span class="dv">300000</span></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">max_tokens_per_project_per_day</span><span class="kw">:</span><span class="at"> </span><span class="dv">5000000</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">prices</span><span class="kw">:</span></span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">deepseek-chat</span><span class="kw">:</span><span class="at"> </span><span class="kw">{</span><span class="fu">prompt</span><span class="kw">:</span><span class="fu"> </span><span class="fl">1.0</span><span class="kw">,</span><span class="at"> </span><span class="fu">completion</span><span class="kw">:</span><span class="fu"> </span><span class="fl">2.0</span><span class="kw">}</span></span></code></pre></div>
 <h3 id="1018-熔断停机与恢复">10.18 熔断停机与恢复</h3>
 <p>在「设置 → 熔断与恢复」开启/调整（默认开启），或配置
 <code>config.yaml</code> 的 <code>resilience</code> 节：</p>
@@ -2182,10 +2277,11 @@ token 或任务正文</strong>；</li>
 拉取、镜像测速、网页抓取、更新检查与更新包下载。配置在「设置 →
 工具与网络 → 出网白名单」，或 <code>config.yaml</code> 的
 <code>egress</code> 节：</p>
-<pre class="yaml"><code>egress:
-  mode: allowlist      # allowlist（默认）| off（仅排障：全放行、不写拒绝审计）
-  extra_hosts: []      # 追加主机，如 api.example.com / *.example.com / host:8443
-  audit: true          # 拒绝时写 logs/audit.jsonl（action=egress.deny）</code></pre>
+<div class="sourceCode" id="cb16"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="fu">egress</span><span class="kw">:</span></span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">mode</span><span class="kw">:</span><span class="at"> allowlist      # allowlist（默认）| off（仅排障：全放行、不写拒绝审计）</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">extra_hosts</span><span class="kw">:</span><span class="at"> </span><span class="kw">[]</span><span class="at">      </span><span class="co"># 追加主机，如 api.example.com / *.example.com / host:8443</span></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">audit</span><span class="kw">:</span><span class="at"> </span><span class="ch">true</span><span class="at">          # 拒绝时写 logs/audit.jsonl（action=egress.deny）</span></span></code></pre></div>
 <ul>
 <li><strong>自动放行</strong>：配置里的模型端点、Issue 仓库（含
 <code>api_base</code>）、镜像源（内置 +
@@ -2716,25 +2812,26 @@ OS 级沙箱；真正的隔离请配合 10.31
 盲测评测与工件导出（评测页）</h3>
 <p>桌面顶部导航「评测」，手机在「更多 → 评测」进入。</p>
 <p><strong>清单 <code>eval.yaml</code></strong>（放在项目根目录）：</p>
-<pre class="yaml"><code>name: demo-eval
-version: 1
-baseline: 3f2a...            # 冻结基线 commit，必填
-manual_success_rate: 0.6     # 人工流程对照（可选）
-manual_revision_minutes: 30  # 人工修订总耗时（可选）
-tasks:
-  - id: fix-null
-    kind: bugfix             # bugfix / tests / review / feature
-    split: blind             # blind / heldout
-    task_id: P2-fix-null     # 已有 Orcsy 任务 ID
-    acceptance:              # argv 数组，shell=False，逐条全部通过才算通过
-      - [python, -m, pytest, tests/test_null.py, -q]
-  - id: heldout-tests
-    kind: tests
-    split: heldout
-    task_id: P2-add-tests
-    tuning_used: false       # heldout 必须为 false
-    acceptance:
-      - [npm, test]</code></pre>
+<div class="sourceCode" id="cb17"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="fu">name</span><span class="kw">:</span><span class="at"> demo-eval</span></span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a><span class="fu">version</span><span class="kw">:</span><span class="at"> </span><span class="dv">1</span></span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a><span class="fu">baseline</span><span class="kw">:</span><span class="at"> 3f2a...            # 冻结基线 commit，必填</span></span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a><span class="fu">manual_success_rate</span><span class="kw">:</span><span class="at"> </span><span class="fl">0.6</span><span class="at">     # 人工流程对照（可选）</span></span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a><span class="fu">manual_revision_minutes</span><span class="kw">:</span><span class="at"> </span><span class="dv">30</span><span class="at">  # 人工修订总耗时（可选）</span></span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a><span class="fu">tasks</span><span class="kw">:</span></span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">- </span><span class="fu">id</span><span class="kw">:</span><span class="at"> fix-null</span></span>
+<span id="cb17-8"><a href="#cb17-8" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">kind</span><span class="kw">:</span><span class="at"> bugfix             # bugfix / tests / review / feature</span></span>
+<span id="cb17-9"><a href="#cb17-9" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">split</span><span class="kw">:</span><span class="at"> blind             # blind / heldout</span></span>
+<span id="cb17-10"><a href="#cb17-10" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">task_id</span><span class="kw">:</span><span class="at"> P2-fix-null     # 已有 Orcsy 任务 ID</span></span>
+<span id="cb17-11"><a href="#cb17-11" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">acceptance</span><span class="kw">:</span><span class="at">              </span><span class="co"># argv 数组，shell=False，逐条全部通过才算通过</span></span>
+<span id="cb17-12"><a href="#cb17-12" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="kw">- [</span><span class="at">python</span><span class="kw">,</span><span class="at"> -m</span><span class="kw">,</span><span class="at"> pytest</span><span class="kw">,</span><span class="at"> tests/test_null.py</span><span class="kw">,</span><span class="at"> -q</span><span class="kw">]</span></span>
+<span id="cb17-13"><a href="#cb17-13" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">- </span><span class="fu">id</span><span class="kw">:</span><span class="at"> heldout-tests</span></span>
+<span id="cb17-14"><a href="#cb17-14" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">kind</span><span class="kw">:</span><span class="at"> tests</span></span>
+<span id="cb17-15"><a href="#cb17-15" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">split</span><span class="kw">:</span><span class="at"> heldout</span></span>
+<span id="cb17-16"><a href="#cb17-16" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">task_id</span><span class="kw">:</span><span class="at"> P2-add-tests</span></span>
+<span id="cb17-17"><a href="#cb17-17" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">tuning_used</span><span class="kw">:</span><span class="at"> </span><span class="ch">false</span><span class="at">       # heldout 必须为 false</span></span>
+<span id="cb17-18"><a href="#cb17-18" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">acceptance</span><span class="kw">:</span></span>
+<span id="cb17-19"><a href="#cb17-19" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="kw">- [</span><span class="at">npm</span><span class="kw">,</span><span class="at"> test</span><span class="kw">]</span></span></code></pre></div>
 <p>使用流程：</p>
 <ol type="1">
 <li>选择项目与清单路径 →「预览清单」，核对基线、任务数和 blind/heldout
@@ -2750,7 +2847,8 @@ schema、策略快照、提示词、轨迹、复现说明与校验和）；</li>
 秒超时；验收失败不会让报告生成失败，只会把该任务记为未通过。</li>
 </ol>
 <p>CLI 也可生成：</p>
-<pre class="bash"><code>orcsy eval --manifest eval.yaml --out report.json --export bundle/</code></pre>
+<div class="sourceCode" id="cb18"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> eval <span class="at">--manifest</span> eval.yaml <span class="at">--out</span> report.json <span class="at">--export</span> bundle/</span></code></pre></div>
 <p>边界：v1 只对<strong>已有任务结果</strong>评分，不自动跑完整 Agent
 流水线；看板评测任务在内存中，重启程序后需要重新生成。</p>
 <h2 id="11-数据备份与迁移">11. 数据、备份与迁移</h2>
@@ -2830,48 +2928,56 @@ schema、策略快照、提示词、轨迹、复现说明与校验和）；</li>
 <li>各项目的 <code>tasks/</code> 和 <code>AGENT.md</code>；</li>
 <li>项目代码本身（用 Git 远端备份）。</li>
 </ul>
-<p><code>config.yaml</code> 里有 API
-Key，<strong>不要上传到公开仓库、不要发给别人</strong>。</p>
+<p>API Key 首次启动会从 <code>config.yaml</code> 迁入 OS 凭据库（Windows
+凭据管理器 / macOS Keychain / Linux Secret
+Service），<code>config.yaml</code> 只保留
+<code>api_key_ref</code>。没有可用凭据库的 headless/Docker 环境会降级到
+0600 的
+<code>secrets.json</code>；该文件仍<strong>不要上传到公开仓库、不要发给别人</strong>。</p>
 <p>内置配置备份命令（1.0 稳定化 S2）。备份内容：<code>config.yaml</code>
 + <code>sessions.json</code>（登录会话），归档一律
 <code>chmod 600</code>。</p>
-<pre class="bash"><code># 备份到内置本地目标（config.yaml 同级 backups/）
-orcsy backup-config
-
-# 备份到指定存储目标（见下方 storage_targets 注册表）
-orcsy backup-config --target my-s3
-
-# 升级失败回滚：从本地归档恢复（当前配置自动留 config.yaml.pre-restore 兜底）
-orcsy restore-config backups/orcsy-config-backup-&lt;时间戳&gt;.tar.gz
-
-# 从存储目标下载归档再恢复（第二参数是远端归档文件名）
-orcsy restore-config --target my-s3 orcsy-config-backup-&lt;时间戳&gt;.tar.gz</code></pre>
+<div class="sourceCode" id="cb19"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a><span class="co"># 备份到内置本地目标（config.yaml 同级 backups/）</span></span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> backup-config</span>
+<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a><span class="co"># 备份到指定存储目标（见下方 storage_targets 注册表）</span></span>
+<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> backup-config <span class="at">--target</span> my-s3</span>
+<span id="cb19-6"><a href="#cb19-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb19-7"><a href="#cb19-7" aria-hidden="true" tabindex="-1"></a><span class="co"># 升级失败回滚：从本地归档恢复（当前配置自动留 config.yaml.pre-restore 兜底）</span></span>
+<span id="cb19-8"><a href="#cb19-8" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> restore-config backups/orcsy-config-backup-<span class="op">&lt;</span>时间戳<span class="op">&gt;</span>.tar.gz</span>
+<span id="cb19-9"><a href="#cb19-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb19-10"><a href="#cb19-10" aria-hidden="true" tabindex="-1"></a><span class="co"># 从存储目标下载归档再恢复（第二参数是远端归档文件名）</span></span>
+<span id="cb19-11"><a href="#cb19-11" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> restore-config <span class="at">--target</span> my-s3 orcsy-config-backup-<span class="op">&lt;</span>时间戳<span class="op">&gt;</span>.tar.gz</span></code></pre></div>
 <ul>
 <li>自动备份：<strong>升级/安装新版本前会自动创建一份本地配置备份</strong>，并按
 <code>backup.target</code> 推送到远端（推送失败不阻止升级）；</li>
-<li>备份归档含 <code>api_key_ref</code> 与登录会话；Key 本体在 OS 凭据库/本机
-<code>secrets.json</code>，不在归档内，换机器恢复后需重新输入。</li>
+<li>备份归档含 <code>api_key_ref</code> 与登录会话：Key 本体在 OS
+凭据库/本机 <code>secrets.json</code>
+中，不在归档内；换机器恢复后需重新输入 Key。归档与
+<code>config.yaml</code> 同等保密等级。</li>
 </ul>
 <p>存储目标在 <code>config.yaml</code> 的 <code>storage_targets</code>
 注册表声明，<code>backup.target</code> 引用其名（<code>local</code>
 为内置本地目标，无需声明）：</p>
-<pre class="yaml"><code>storage_targets:
-  my-webdav:
-    type: webdav
-    url: https://dav.example.com/orcsy/   # WebDAV 目录 URL
-    username: &quot;&quot;                          # 可选；留空 = 匿名
-    password: &quot;&quot;                    # Basic Auth 密码
-  my-s3:
-    type: s3
-    endpoint: https://s3.example.com      # 空 = AWS；MinIO/兼容空间填 endpoint
-    bucket: orcsy-backups
-    region: us-east-1
-    access_key: &quot;&quot;
-    secret_key: &quot;&quot;
-backup:
-  enabled: false          # 升级前自动备份是否也推送到远端（本地始终留一份）
-  target: my-s3           # storage_targets 目标名；local = 内置本地
-  keep_last: 10           # 本地保留份数</code></pre>
+<div class="sourceCode" id="cb20"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="fu">storage_targets</span><span class="kw">:</span></span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">my-webdav</span><span class="kw">:</span></span>
+<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">type</span><span class="kw">:</span><span class="at"> webdav</span></span>
+<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">url</span><span class="kw">:</span><span class="at"> https://dav.example.com/orcsy/   # WebDAV 目录 URL</span></span>
+<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">username</span><span class="kw">:</span><span class="at"> </span><span class="st">&quot;&quot;</span><span class="at">                          </span><span class="co"># 可选；留空 = 匿名</span></span>
+<span id="cb20-6"><a href="#cb20-6" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">password</span><span class="kw">:</span><span class="at"> </span><span class="st">&quot;&quot;</span><span class="at">                    </span><span class="co"># Basic Auth 密码</span></span>
+<span id="cb20-7"><a href="#cb20-7" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">my-s3</span><span class="kw">:</span></span>
+<span id="cb20-8"><a href="#cb20-8" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">type</span><span class="kw">:</span><span class="at"> s3</span></span>
+<span id="cb20-9"><a href="#cb20-9" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">endpoint</span><span class="kw">:</span><span class="at"> https://s3.example.com      # 空 = AWS；MinIO/兼容空间填 endpoint</span></span>
+<span id="cb20-10"><a href="#cb20-10" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">bucket</span><span class="kw">:</span><span class="at"> orcsy-backups</span></span>
+<span id="cb20-11"><a href="#cb20-11" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">region</span><span class="kw">:</span><span class="at"> us-east-1</span></span>
+<span id="cb20-12"><a href="#cb20-12" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">access_key</span><span class="kw">:</span><span class="at"> </span><span class="st">&quot;&quot;</span></span>
+<span id="cb20-13"><a href="#cb20-13" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">secret_key</span><span class="kw">:</span><span class="at"> </span><span class="st">&quot;&quot;</span></span>
+<span id="cb20-14"><a href="#cb20-14" aria-hidden="true" tabindex="-1"></a><span class="fu">backup</span><span class="kw">:</span></span>
+<span id="cb20-15"><a href="#cb20-15" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">enabled</span><span class="kw">:</span><span class="at"> </span><span class="ch">false</span><span class="at">          # 升级前自动备份是否也推送到远端（本地始终留一份）</span></span>
+<span id="cb20-16"><a href="#cb20-16" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">target</span><span class="kw">:</span><span class="at"> my-s3           # storage_targets 目标名；local = 内置本地</span></span>
+<span id="cb20-17"><a href="#cb20-17" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">keep_last</span><span class="kw">:</span><span class="at"> </span><span class="dv">10</span><span class="at">           # 本地保留份数</span></span></code></pre></div>
 <p>支持三种目标类型：<code>local</code>（本地目录）、<code>webdav</code>（WebDAV
 PUT + Basic Auth，覆盖主流 NAS/网盘）、<code>s3</code>（S3 兼容协议，如
 MinIO、以及腾讯云 COS / 阿里云 OSS 等提供的 S3 兼容接入点；登录用 AWS
@@ -2881,11 +2987,12 @@ V4，无需额外依赖）。远程目标主机会自动加入出网白名单。
 <h3 id="113-项目归档">11.3 项目归档</h3>
 <p>把一个项目的任务快照一键打包推送到存储目标（定位是「快照分发 /
 合规审计」，与 Git 远端互不替代）：</p>
-<pre class="bash"><code># 归档到内置本地目标（数据目录 archive/）
-orcsy archive-project demo
-
-# 归档到指定存储目标，并附带 runs/&lt;项目&gt; 运行台账
-orcsy archive-project demo --target my-s3 --include-runs</code></pre>
+<div class="sourceCode" id="cb21"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a><span class="co"># 归档到内置本地目标（数据目录 archive/）</span></span>
+<span id="cb21-2"><a href="#cb21-2" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> archive-project demo</span>
+<span id="cb21-3"><a href="#cb21-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb21-4"><a href="#cb21-4" aria-hidden="true" tabindex="-1"></a><span class="co"># 归档到指定存储目标，并附带 runs/&lt;项目&gt; 运行台账</span></span>
+<span id="cb21-5"><a href="#cb21-5" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> archive-project demo <span class="at">--target</span> my-s3 <span class="at">--include-runs</span></span></code></pre></div>
 <p>归档内容：<code>tasks/*.md</code>（含 <code>done/</code> 归档）+
 <code>AGENT.md</code> + 项目记忆文档（<code>ARCHITECTURE.md</code> /
 <code>PROJECT_NOTES.md</code> /
@@ -3033,8 +3140,9 @@ UAC，点「是」继续；取消则不更新，程序照常运行；</li>
 <h3 id="1210-能不用看板只当命令行调度器吗">12.10
 能不用看板，只当命令行调度器吗</h3>
 <p>可以：</p>
-<pre class="bash"><code>orcsy run --config config.yaml          # 持续调度
-orcsy run --config config.yaml --once   # 单轮，适合 Windows 计划任务 / cron</code></pre>
+<div class="sourceCode" id="cb22"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> run <span class="at">--config</span> config.yaml          <span class="co"># 持续调度</span></span>
+<span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> run <span class="at">--config</span> config.yaml <span class="at">--once</span>   <span class="co"># 单轮，适合 Windows 计划任务 / cron</span></span></code></pre></div>
 <p>看板模式也可以加
 <code>--no-sched</code>，只保留手动「立即扫描」。</p>
 <h3 id="1211-托盘图标没出现--不想要托盘">12.11 托盘图标没出现 /
@@ -3084,7 +3192,8 @@ commit/push；</li>
 </tr>
 <tr>
 <td>任务（Task）</td>
-<td>描述要做什么的任务文件；你手写 Markdown，或由远程 Issue 导入生成</td>
+<td>描述要做什么的任务文件；你手写 Markdown，或由远程 Issue
+导入生成</td>
 </tr>
 <tr>
 <td>优先级（P0~P4）</td>
@@ -3143,111 +3252,104 @@ commit/push；</li>
 <hr />
 <h2 id="14-附录任务模板与命令速查">14. 附录：任务模板与命令速查</h2>
 <h3 id="141-通用任务模板">14.1 通用任务模板</h3>
-<pre class="markdown"><code>---
-title: 一句话说明要做什么
-priority: P2
-status: open
-labels: [bug]
-assignee:
----
-
-## 背景 / 现象
-
-现在是什么情况？哪里不对？
-
-## 复现步骤（Bug 必填）
-
-1. …
-2. …
-3. …
-
-## 期望结果
-
-做成什么样算完成？
-
-## 验收标准
-
-- [ ] …
-- [ ] …
-
-## 约束
-
-- 只改哪些文件/模块；
-- 不要改哪些东西；
-- 必须通过哪个测试/构建命令。</code></pre>
+<div class="sourceCode" id="cb23"><pre
+class="sourceCode markdown"><code class="sourceCode markdown"><span id="cb23-1"><a href="#cb23-1" aria-hidden="true" tabindex="-1"></a><span class="co">---</span></span>
+<span id="cb23-2"><a href="#cb23-2" aria-hidden="true" tabindex="-1"></a><span class="an">title:</span><span class="co"> 一句话说明要做什么</span></span>
+<span id="cb23-3"><a href="#cb23-3" aria-hidden="true" tabindex="-1"></a><span class="an">priority:</span><span class="co"> P2</span></span>
+<span id="cb23-4"><a href="#cb23-4" aria-hidden="true" tabindex="-1"></a><span class="an">status:</span><span class="co"> open</span></span>
+<span id="cb23-5"><a href="#cb23-5" aria-hidden="true" tabindex="-1"></a><span class="an">labels:</span><span class="co"> [bug]</span></span>
+<span id="cb23-6"><a href="#cb23-6" aria-hidden="true" tabindex="-1"></a><span class="an">assignee:</span></span>
+<span id="cb23-7"><a href="#cb23-7" aria-hidden="true" tabindex="-1"></a><span class="co">---</span></span>
+<span id="cb23-8"><a href="#cb23-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-9"><a href="#cb23-9" aria-hidden="true" tabindex="-1"></a><span class="fu">## 背景 / 现象</span></span>
+<span id="cb23-10"><a href="#cb23-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-11"><a href="#cb23-11" aria-hidden="true" tabindex="-1"></a>现在是什么情况？哪里不对？</span>
+<span id="cb23-12"><a href="#cb23-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-13"><a href="#cb23-13" aria-hidden="true" tabindex="-1"></a><span class="fu">## 复现步骤（Bug 必填）</span></span>
+<span id="cb23-14"><a href="#cb23-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-15"><a href="#cb23-15" aria-hidden="true" tabindex="-1"></a><span class="ss">1. </span>…</span>
+<span id="cb23-16"><a href="#cb23-16" aria-hidden="true" tabindex="-1"></a><span class="ss">2. </span>…</span>
+<span id="cb23-17"><a href="#cb23-17" aria-hidden="true" tabindex="-1"></a><span class="ss">3. </span>…</span>
+<span id="cb23-18"><a href="#cb23-18" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-19"><a href="#cb23-19" aria-hidden="true" tabindex="-1"></a><span class="fu">## 期望结果</span></span>
+<span id="cb23-20"><a href="#cb23-20" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-21"><a href="#cb23-21" aria-hidden="true" tabindex="-1"></a>做成什么样算完成？</span>
+<span id="cb23-22"><a href="#cb23-22" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-23"><a href="#cb23-23" aria-hidden="true" tabindex="-1"></a><span class="fu">## 验收标准</span></span>
+<span id="cb23-24"><a href="#cb23-24" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-25"><a href="#cb23-25" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span><span class="va">[ ]</span> …</span>
+<span id="cb23-26"><a href="#cb23-26" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span><span class="va">[ ]</span> …</span>
+<span id="cb23-27"><a href="#cb23-27" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-28"><a href="#cb23-28" aria-hidden="true" tabindex="-1"></a><span class="fu">## 约束</span></span>
+<span id="cb23-29"><a href="#cb23-29" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-30"><a href="#cb23-30" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>只改哪些文件/模块；</span>
+<span id="cb23-31"><a href="#cb23-31" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>不要改哪些东西；</span>
+<span id="cb23-32"><a href="#cb23-32" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>必须通过哪个测试/构建命令。</span></code></pre></div>
 <h3 id="142-常用命令速查">14.2 常用命令速查</h3>
-<pre class="bash"><code># 初始化（源码运行）
-uv run orcsy init --dir run
-
-# 校验配置与任务格式
-uv run orcsy validate --config run/config.yaml
-
-# 启动看板（含定时调度）
-uv run orcsy web --config run/config.yaml
-
-# 只跑一轮
-uv run orcsy run --config run/config.yaml --once
-
-# 持续调度（无看板）
-uv run orcsy run --config run/config.yaml
-
-# 换端口
-uv run orcsy web --config run/config.yaml --port 8080
-
-# 允许局域网访问（务必设置密码）
-uv run orcsy web --config run/config.yaml --host 0.0.0.0
-
-# 生成盲测评测报告与工件包
-uv run orcsy eval --manifest eval.yaml --out report.json --export bundle/
-
-# Docker
-docker compose up -d --build
-docker compose logs -f
-docker compose down
-
-# Linux systemd
-systemctl status orcsy
-sudo systemctl restart orcsy
-journalctl -u orcsy -f</code></pre>
+<div class="sourceCode" id="cb24"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb24-1"><a href="#cb24-1" aria-hidden="true" tabindex="-1"></a><span class="co"># 初始化（源码运行）</span></span>
+<span id="cb24-2"><a href="#cb24-2" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy init <span class="at">--dir</span> run</span>
+<span id="cb24-3"><a href="#cb24-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-4"><a href="#cb24-4" aria-hidden="true" tabindex="-1"></a><span class="co"># 校验配置与任务格式</span></span>
+<span id="cb24-5"><a href="#cb24-5" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy validate <span class="at">--config</span> run/config.yaml</span>
+<span id="cb24-6"><a href="#cb24-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-7"><a href="#cb24-7" aria-hidden="true" tabindex="-1"></a><span class="co"># 启动看板（含定时调度）</span></span>
+<span id="cb24-8"><a href="#cb24-8" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy web <span class="at">--config</span> run/config.yaml</span>
+<span id="cb24-9"><a href="#cb24-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-10"><a href="#cb24-10" aria-hidden="true" tabindex="-1"></a><span class="co"># 只跑一轮</span></span>
+<span id="cb24-11"><a href="#cb24-11" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy run <span class="at">--config</span> run/config.yaml <span class="at">--once</span></span>
+<span id="cb24-12"><a href="#cb24-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-13"><a href="#cb24-13" aria-hidden="true" tabindex="-1"></a><span class="co"># 持续调度（无看板）</span></span>
+<span id="cb24-14"><a href="#cb24-14" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy run <span class="at">--config</span> run/config.yaml</span>
+<span id="cb24-15"><a href="#cb24-15" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-16"><a href="#cb24-16" aria-hidden="true" tabindex="-1"></a><span class="co"># 换端口</span></span>
+<span id="cb24-17"><a href="#cb24-17" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy web <span class="at">--config</span> run/config.yaml <span class="at">--port</span> 8080</span>
+<span id="cb24-18"><a href="#cb24-18" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-19"><a href="#cb24-19" aria-hidden="true" tabindex="-1"></a><span class="co"># 允许局域网访问（务必设置密码）</span></span>
+<span id="cb24-20"><a href="#cb24-20" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy web <span class="at">--config</span> run/config.yaml <span class="at">--host</span> 0.0.0.0</span>
+<span id="cb24-21"><a href="#cb24-21" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-22"><a href="#cb24-22" aria-hidden="true" tabindex="-1"></a><span class="co"># 生成盲测评测报告与工件包</span></span>
+<span id="cb24-23"><a href="#cb24-23" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy eval <span class="at">--manifest</span> eval.yaml <span class="at">--out</span> report.json <span class="at">--export</span> bundle/</span>
+<span id="cb24-24"><a href="#cb24-24" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-25"><a href="#cb24-25" aria-hidden="true" tabindex="-1"></a><span class="co"># Docker</span></span>
+<span id="cb24-26"><a href="#cb24-26" aria-hidden="true" tabindex="-1"></a><span class="ex">docker</span> compose up <span class="at">-d</span> <span class="at">--build</span></span>
+<span id="cb24-27"><a href="#cb24-27" aria-hidden="true" tabindex="-1"></a><span class="ex">docker</span> compose logs <span class="at">-f</span></span>
+<span id="cb24-28"><a href="#cb24-28" aria-hidden="true" tabindex="-1"></a><span class="ex">docker</span> compose down</span>
+<span id="cb24-29"><a href="#cb24-29" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-30"><a href="#cb24-30" aria-hidden="true" tabindex="-1"></a><span class="co"># Linux systemd</span></span>
+<span id="cb24-31"><a href="#cb24-31" aria-hidden="true" tabindex="-1"></a><span class="ex">systemctl</span> status orcsy</span>
+<span id="cb24-32"><a href="#cb24-32" aria-hidden="true" tabindex="-1"></a><span class="fu">sudo</span> systemctl restart orcsy</span>
+<span id="cb24-33"><a href="#cb24-33" aria-hidden="true" tabindex="-1"></a><span class="ex">journalctl</span> <span class="at">-u</span> orcsy <span class="at">-f</span></span></code></pre></div>
 <h3 id="143-最小配置示例">14.3 最小配置示例</h3>
-<pre class="yaml"><code>llm:
-  provider: openai
-  api_key: &quot;sk-你的密钥&quot;
-  base_url: https://api.deepseek.com/v1
-  model: deepseek-chat
-
-scheduler:
-  interval_seconds: 300
-  max_parallel_agents: 1
-
-web:
-  host: 127.0.0.1
-  port: 5116
-  open_browser: true
-  auth_password: &quot;&quot;
-
-projects:
-  - name: my-app
-    path: D:/Repos/my-app
-    enabled: true</code></pre>
+<div class="sourceCode" id="cb25"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb25-1"><a href="#cb25-1" aria-hidden="true" tabindex="-1"></a><span class="fu">llm</span><span class="kw">:</span></span>
+<span id="cb25-2"><a href="#cb25-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">provider</span><span class="kw">:</span><span class="at"> openai</span></span>
+<span id="cb25-3"><a href="#cb25-3" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="co"># 首次启动自动迁移为 api_key_ref；也可直接填 secret://orcsy/llm/default</span></span>
+<span id="cb25-4"><a href="#cb25-4" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">api_key</span><span class="kw">:</span><span class="at"> </span><span class="st">&quot;sk-你的密钥&quot;</span></span>
+<span id="cb25-5"><a href="#cb25-5" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">base_url</span><span class="kw">:</span><span class="at"> https://api.deepseek.com/v1</span></span>
+<span id="cb25-6"><a href="#cb25-6" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">model</span><span class="kw">:</span><span class="at"> deepseek-chat</span></span>
+<span id="cb25-7"><a href="#cb25-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb25-8"><a href="#cb25-8" aria-hidden="true" tabindex="-1"></a><span class="fu">scheduler</span><span class="kw">:</span></span>
+<span id="cb25-9"><a href="#cb25-9" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">interval_seconds</span><span class="kw">:</span><span class="at"> </span><span class="dv">300</span></span>
+<span id="cb25-10"><a href="#cb25-10" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">max_parallel_agents</span><span class="kw">:</span><span class="at"> </span><span class="dv">1</span></span>
+<span id="cb25-11"><a href="#cb25-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb25-12"><a href="#cb25-12" aria-hidden="true" tabindex="-1"></a><span class="fu">web</span><span class="kw">:</span></span>
+<span id="cb25-13"><a href="#cb25-13" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">host</span><span class="kw">:</span><span class="at"> 127.0.0.1</span></span>
+<span id="cb25-14"><a href="#cb25-14" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">port</span><span class="kw">:</span><span class="at"> </span><span class="dv">5116</span></span>
+<span id="cb25-15"><a href="#cb25-15" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">open_browser</span><span class="kw">:</span><span class="at"> </span><span class="ch">true</span></span>
+<span id="cb25-16"><a href="#cb25-16" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">auth_password</span><span class="kw">:</span><span class="at"> </span><span class="st">&quot;&quot;</span></span>
+<span id="cb25-17"><a href="#cb25-17" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb25-18"><a href="#cb25-18" aria-hidden="true" tabindex="-1"></a><span class="fu">projects</span><span class="kw">:</span></span>
+<span id="cb25-19"><a href="#cb25-19" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">- </span><span class="fu">name</span><span class="kw">:</span><span class="at"> my-app</span></span>
+<span id="cb25-20"><a href="#cb25-20" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">path</span><span class="kw">:</span><span class="at"> D:/Repos/my-app</span></span>
+<span id="cb25-21"><a href="#cb25-21" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">enabled</span><span class="kw">:</span><span class="at"> </span><span class="ch">true</span></span></code></pre></div>
 <blockquote>
 <p>更完整的配置项说明见仓库根目录的 <code>config.example.yaml</code> 和
 <code>README.zh-CN.md</code>。</p>
 </blockquote>
 <hr />
 <p><strong>把重复劳动交给 Orcsy，把时间留给更重要的事。</strong></p>
-
-
-
-
-
-
-
-
-
-
-
-  </article>
+</article>
 </main>
 
 

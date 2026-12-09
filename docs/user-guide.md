@@ -358,10 +358,14 @@ Click **Projects & Settings** in the top bar, then find the first card: **🤖 L
 | temperature | Default `0.2` is fine | Higher = more creative; lower is better for code |
 | max_tokens | Default `8192` is fine | Auto-adjusted to the model limit after fetching the list |
 | max_context_tokens | Default `131072` is fine | Same as above |
-| timeout_seconds | Default `300` seconds | Use `600`–`900` for long/thinking models; `-1` means no timeout |
+| timeout_seconds | Default `300` seconds | Use `600`–`1800` for long/thinking models; `-1` means no timeout — if the provider/proxy hangs, force-stop the task from the dashboard |
+| retry_count | Default `5` | On 429 / 5xx / timeout / network errors the task **stays in progress** and retries (excluding the first attempt; `0` = no retry); it is marked blocked only after the cap is exhausted |
+| retry_cooldown_seconds | Default `0` | Minimum wait before each retry; `0` = built-in exponential backoff (2/4/8/15/30s). Set `60`–`300` for long rate-limit windows |
 | Enable model thinking | Off by default | Only turn on if you want to see the thinking process; unsupported models may fail |
 
 Each AI commit-message generation request follows this timeout setting, including `-1` for no timeout; it does not use the short-request caps for connection tests or model-list queries. If generation times out, retry or enter the commit message manually. Task status and workspace contents remain unchanged, so there is no need to reset any task to open.
+
+A task that is executing cannot change status from the task dialog (keeping the **Force stop** entry available). If its task file is deleted, archived, or its status is changed externally, the watchdog aborts the still-running execution thread and the scheduler recovers.
 
 ### 5.3 Common providers
 
@@ -499,7 +503,7 @@ Click **New task** under the project card. You can fill in:
 
 Click **Save**. The task enters `open` (to-do) status.
 
-> ⚠️ Only **open** tasks are directly editable. In-progress, blocked, and completed tasks open read-only. To change one, click **Requeue** first.
+> ⚠️ Only **open** tasks are directly editable. In-progress, blocked, and completed tasks open read-only. To change one, click **Requeue** first. In-progress tasks cannot change status here, so **Force stop** stays reachable; if the task file is deleted, archived, or changed externally, the watchdog aborts the execution thread and the scheduler recovers.
 
 ### 7.3 How to choose a priority
 
@@ -888,13 +892,25 @@ Settings → **🔔 Notifications**:
 - Manual stops (cancelled) stay silent;
 - With `--no-tray`, there is no tray and therefore no system-notification channel.
 
+#### External alerts (email / Webhook)
+
+Settings → **🔔 Notifications & App → Alerts**, or the `alerts` section in `config.yaml`. Off by default; push events you care about to your phone/email when you are away:
+
+- **Events**: task done/blocked, review rejected/review error, pending approval (tool / merge risk / quorum / task), project circuit breaker, budget pause;
+- **Channels**: SMTP email and HTTP Webhook (optional HMAC signature header); each channel has **Send test** (saves the current form first); actual delivery also requires the master switch and the channel switch;
+- **Rules**: per-event switch, channel, cooldown, repeat interval and repeat count. Cooldown prevents rapid duplicate sends; repeats apply only to persistent states (pending approval / breaker / budget pause) and stop once handled; a global per-minute cap prevents flooding;
+- **Timing**: done / blocked / review events are sent at task wrap-up; state events such as pending approval are scanned every 30 seconds (configurable);
+- **Credentials**: SMTP password / Webhook signing secret are stored in the local credential store (headless: 0600 `secrets.json`); `config.yaml` keeps only a `secret://` reference and the dashboard returns masks only;
+- **Egress**: Webhook URLs are automatically allowlisted; SMTP connects directly to your server and is not subject to the HTTP allowlist;
+- **Best effort**: delivery failures are logged and audited only and never affect task execution.
+
 ### 10.8 Data masking (secrets never leave the machine)
 
 When an Agent works, it reads workspace files, runs commands, and receives task descriptions — if any of them contain API keys or database passwords, the raw text would be sent to your configured model provider. Data masking removes such content locally **before sending**:
 
 - **Processing happens only in memory**: no temp files, never logged, mapping cleared as soon as the task ends — no masking data ever touches disk;
 - **High-confidence rules on by default**: only tokens whose format proves they are sensitive — `sk-`-style API keys, GitHub/GitLab tokens, AWS/Google/Slack keys, JWTs, PEM private-key blocks, `Bearer` headers, `token=` URL parameters, database-connection-string passwords;
-- **Readable placeholders**: the model sees `[REDACTED:api_key:{{API_KEY_6mnvbp6t}}]` — distinct placeholders let it tell multiple keys apart;
+- **Readable placeholders**: the model sees `[REDACTED:api_key:abc123]` — distinct placeholders let it tell multiple keys apart;
 - **Write-back restores the original**: when the model writes a placeholder into a file ("copy the key into the CI script", "rewrite .env"), the real value is restored before it hits disk — key-copying tasks still work;
 - **finish summaries stay masked**: task summaries contain placeholders, so keys never land in task files;
 - **Key-value enhanced rules off by default**: rules like `api_key=xxx` / `"password": "xxx"` are broad but also replace the fake keys in docs and test fixtures (the model then reads placeholders instead of the original text) — enable only when your workspace has no such content;
@@ -1008,7 +1024,16 @@ After a task finishes and before its changes are merged and archived, Orcsy can 
 **Limits can be unlimited:** both the rework limit (default 2) and the per-task turn limit (`max_agent_turns`) accept **`-1` = no limit**:
 
 - Rework limit `-1`: a failed review keeps sending the task back **forever** instead of blocking it for humans (use for "must pass" work; it keeps consuming tokens);
-- Turn limit `-1`: the task may run any number of rounds. Loop guards still protect you (the same file read more than 5 times is blocked; a coding role reading 20 consecutive turns without writing is force-stopped; 3 turns without any tool call counts as stuck), so it will not spin forever, but long tasks really can run many rounds.
+- Turn limit `-1`: the task may run any number of rounds. Layered loop guards still protect you, so it will not spin forever, but long tasks really can run many rounds:
+  - the same file read more than 5 times cumulatively is blocked; coding roles that keep reading without writing hit a "write checkpoint", then a fuse;
+  - identical arguments: warn at 3, fuse at 8 (`run_command` service polling is relaxed to 12);
+  - changed arguments but the same result: warn at 3, fuse at 6 (`run_command` 10; low-information results such as `ok`/success 12, to avoid killing normal clicks);
+  - alternating A/B results: the same result 5 times in the last 10 calls fuses;
+  - consecutive rounds with no file change and no new result: warn at 10, fuse at 16;
+  - repeated identical narration without progress: warn at 3, fuse at 6; 3 consecutive turns without any tool call count as stuck;
+  - pure polling (screenshots / waits / logs): fuse after 60 consecutive calls; use `browser_wait` to wait for a condition.
+
+  Successful file writes / task splits reset repeat counters; polling tools (`browser_snapshot`, `browser_wait`, `browser_console`, `browser_network`, `dev_server_logs`) are exempt. Guards only end detected spins and never impose an overall round cap on `-1`.
 
 **Badges on the dashboard:** `🔍 Pending review` on a task card means it has finished and is being reviewed or waiting for a re-review; `🔍 Rework ×N` means it has been sent back by review N times. Project cards show a **Review on / Review off / Review model conflict** status.
 

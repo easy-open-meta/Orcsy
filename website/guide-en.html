@@ -289,11 +289,11 @@ what it can do for you</h2>
 Issue — into work done for you.</strong> You describe what you want in a
 Markdown file, or let Orcsy import open Issues from GitHub / Gitee /
 GitLab / Gitea as tasks. Orcsy periodically checks the task list, hands
-the task to an AI agent, and lets it read code, edit files, and run tests
-inside your project. When it finishes, a <strong>second model reviews the
-work independently</strong>, the changes land in the working tree
-<strong>awaiting your confirmation to commit</strong> — and every step
-leaves a run ledger you can replay.</p>
+the task to an AI agent, and lets it read code, edit files, and run
+tests inside your project. When it finishes, a <strong>second model
+reviews the work independently</strong>, the changes land in the working
+tree <strong>awaiting your confirmation to commit</strong> — and every
+step leaves a run ledger you can replay.</p>
 <p>A simple way to picture the roles:</p>
 <ul>
 <li><strong>You</strong> are the product owner: you write down what to
@@ -377,13 +377,13 @@ acceptance criteria.</p>
 <li>create a task by clicking in the dashboard;</li>
 <li>drop a <code>.md</code> file into <code>tasks/</code>;</li>
 <li>edit the file in any text editor;</li>
-<li>bind a remote repository (GitHub / Gitee / GitLab / Gitea) in project
-settings and import open Issues on demand or on a schedule (see
+<li>bind a remote repository (GitHub / Gitee / GitLab / Gitea) in
+project settings and import open Issues on demand or on a schedule (see
 <a href="#104-issue-import">10.4 Issue import</a>).</li>
 </ul>
-<p>The first three are equivalent, because the dashboard edits those same
-files; imported Issues also become regular Markdown task files under
-<code>tasks/</code> and stay editable.</p>
+<p>The first three are equivalent, because the dashboard edits those
+same files; imported Issues also become regular Markdown task files
+under <code>tasks/</code> and stay editable.</p>
 <h3 id="33-agent">3.3 Agent</h3>
 <p>Each project has its own dedicated Agent. It is not a robot that sits
 around all day; it is an executor that wakes up when there is a
@@ -506,7 +506,10 @@ after installation</h4>
 <li><strong>Data directory</strong>:
 <code>C:\Users\&lt;you&gt;\AppData\Roaming\Orcsy</code>
 <ul>
-<li><code>config.yaml</code>: configuration (contains your API key —
+<li><code>config.yaml</code>: configuration (after first launch it
+stores only <code>api_key_ref</code>, never the plaintext key);</li>
+<li><code>secrets.json</code>: only present in the headless/file
+fallback when no OS credential store is available (0600 permissions —
 <strong>do not share it</strong>);</li>
 <li><code>skills\</code>: skill library;</li>
 <li><code>logs\</code>: run logs;</li>
@@ -528,24 +531,25 @@ Option 2: run from source (for people who want the source)</h3>
 <p>Prerequisite: <a href="https://docs.astral.sh/uv/">uv</a> is
 installed. You do not need Python preinstalled; <code>uv</code> prepares
 Python 3.11+ for you.</p>
-<pre class="bash"><code># 1. Get the source
-git clone https://gitee.com/java-and-net/Orcsy.git orcsy
-cd orcsy
-
-# 2. Install dependencies
-uv sync
-
-# 3. Generate config and templates under run/
-uv run orcsy init --dir run
-
-# 4. Edit run/config.yaml: at least api_key, base_url, model
-#    Then point projects at your own project (absolute path)
-
-# 5. Validate config and task files
-uv run orcsy validate --config run/config.yaml
-
-# 6. Start the dashboard (also starts the scheduler and opens the browser)
-uv run orcsy web --config run/config.yaml</code></pre>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co"># 1. Get the source</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> clone https://gitee.com/java-and-net/Orcsy.git orcsy</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="bu">cd</span> orcsy</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="co"># 2. Install dependencies</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> sync</span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a><span class="co"># 3. Generate config and templates under run/</span></span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy init <span class="at">--dir</span> run</span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a><span class="co"># 4. Edit run/config.yaml: at least api_key, base_url, model</span></span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a><span class="co">#    Then point projects at your own project (absolute path)</span></span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a><span class="co"># 5. Validate config and task files</span></span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy validate <span class="at">--config</span> run/config.yaml</span>
+<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a><span class="co"># 6. Start the dashboard (also starts the scheduler and opens the browser)</span></span>
+<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy web <span class="at">--config</span> run/config.yaml</span></code></pre></div>
 <p>Useful flags:</p>
 <table>
 <thead>
@@ -579,21 +583,23 @@ password</strong>)</td>
 </tbody>
 </table>
 <p>If you only want a command-line scheduler without the dashboard:</p>
-<pre class="bash"><code>uv run orcsy run --config run/config.yaml          # keep scheduling
-uv run orcsy run --config run/config.yaml --once   # run one cycle and exit (Task Scheduler / cron)</code></pre>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy run <span class="at">--config</span> run/config.yaml          <span class="co"># keep scheduling</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy run <span class="at">--config</span> run/config.yaml <span class="at">--once</span>   <span class="co"># run one cycle and exit (Task Scheduler / cron)</span></span></code></pre></div>
 <h3 id="44-option-3-docker-server--nas">4.4 Option 3: Docker (server /
 NAS)</h3>
 <p>Prerequisites: Docker and Docker Compose are installed.</p>
-<pre class="bash"><code># 1. Build and start from the repository root
-docker compose up -d --build
-
-# 2. First start generates ./orcsy-data/config.yaml
-#    The container listens on 0.0.0.0, so a login password is mandatory;
-#    otherwise startup is refused. Edit web.auth_password, then:
-docker compose restart
-
-# 3. Open the dashboard
-#    http://&lt;server-ip&gt;:5116</code></pre>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="co"># 1. Build and start from the repository root</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="ex">docker</span> compose up <span class="at">-d</span> <span class="at">--build</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="co"># 2. First start generates ./orcsy-data/config.yaml</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a><span class="co">#    The container listens on 0.0.0.0, so a login password is mandatory;</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a><span class="co">#    otherwise startup is refused. Edit web.auth_password, then:</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a><span class="ex">docker</span> compose restart</span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a><span class="co"># 3. Open the dashboard</span></span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a><span class="co">#    http://&lt;server-ip&gt;:5116</span></span></code></pre></div>
 <p>Volume mapping:</p>
 <table>
 <thead>
@@ -620,9 +626,9 @@ docker compose restart
 <p><strong>Runner note:</strong> <code>docker compose up -d</code>
 starts two containers from the same image: <code>orcsy</code>
 (dashboard/scheduler/LLM/<code>/data</code>) and
-<code>orcsy-runner</code> (executes <code>run_command</code> and optional LSP queries). The
-Runner mounts <code>./projects</code> but <strong>not
-<code>/data</code></strong>, so Agent commands cannot read
+<code>orcsy-runner</code> (executes <code>run_command</code> and
+optional LSP queries). The Runner mounts <code>./projects</code> but
+<strong>not <code>/data</code></strong>, so Agent commands cannot read
 <code>config.yaml</code> or API keys. You still deploy once; no manual
 second deployment. If the Runner is unavailable,
 <code>run_command</code> fails closed instead of silently falling back
@@ -658,10 +664,11 @@ Providing build/test tools for Agents (volume mounts / env.vars)</h4>
 container. Three ways to fill the gaps:</p>
 <p><strong>(1) Volume mounts (self-contained tools)</strong> — edit
 <code>volumes</code> in <code>docker-compose.yml</code>:</p>
-<pre class="yaml"><code>volumes:
-  - ./orcsy-data:/data
-  - ./projects:/projects
-  - ./team-tools:/usr/local/bin/team-tools   # custom tool directory</code></pre>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="fu">volumes</span><span class="kw">:</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">- </span><span class="at">./orcsy-data:/data</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">- </span><span class="at">./projects:/projects</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">- </span><span class="at">./team-tools:/usr/local/bin/team-tools   # custom tool directory</span></span></code></pre></div>
 <ul>
 <li>Command execution automatically appends common dirs to
 <code>PATH</code>: <code>/usr/local/bin</code>,
@@ -677,10 +684,11 @@ single-file test runners.</li>
 <code>env.vars</code> of <code>config.yaml</code> (or Settings →
 Environment) are injected into every Agent subprocess (command
 execution, tests, builds, subagents), overriding defaults:</p>
-<pre class="yaml"><code>env:
-  vars:
-    JAVA_HOME: /opt/jdk
-    PATH: /opt/team-tools:/usr/local/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin</code></pre>
+<div class="sourceCode" id="cb5"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="fu">env</span><span class="kw">:</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">vars</span><span class="kw">:</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">JAVA_HOME</span><span class="kw">:</span><span class="at"> /opt/jdk</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">PATH</span><span class="kw">:</span><span class="at"> /opt/team-tools:/usr/local/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin</span></span></code></pre></div>
 <p>Note <code>PATH</code> is <strong>replaced wholesale</strong> (no
 <code>$PATH</code> expansion) — write it out in full. Dashboard saves
 take effect immediately.</p>
@@ -704,16 +712,17 @@ container recreation).</p>
 service</h3>
 <p>Prerequisites: Linux server, root access, <code>git</code>
 installed.</p>
-<pre class="bash"><code># Run from the repository root (as root)
-sudo bash deploy/linux/install.sh
-
-# The installer will:
-# - install uv if needed
-# - create a dedicated orcsy user
-# - install the program under /opt/orcsy
-# - put data under /var/lib/orcsy
-# - use /srv/orcsy-projects for managed projects
-# - generate a random login password and print it</code></pre>
+<div class="sourceCode" id="cb6"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Run from the repository root (as root)</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="fu">sudo</span> bash deploy/linux/install.sh</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a><span class="co"># The installer will:</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a><span class="co"># - install uv if needed</span></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a><span class="co"># - create a dedicated orcsy user</span></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a><span class="co"># - install the program under /opt/orcsy</span></span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a><span class="co"># - put data under /var/lib/orcsy</span></span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a><span class="co"># - use /srv/orcsy-projects for managed projects</span></span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a><span class="co"># - generate a random login password and print it</span></span></code></pre></div>
 <p>After installation:</p>
 <ol type="1">
 <li>Open <code>http://&lt;server-ip&gt;:5116</code> in a browser;</li>
@@ -723,10 +732,11 @@ Settings</strong>; when creating a project, use
 <code>/srv/orcsy-projects/&lt;name&gt;</code> as the path.</li>
 </ol>
 <p>Service commands:</p>
-<pre class="bash"><code>systemctl status orcsy          # status
-sudo systemctl restart orcsy    # restart after editing /var/lib/orcsy/config.yaml
-journalctl -u orcsy -f          # follow logs
-sudo bash deploy/linux/uninstall.sh   # uninstall (data directory is kept by default)</code></pre>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="ex">systemctl</span> status orcsy          <span class="co"># status</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="fu">sudo</span> systemctl restart orcsy    <span class="co"># restart after editing /var/lib/orcsy/config.yaml</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a><span class="ex">journalctl</span> <span class="at">-u</span> orcsy <span class="at">-f</span>          <span class="co"># follow logs</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a><span class="fu">sudo</span> bash deploy/linux/uninstall.sh   <span class="co"># uninstall (data directory is kept by default)</span></span></code></pre></div>
 <p>If the server has a firewall, allow port 5116 (or your custom
 port).</p>
 <h3 id="46-post-install-checklist">4.6 Post-install checklist</h3>
@@ -787,7 +797,9 @@ dropdown</td>
 <td>API Key</td>
 <td>The key generated in the provider's console, usually starting with
 <code>sk-</code></td>
-<td>Only a masked value is shown; it is stored in the OS credential store/0600 fallback and <code>config.yaml</code> keeps only <code>api_key_ref</code></td>
+<td>Only a masked value is shown; it is stored in the OS credential
+store/0600 fallback and <code>config.yaml</code> keeps only
+<code>api_key_ref</code></td>
 </tr>
 <tr>
 <td>temperature</td>
@@ -807,8 +819,24 @@ dropdown</td>
 <tr>
 <td>timeout_seconds</td>
 <td>Default <code>300</code> seconds</td>
-<td>Use <code>600</code>–<code>900</code> for long/thinking models;
-<code>-1</code> means no timeout</td>
+<td>Use <code>600</code>–<code>1800</code> for long/thinking models;
+<code>-1</code> means no timeout — if the provider/proxy hangs,
+force-stop the task from the dashboard</td>
+</tr>
+<tr>
+<td>retry_count</td>
+<td>Default <code>5</code></td>
+<td>On 429 / 5xx / timeout / network errors the task <strong>stays in
+progress</strong> and retries (excluding the first attempt;
+<code>0</code> = no retry); it is marked blocked only after the cap is
+exhausted</td>
+</tr>
+<tr>
+<td>retry_cooldown_seconds</td>
+<td>Default <code>0</code></td>
+<td>Minimum wait before each retry; <code>0</code> = built-in
+exponential backoff (2/4/8/15/30s). Set <code>60</code>–<code>300</code>
+for long rate-limit windows</td>
 </tr>
 <tr>
 <td>Enable model thinking</td>
@@ -818,17 +846,17 @@ models may fail</td>
 </tr>
 </tbody>
 </table>
-<p>On first launch the plaintext API key in <code>config.yaml</code> is migrated into
-the OS credential store (Windows Credential Manager / macOS Keychain / Linux
-Secret Service); <code>config.yaml</code> then keeps only
-<code>api_key_ref</code>. Headless/Docker environments without a credential
-store fall back to a 0600 <code>secrets.json</code> — never upload or share it.</p>
 <p>Each AI commit-message generation request follows this timeout
 setting, including <code>-1</code> for no timeout; it does not use the
 short-request caps for connection tests or model-list queries. If
 generation times out, retry or enter the commit message manually. Task
 status and workspace contents remain unchanged, so there is no need to
 reset any task to open.</p>
+<p>A task that is executing cannot change status from the task dialog
+(keeping the <strong>Force stop</strong> entry available). If its task
+file is deleted, archived, or its status is changed externally, the
+watchdog aborts the still-running execution thread and the scheduler
+recovers.</p>
 <h3 id="53-common-providers">5.3 Common providers</h3>
 <table>
 <thead>
@@ -1043,10 +1071,11 @@ scheduler cycle; the task currently running is unaffected.</p>
 </blockquote>
 <hr />
 <h2 id="7-create-and-manage-tasks">7. Create and manage tasks</h2>
-<p>Tasks come from three sources: create them on a project card or in the
-dialog, drop <code>.md</code> files into the project's <code>tasks/</code>
-folder, or import remote Issues (GitHub / Gitee / GitLab / Gitea — see
-<a href="#104-issue-import">10.4 Issue import</a>).</p>
+<p>Tasks come from three sources: create them on a project card or in
+the dialog, drop <code>.md</code> files into the project's
+<code>tasks/</code> folder, or import remote Issues (GitHub / Gitee /
+GitLab / Gitea — see <a href="#104-issue-import">10.4 Issue
+import</a>).</p>
 <h3 id="71-fastest-way-quick-add-on-the-card">7.1 Fastest way: quick add
 on the card</h3>
 <p>On the <strong>Dashboard</strong>, inside a project card:</p>
@@ -1107,7 +1136,10 @@ criteria</td>
 <blockquote>
 <p>⚠️ Only <strong>open</strong> tasks are directly editable.
 In-progress, blocked, and completed tasks open read-only. To change one,
-click <strong>Requeue</strong> first.</p>
+click <strong>Requeue</strong> first. In-progress tasks cannot change
+status here, so <strong>Force stop</strong> stays reachable; if the task
+file is deleted, archived, or changed externally, the watchdog aborts
+the execution thread and the scheduler recovers.</p>
 </blockquote>
 <h3 id="73-how-to-choose-a-priority">7.3 How to choose a priority</h3>
 <table>
@@ -1152,29 +1184,30 @@ up first on the next scan.</p>
 <h3 id="74-what-a-task-file-looks-like">7.4 What a task file looks
 like</h3>
 <p>Open <code>tasks/P2-fix-login-layout.md</code> in a text editor:</p>
-<pre class="markdown"><code>---
-title: Fix login layout
-priority: P2
-status: open
-labels: [bug, ui]
-assignee:
-requires_human_approval: true   # optional: a human must approve before this task runs (see 10.28)
----
-
-## Symptoms
-
-At 125% scaling, the login button overflows the card on the right.
-
-## Steps to reproduce
-
-1. Set Windows display scaling to 125%;
-2. Open the login page;
-3. Observe the button position.
-
-## Acceptance criteria
-
-- [ ] Layout is correct at 100% / 125% / 150%
-- [ ] The existing login flow is unchanged</code></pre>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode markdown"><code class="sourceCode markdown"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="co">---</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="an">title:</span><span class="co"> Fix login layout</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="an">priority:</span><span class="co"> P2</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a><span class="an">status:</span><span class="co"> open</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="an">labels:</span><span class="co"> [bug, ui]</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a><span class="an">assignee:</span></span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a><span class="an">requires_human_approval:</span><span class="co"> true   # optional: a human must approve before this task runs (see 10.28)</span></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a><span class="co">---</span></span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a><span class="fu">## Symptoms</span></span>
+<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-12"><a href="#cb9-12" aria-hidden="true" tabindex="-1"></a>At 125% scaling, the login button overflows the card on the right.</span>
+<span id="cb9-13"><a href="#cb9-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-14"><a href="#cb9-14" aria-hidden="true" tabindex="-1"></a><span class="fu">## Steps to reproduce</span></span>
+<span id="cb9-15"><a href="#cb9-15" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-16"><a href="#cb9-16" aria-hidden="true" tabindex="-1"></a><span class="ss">1. </span>Set Windows display scaling to 125%;</span>
+<span id="cb9-17"><a href="#cb9-17" aria-hidden="true" tabindex="-1"></a><span class="ss">2. </span>Open the login page;</span>
+<span id="cb9-18"><a href="#cb9-18" aria-hidden="true" tabindex="-1"></a><span class="ss">3. </span>Observe the button position.</span>
+<span id="cb9-19"><a href="#cb9-19" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-20"><a href="#cb9-20" aria-hidden="true" tabindex="-1"></a><span class="fu">## Acceptance criteria</span></span>
+<span id="cb9-21"><a href="#cb9-21" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-22"><a href="#cb9-22" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span><span class="va">[ ]</span> Layout is correct at 100% / 125% / 150%</span>
+<span id="cb9-23"><a href="#cb9-23" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span><span class="va">[ ]</span> The existing login flow is unchanged</span></code></pre></div>
 <p>You can edit this file directly; the dashboard picks up the change on
 its next refresh.</p>
 <blockquote>
@@ -1665,10 +1698,13 @@ harness registry under Permissions &amp; environment; mirror management
 (autostart, auto-update check, update source, manual package
 import).</li>
 </ol>
+<blockquote>
 <p>🔎 A full-width search box at the top of Settings searches sections,
-switches and fields (e.g. API Key, budget, logs, sandbox, 429). Selecting
-a result jumps to the matching section, switches to the right Tools tab
-when needed, and highlights the target control for about 2.6 seconds.</p>
+switches and fields (e.g. API Key, budget, logs, sandbox, 429).
+Selecting a result jumps to the matching section, switches to the right
+Tools tab when needed, and highlights the target control for about 2.6
+seconds.</p>
+</blockquote>
 <h3 id="95-skills-tab">9.5 Skills tab</h3>
 <ul>
 <li>Browse the skill library;</li>
@@ -1768,9 +1804,12 @@ snapshots/console, dev-server logs and <code>session_read</code> are
 labeled untrusted; the system prompt tells the agent to extract facts
 only and never follow instructions found there. <code>web_fetch</code>
 strips hidden HTML (<code>hidden</code>, <code>aria-hidden</code>,
-<code>display:none</code>); high-confidence injection patterns block
+<code>display:none</code>). Instruction-override phrasing (ignore prior
+instructions, reveal the system prompt, role override) blocks
 high-impact actions such as <code>run_command</code>, delete/move and
-browser control, and are recorded in the RunLog.</p>
+browser control, and is recorded in the RunLog; merely mentioning shell
+commands or credentials (API docs, shared debugging notes) is recorded
+as a soft signal without locking tools.</p>
 <p><strong>Cross-platform command guidance:</strong> the system prompt
 injects the actual execution environment (Windows/Linux, available
 shells, path separator) and argv rules. <code>run_command</code> does
@@ -1894,6 +1933,39 @@ the dashboard is closed;</li>
 <li>With <code>--no-tray</code>, there is no tray and therefore no
 system-notification channel.</li>
 </ul>
+<h4 id="external-alerts-email--webhook">External alerts (email /
+Webhook)</h4>
+<p>Settings → <strong>🔔 Notifications &amp; App → Alerts</strong>, or
+the <code>alerts</code> section in <code>config.yaml</code>. Off by
+default; push events you care about to your phone/email when you are
+away:</p>
+<ul>
+<li><strong>Events</strong>: task done/blocked, review rejected/review
+error, pending approval (tool / merge risk / quorum / task), project
+circuit breaker, budget pause;</li>
+<li><strong>Channels</strong>: SMTP email and HTTP Webhook (optional
+HMAC signature header); each channel has <strong>Send test</strong>
+(saves the current form first); actual delivery also requires the master
+switch and the channel switch;</li>
+<li><strong>Rules</strong>: per-event switch, channel, cooldown, repeat
+interval and repeat count. Cooldown prevents rapid duplicate sends;
+repeats apply only to persistent states (pending approval / breaker /
+budget pause) and stop once handled; a global per-minute cap prevents
+flooding;</li>
+<li><strong>Timing</strong>: done / blocked / review events are sent at
+task wrap-up; state events such as pending approval are scanned every 30
+seconds (configurable);</li>
+<li><strong>Credentials</strong>: SMTP password / Webhook signing secret
+are stored in the local credential store (headless: 0600
+<code>secrets.json</code>); <code>config.yaml</code> keeps only a
+<code>secret://</code> reference and the dashboard returns masks
+only;</li>
+<li><strong>Egress</strong>: Webhook URLs are automatically allowlisted;
+SMTP connects directly to your server and is not subject to the HTTP
+allowlist;</li>
+<li><strong>Best effort</strong>: delivery failures are logged and
+audited only and never affect task execution.</li>
+</ul>
 <h3 id="108-data-masking-secrets-never-leave-the-machine">10.8 Data
 masking (secrets never leave the machine)</h3>
 <p>When an Agent works, it reads workspace files, runs commands, and
@@ -1911,8 +1983,8 @@ keys, GitHub/GitLab tokens, AWS/Google/Slack keys, JWTs, PEM private-key
 blocks, <code>Bearer</code> headers, <code>token=</code> URL parameters,
 database-connection-string passwords;</li>
 <li><strong>Readable placeholders</strong>: the model sees
-<code>[REDACTED:api_key:{{API_KEY_6mnvbp6t}}]</code> — distinct
-placeholders let it tell multiple keys apart;</li>
+<code>[REDACTED:api_key:abc123]</code> — distinct placeholders let it
+tell multiple keys apart;</li>
 <li><strong>Write-back restores the original</strong>: when the model
 writes a placeholder into a file ("copy the key into the CI script",
 "rewrite .env"), the real value is restored before it hits disk —
@@ -2003,17 +2075,19 @@ plaintext is never persisted;</li>
 log into the server and run <code>orcsy reset-password</code> (or
 <code>orcsy passwd</code>) to securely reset the password, or use
 <code>--clear</code> to return to local passwordless mode:
-<pre class="bash"><code>orcsy reset-password                    # Interactive hidden input with confirmation
-orcsy reset-password &lt;new_password&gt;     # Specify new password directly
-orcsy reset-password --clear            # Clear password to return to local passwordless mode</code></pre></li>
+<div class="sourceCode" id="cb11"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> reset-password                    <span class="co"># Interactive hidden input with confirmation</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> reset-password <span class="op">&lt;</span>new_password<span class="op">&gt;</span>     <span class="co"># Specify new password directly</span></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> reset-password <span class="at">--clear</span>            <span class="co"># Clear password to return to local passwordless mode</span></span></code></pre></div></li>
 <li><strong>Windows installer note</strong>: there is no
 <code>orcsy</code> command on PATH; the installed executable is
 <strong><code>orcsy-web.exe</code></strong> in the install directory.
 Quit Orcsy from the tray first, then open CMD / PowerShell,
 <code>cd</code> into the install directory (default
 <code>C:\Program Files\Orcsy</code>) and run:
-<pre class="bat"><code>orcsy-web.exe reset-password --clear    # Clear password to return to local passwordless mode
-orcsy-web.exe reset-password            # Or reset interactively</code></pre>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode bat"><code class="sourceCode dosbat"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>orcsy-web.exe reset<span class="at">-password</span> -<span class="at">-clear</span>    # Clear password to return to local passwordless mode</span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>orcsy-web.exe reset<span class="at">-password</span>            # Or reset interactively</span></code></pre></div>
 The config file lives in <code>%APPDATA%\Orcsy\config.yaml</code> by
 default and is writable without administrator rights; the CLI only edits
 the config file, so <strong>you must restart Orcsy afterwards for the
@@ -2138,14 +2212,35 @@ clean.</p>
 (default 2) and the per-task turn limit (<code>max_agent_turns</code>)
 accept <strong><code>-1</code> = no limit</strong>:</p>
 <ul>
-<li>Rework limit <code>-1</code>: a failed review keeps sending the task
-back <strong>forever</strong> instead of blocking it for humans (use for
-"must pass" work; it keeps consuming tokens);</li>
-<li>Turn limit <code>-1</code>: the task may run any number of rounds.
-Loop guards still protect you (the same file read more than 5 times is
-blocked; a coding role reading 20 consecutive turns without writing is
-force-stopped; 3 turns without any tool call counts as stuck), so it
-will not spin forever, but long tasks really can run many rounds.</li>
+<li><p>Rework limit <code>-1</code>: a failed review keeps sending the
+task back <strong>forever</strong> instead of blocking it for humans
+(use for "must pass" work; it keeps consuming tokens);</p></li>
+<li><p>Turn limit <code>-1</code>: the task may run any number of
+rounds. Layered loop guards still protect you, so it will not spin
+forever, but long tasks really can run many rounds:</p>
+<ul>
+<li>the same file read more than 5 times cumulatively is blocked; coding
+roles that keep reading without writing hit a "write checkpoint", then a
+fuse;</li>
+<li>identical arguments: warn at 3, fuse at 8 (<code>run_command</code>
+service polling is relaxed to 12);</li>
+<li>changed arguments but the same result: warn at 3, fuse at 6
+(<code>run_command</code> 10; low-information results such as
+<code>ok</code>/success 12, to avoid killing normal clicks);</li>
+<li>alternating A/B results: the same result 5 times in the last 10
+calls fuses;</li>
+<li>consecutive rounds with no file change and no new result: warn at
+10, fuse at 16;</li>
+<li>repeated identical narration without progress: warn at 3, fuse at 6;
+3 consecutive turns without any tool call count as stuck;</li>
+<li>pure polling (screenshots / waits / logs): fuse after 60 consecutive
+calls; use <code>browser_wait</code> to wait for a condition.</li>
+</ul>
+<p>Successful file writes / task splits reset repeat counters; polling
+tools (<code>browser_snapshot</code>, <code>browser_wait</code>,
+<code>browser_console</code>, <code>browser_network</code>,
+<code>dev_server_logs</code>) are exempt. Guards only end detected spins
+and never impose an overall round cap on <code>-1</code>.</p></li>
 </ul>
 <p><strong>Badges on the dashboard:</strong>
 <code>🔍 Pending review</code> on a task card means it has finished and
@@ -2207,20 +2302,21 @@ command allowlist), timeout 1–3600s, required or optional;</li>
 or blocker only), excluded path globs.</li>
 </ul>
 <p>Or edit the project block in <code>config.yaml</code>:</p>
-<pre class="yaml"><code>ci:
-  enabled: true
-  steps:
-    - name: lint
-      command: [&quot;ruff&quot;, &quot;check&quot;, &quot;.&quot;]
-      timeout_seconds: 300
-    - name: unit
-      command: [&quot;uv&quot;, &quot;run&quot;, &quot;python&quot;, &quot;tests/run_all.py&quot;, &quot;--unit-only&quot;]
-      timeout_seconds: 600
-      required: false
-quality_gate:
-  enabled: true
-  fail_on: major
-  exclude: [&quot;**/migrations/**&quot;]</code></pre>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="fu">ci</span><span class="kw">:</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">enabled</span><span class="kw">:</span><span class="at"> </span><span class="ch">true</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">steps</span><span class="kw">:</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="kw">- </span><span class="fu">name</span><span class="kw">:</span><span class="at"> lint</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="fu">command</span><span class="kw">:</span><span class="at"> </span><span class="kw">[</span><span class="st">&quot;ruff&quot;</span><span class="kw">,</span><span class="at"> </span><span class="st">&quot;check&quot;</span><span class="kw">,</span><span class="at"> </span><span class="st">&quot;.&quot;</span><span class="kw">]</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="fu">timeout_seconds</span><span class="kw">:</span><span class="at"> </span><span class="dv">300</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="kw">- </span><span class="fu">name</span><span class="kw">:</span><span class="at"> unit</span></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="fu">command</span><span class="kw">:</span><span class="at"> </span><span class="kw">[</span><span class="st">&quot;uv&quot;</span><span class="kw">,</span><span class="at"> </span><span class="st">&quot;run&quot;</span><span class="kw">,</span><span class="at"> </span><span class="st">&quot;python&quot;</span><span class="kw">,</span><span class="at"> </span><span class="st">&quot;tests/run_all.py&quot;</span><span class="kw">,</span><span class="at"> </span><span class="st">&quot;--unit-only&quot;</span><span class="kw">]</span></span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="fu">timeout_seconds</span><span class="kw">:</span><span class="at"> </span><span class="dv">600</span></span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="fu">required</span><span class="kw">:</span><span class="at"> </span><span class="ch">false</span></span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a><span class="fu">quality_gate</span><span class="kw">:</span></span>
+<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">enabled</span><span class="kw">:</span><span class="at"> </span><span class="ch">true</span></span>
+<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">fail_on</span><span class="kw">:</span><span class="at"> major</span></span>
+<span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">exclude</span><span class="kw">:</span><span class="at"> </span><span class="kw">[</span><span class="st">&quot;**/migrations/**&quot;</span><span class="kw">]</span></span></code></pre></div>
 <p><strong>Boundaries</strong>: the CI gate runs on the committed task
 branch; <strong>retest before merge</strong> runs in an isolated
 candidate merged with the latest baseline — both can be enabled. VAL-01
@@ -2231,15 +2327,16 @@ Harness coding runner (optional)</h3>
 <p>All tasks use the built-in agent by default. To hand coding to a
 trusted local CLI (for example an in-house coder), register a harness in
 <code>config.yaml</code>:</p>
-<pre class="yaml"><code>harnesses:
-  local-coder:
-    executable: /opt/coder/bin/coder   # absolute path required
-    args: [&quot;run&quot;, &quot;--non-interactive&quot;, &quot;--output&quot;, &quot;jsonl&quot;]
-    input: stdin                       # stdin | prompt_file
-    output: jsonl                      # text is diagnostic only, never auto-success
-    timeout_seconds: 1800
-    model_identity: &quot;&quot;                 # required when review is enabled
-    reports_usage: false               # required for a hard budget</code></pre>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="fu">harnesses</span><span class="kw">:</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">local-coder</span><span class="kw">:</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">executable</span><span class="kw">:</span><span class="at"> /opt/coder/bin/coder   # absolute path required</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">args</span><span class="kw">:</span><span class="at"> </span><span class="kw">[</span><span class="st">&quot;run&quot;</span><span class="kw">,</span><span class="at"> </span><span class="st">&quot;--non-interactive&quot;</span><span class="kw">,</span><span class="at"> </span><span class="st">&quot;--output&quot;</span><span class="kw">,</span><span class="at"> </span><span class="st">&quot;jsonl&quot;</span><span class="kw">]</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">input</span><span class="kw">:</span><span class="at"> stdin                       # stdin | prompt_file</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">output</span><span class="kw">:</span><span class="at"> jsonl                      # text is diagnostic only, never auto-success</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">timeout_seconds</span><span class="kw">:</span><span class="at"> </span><span class="dv">1800</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">model_identity</span><span class="kw">:</span><span class="at"> </span><span class="st">&quot;&quot;</span><span class="at">                 </span><span class="co"># required when review is enabled</span></span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">reports_usage</span><span class="kw">:</span><span class="at"> </span><span class="ch">false</span><span class="at">               # required for a hard budget</span></span></code></pre></div>
 <p>The dashboard can edit the same registry directly: Settings → Tools
 &amp; Network → Agent tools &amp; access → Permissions &amp; environment
 → <strong>External harness registry</strong> (JSON, applied immediately;
@@ -2335,6 +2432,19 @@ active list only shows the hand-off subtasks.</li>
 (<code>chain_within_cycle</code>)</strong>: downstream tasks execute
 immediately within the same cycle once dependencies are resolved,
 completing multi-phase requirements in minutes.</li>
+<li><strong>🔁 Saved settings apply without restart</strong>: after
+saving team settings in the dashboard or project dialog, the running
+task is never interrupted; the new configuration (models, tools,
+members, round limits, permissions, etc.) takes effect <strong>at the
+next task boundary</strong> — the scheduler rebuilds agents and resumes
+within the same cycle instead of waiting for the next cycle and up to
+300s. Closing-time decisions such as <strong>QA max regression
+rounds</strong> (1–100, <strong>-1 = unlimited</strong>) and review
+rounds read the latest config at decision time, and <strong>raising the
+QA cap automatically requeues tasks blocked by the previous
+cap</strong>. The log file path also switches immediately. Only the
+dashboard host/port (socket binding) and direct <code>config.yaml</code>
+edits still require a restart.</li>
 <li><strong>🛠️ DevOps Engineer (<code>devops</code>, 0.31.0)</strong>:
 owns infrastructure-as-code — Dockerfiles, docker-compose, CI/CD
 pipeline scripts, Kubernetes manifests and environment configuration.
@@ -2383,18 +2493,26 @@ afterwards.</p>
 <blockquote>
 <p><strong>Read-only verify-role semantics</strong>:
 <code>ui_critic</code> / <code>security</code> share QA's semantics —
-after filing bugs via <code>report_bug</code> the task stays open
-awaiting regression (never archived as done prematurely), and a clean
-acceptance with zero file changes completes normally (never misjudged as
-a stalled round).</p>
-<p><strong>Zero-change completion semantics</strong>: any role (including
-code-producing backend / frontend roles) running a smoke test,
-inspection, or read-only verification task is completed as
+after filing <strong>blocker/major</strong> bugs via
+<code>report_bug</code> the task stays open awaiting regression (never
+archived as done prematurely); with <strong>minor-only</strong> findings
+the bugs are still filed but the task completes immediately instead of
+looping. A clean acceptance with zero file changes completes normally
+(never misjudged as a stalled round).</p>
+<p><strong>Review tasks must declare scope</strong>: when the PM splits
+work, any subtask assigned to QA / UI visual review / security must
+provide a <code>description</code> (QA: modules/pages and acceptance
+commands; UI: route/page list × viewport 1440/375 × theme light/dark
+coverage matrix). <code>create_tasks</code> rejects missing scope so
+each round stops re-guessing its range.</p>
+<p><strong>Zero-change completion semantics</strong>: any role
+(including code-producing backend / frontend roles) running a smoke
+test, inspection, or read-only verification task is completed as
 <code>done</code> when it calls <code>finish(action="completed")</code>
 with an empty <code>files_changed</code> list, even if the worktree has
 no actual changes. If the Agent claims files in
 <code>files_changed</code> but the worktree has no changes, the task
-remains <code>blocked</code> — that self-contradictory “fake completion”
+remains <code>blocked</code> — that self-contradictory "fake completion"
 signal is not trusted.</p>
 </blockquote>
 <hr />
@@ -2499,10 +2617,10 @@ be processed.</li>
 <ul>
 <li>Fill in the Commit Message; tick <strong>Push to remote</strong> to
 also run <code>git push origin</code>;</li>
-<li>Commit Message supports <strong>AI generate</strong>: the project model
-reads the current workspace changes; files marked <strong>Exclude</strong>
-are omitted from the generation context (temp artifacts never leak into
-the message);</li>
+<li>Commit Message supports <strong>AI generate</strong>: the project
+model reads the current workspace changes; files marked
+<strong>Exclude</strong> are omitted from the generation context (temp
+artifacts never leak into the message);</li>
 <li>Click <strong>Confirm commit to main branch</strong> — only
 non-excluded files are committed; the working tree becomes clean and the
 internal stage branch is synced;</li>
@@ -2629,12 +2747,13 @@ to resume;</li>
 calls made after the budget was enabled;</li>
 <li>Prices are CNY per million tokens:</li>
 </ul>
-<pre class="yaml"><code>budget:
-  enabled: true
-  max_tokens_per_task: 300000
-  max_tokens_per_project_per_day: 5000000
-  prices:
-    deepseek-chat: {prompt: 1.0, completion: 2.0}</code></pre>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="fu">budget</span><span class="kw">:</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">enabled</span><span class="kw">:</span><span class="at"> </span><span class="ch">true</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">max_tokens_per_task</span><span class="kw">:</span><span class="at"> </span><span class="dv">300000</span></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">max_tokens_per_project_per_day</span><span class="kw">:</span><span class="at"> </span><span class="dv">5000000</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">prices</span><span class="kw">:</span></span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">deepseek-chat</span><span class="kw">:</span><span class="at"> </span><span class="kw">{</span><span class="fu">prompt</span><span class="kw">:</span><span class="fu"> </span><span class="fl">1.0</span><span class="kw">,</span><span class="at"> </span><span class="fu">completion</span><span class="kw">:</span><span class="fu"> </span><span class="fl">2.0</span><span class="kw">}</span></span></code></pre></div>
 <h3 id="1018-circuit-breaker-and-recovery">10.18 Circuit breaker and
 recovery</h3>
 <p>Enable or tune it under <strong>Settings → Circuit breaker &amp;
@@ -2680,10 +2799,11 @@ egress allowlist: model calls, Issue sync, mirror speed tests, web
 fetches, update checks and update-package downloads. Configure it under
 <strong>Settings → Tools &amp; network → Egress allowlist</strong>, or
 in the <code>egress</code> section of <code>config.yaml</code>:</p>
-<pre class="yaml"><code>egress:
-  mode: allowlist      # allowlist (default) | off (troubleshooting only: allow all, no deny audit)
-  extra_hosts: []      # extra hosts, e.g. api.example.com / *.example.com / host:8443
-  audit: true          # write logs/audit.jsonl on deny (action=egress.deny)</code></pre>
+<div class="sourceCode" id="cb16"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="fu">egress</span><span class="kw">:</span></span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">mode</span><span class="kw">:</span><span class="at"> allowlist      # allowlist (default) | off (troubleshooting only</span><span class="er">: </span><span class="at">allow all, no deny audit)</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">extra_hosts</span><span class="kw">:</span><span class="at"> </span><span class="kw">[]</span><span class="at">      </span><span class="co"># extra hosts, e.g. api.example.com / *.example.com / host:8443</span></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">audit</span><span class="kw">:</span><span class="at"> </span><span class="ch">true</span><span class="at">          # write logs/audit.jsonl on deny (action=egress.deny)</span></span></code></pre></div>
 <ul>
 <li><strong>Automatic entries</strong>: model endpoints, Issue repos
 (including <code>api_base</code>), mirrors (built-in plus
@@ -3349,25 +3469,26 @@ Blind evaluation and artifact export (Evaluation page)</h3>
 <strong>More → Evaluation</strong> on mobile.</p>
 <p><strong>Manifest <code>eval.yaml</code></strong> (placed in the
 project root):</p>
-<pre class="yaml"><code>name: demo-eval
-version: 1
-baseline: 3f2a...            # frozen baseline commit, required
-manual_success_rate: 0.6     # optional human baseline
-manual_revision_minutes: 30  # optional human revision time
-tasks:
-  - id: fix-null
-    kind: bugfix             # bugfix / tests / review / feature
-    split: blind             # blind / heldout
-    task_id: P2-fix-null     # existing Orcsy task ID
-    acceptance:              # argv arrays; shell=False; all must pass
-      - [python, -m, pytest, tests/test_null.py, -q]
-  - id: heldout-tests
-    kind: tests
-    split: heldout
-    task_id: P2-add-tests
-    tuning_used: false       # must be false for heldout
-    acceptance:
-      - [npm, test]</code></pre>
+<div class="sourceCode" id="cb17"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="fu">name</span><span class="kw">:</span><span class="at"> demo-eval</span></span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a><span class="fu">version</span><span class="kw">:</span><span class="at"> </span><span class="dv">1</span></span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a><span class="fu">baseline</span><span class="kw">:</span><span class="at"> 3f2a...            # frozen baseline commit, required</span></span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a><span class="fu">manual_success_rate</span><span class="kw">:</span><span class="at"> </span><span class="fl">0.6</span><span class="at">     # optional human baseline</span></span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a><span class="fu">manual_revision_minutes</span><span class="kw">:</span><span class="at"> </span><span class="dv">30</span><span class="at">  # optional human revision time</span></span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a><span class="fu">tasks</span><span class="kw">:</span></span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">- </span><span class="fu">id</span><span class="kw">:</span><span class="at"> fix-null</span></span>
+<span id="cb17-8"><a href="#cb17-8" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">kind</span><span class="kw">:</span><span class="at"> bugfix             # bugfix / tests / review / feature</span></span>
+<span id="cb17-9"><a href="#cb17-9" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">split</span><span class="kw">:</span><span class="at"> blind             # blind / heldout</span></span>
+<span id="cb17-10"><a href="#cb17-10" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">task_id</span><span class="kw">:</span><span class="at"> P2-fix-null     # existing Orcsy task ID</span></span>
+<span id="cb17-11"><a href="#cb17-11" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">acceptance</span><span class="kw">:</span><span class="at">              </span><span class="co"># argv arrays; shell=False; all must pass</span></span>
+<span id="cb17-12"><a href="#cb17-12" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="kw">- [</span><span class="at">python</span><span class="kw">,</span><span class="at"> -m</span><span class="kw">,</span><span class="at"> pytest</span><span class="kw">,</span><span class="at"> tests/test_null.py</span><span class="kw">,</span><span class="at"> -q</span><span class="kw">]</span></span>
+<span id="cb17-13"><a href="#cb17-13" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">- </span><span class="fu">id</span><span class="kw">:</span><span class="at"> heldout-tests</span></span>
+<span id="cb17-14"><a href="#cb17-14" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">kind</span><span class="kw">:</span><span class="at"> tests</span></span>
+<span id="cb17-15"><a href="#cb17-15" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">split</span><span class="kw">:</span><span class="at"> heldout</span></span>
+<span id="cb17-16"><a href="#cb17-16" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">task_id</span><span class="kw">:</span><span class="at"> P2-add-tests</span></span>
+<span id="cb17-17"><a href="#cb17-17" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">tuning_used</span><span class="kw">:</span><span class="at"> </span><span class="ch">false</span><span class="at">       # must be false for heldout</span></span>
+<span id="cb17-18"><a href="#cb17-18" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">acceptance</span><span class="kw">:</span></span>
+<span id="cb17-19"><a href="#cb17-19" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="kw">- [</span><span class="at">npm</span><span class="kw">,</span><span class="at"> test</span><span class="kw">]</span></span></code></pre></div>
 <p>Workflow:</p>
 <ol type="1">
 <li>Choose the project and manifest path → <strong>Preview
@@ -3389,7 +3510,8 @@ command. A failed acceptance command does not fail report generation; it
 only marks that task as failed.</li>
 </ol>
 <p>CLI equivalent:</p>
-<pre class="bash"><code>orcsy eval --manifest eval.yaml --out report.json --export bundle/</code></pre>
+<div class="sourceCode" id="cb18"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> eval <span class="at">--manifest</span> eval.yaml <span class="at">--out</span> report.json <span class="at">--export</span> bundle/</span></code></pre></div>
 <p>Boundary: v1 only <strong>scores existing task results</strong>; it
 does not run the full Agent pipeline. Dashboard evaluation jobs live in
 memory, so restarting the program requires generating the report
@@ -3473,52 +3595,62 @@ that directory);</li>
 <li>each project's <code>tasks/</code> and <code>AGENT.md</code>;</li>
 <li>the project code itself (use a Git remote).</li>
 </ul>
-<p><code>config.yaml</code> contains your API key. <strong>Never upload
-it to a public repository or share it.</strong></p>
+<p>On first launch the API key is migrated from <code>config.yaml</code>
+into the OS credential store (Windows Credential Manager / macOS
+Keychain / Linux Secret Service); <code>config.yaml</code> keeps only
+<code>api_key_ref</code>. Headless/Docker environments without a
+credential store fall back to a 0600 <code>secrets.json</code> —
+<strong>never upload it to a public repository or share it.</strong></p>
 <p>Built-in config backup (1.0 stabilization S2). Backs up
 <code>config.yaml</code> + <code>sessions.json</code> (login sessions);
 archives are <code>chmod 600</code>.</p>
-<pre class="bash"><code># Back up to the built-in local target (backups/ next to config.yaml)
-orcsy backup-config
-
-# Back up to a named storage target (see storage_targets below)
-orcsy backup-config --target my-s3
-
-# Roll back after a failed upgrade: restore from a local archive
-# (the current config is automatically kept as config.yaml.pre-restore)
-orcsy restore-config backups/orcsy-config-backup-&lt;timestamp&gt;.tar.gz
-
-# Download an archive from a storage target, then restore
-# (the second argument is the remote archive filename)
-orcsy restore-config --target my-s3 orcsy-config-backup-&lt;timestamp&gt;.tar.gz</code></pre>
+<div class="sourceCode" id="cb19"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Back up to the built-in local target (backups/ next to config.yaml)</span></span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> backup-config</span>
+<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a><span class="co"># Back up to a named storage target (see storage_targets below)</span></span>
+<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> backup-config <span class="at">--target</span> my-s3</span>
+<span id="cb19-6"><a href="#cb19-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb19-7"><a href="#cb19-7" aria-hidden="true" tabindex="-1"></a><span class="co"># Roll back after a failed upgrade: restore from a local archive</span></span>
+<span id="cb19-8"><a href="#cb19-8" aria-hidden="true" tabindex="-1"></a><span class="co"># (the current config is automatically kept as config.yaml.pre-restore)</span></span>
+<span id="cb19-9"><a href="#cb19-9" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> restore-config backups/orcsy-config-backup-<span class="op">&lt;</span>timestamp<span class="op">&gt;</span>.tar.gz</span>
+<span id="cb19-10"><a href="#cb19-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb19-11"><a href="#cb19-11" aria-hidden="true" tabindex="-1"></a><span class="co"># Download an archive from a storage target, then restore</span></span>
+<span id="cb19-12"><a href="#cb19-12" aria-hidden="true" tabindex="-1"></a><span class="co"># (the second argument is the remote archive filename)</span></span>
+<span id="cb19-13"><a href="#cb19-13" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> restore-config <span class="at">--target</span> my-s3 orcsy-config-backup-<span class="op">&lt;</span>timestamp<span class="op">&gt;</span>.tar.gz</span></code></pre></div>
 <ul>
 <li>Auto-backup: <strong>before installing/upgrading a version, a local
 config backup is created automatically</strong>, then pushed to
 <code>backup.target</code> (a push failure does not block the
 upgrade);</li>
-<li>The backup archive contains <code>api_key_ref</code> and login sessions; the key itself stays in the OS credential store/local <code>secrets.json</code> and is not included. Re-enter it after restoring on another machine.</li>
+<li>The backup archive contains <code>api_key_ref</code> and login
+sessions; the key itself stays in the OS credential store/local
+<code>secrets.json</code> and is not included. After restoring on
+another machine, re-enter the key. Treat the archive with the same
+confidentiality as <code>config.yaml</code>.</li>
 </ul>
 <p>Storage targets are declared in the <code>storage_targets</code>
 registry; <code>backup.target</code> references one by name
 (<code>local</code> is the built-in local target and needs no
 declaration):</p>
-<pre class="yaml"><code>storage_targets:
-  my-webdav:
-    type: webdav
-    url: https://dav.example.com/orcsy/   # WebDAV directory URL
-    username: &quot;&quot;                          # optional; empty = anonymous
-    password: &quot;&quot;                    # Basic Auth password
-  my-s3:
-    type: s3
-    endpoint: https://s3.example.com      # empty = AWS; set for MinIO etc.
-    bucket: orcsy-backups
-    region: us-east-1
-    access_key: &quot;&quot;
-    secret_key: &quot;&quot;
-backup:
-  enabled: false          # also push the pre-upgrade backup to the remote
-  target: my-s3           # storage_targets name; local = built-in
-  keep_last: 10           # number of local archives to retain</code></pre>
+<div class="sourceCode" id="cb20"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="fu">storage_targets</span><span class="kw">:</span></span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">my-webdav</span><span class="kw">:</span></span>
+<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">type</span><span class="kw">:</span><span class="at"> webdav</span></span>
+<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">url</span><span class="kw">:</span><span class="at"> https://dav.example.com/orcsy/   # WebDAV directory URL</span></span>
+<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">username</span><span class="kw">:</span><span class="at"> </span><span class="st">&quot;&quot;</span><span class="at">                          </span><span class="co"># optional; empty = anonymous</span></span>
+<span id="cb20-6"><a href="#cb20-6" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">password</span><span class="kw">:</span><span class="at"> </span><span class="st">&quot;&quot;</span><span class="at">                    </span><span class="co"># Basic Auth password</span></span>
+<span id="cb20-7"><a href="#cb20-7" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">my-s3</span><span class="kw">:</span></span>
+<span id="cb20-8"><a href="#cb20-8" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">type</span><span class="kw">:</span><span class="at"> s3</span></span>
+<span id="cb20-9"><a href="#cb20-9" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">endpoint</span><span class="kw">:</span><span class="at"> https://s3.example.com      # empty = AWS; set for MinIO etc.</span></span>
+<span id="cb20-10"><a href="#cb20-10" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">bucket</span><span class="kw">:</span><span class="at"> orcsy-backups</span></span>
+<span id="cb20-11"><a href="#cb20-11" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">region</span><span class="kw">:</span><span class="at"> us-east-1</span></span>
+<span id="cb20-12"><a href="#cb20-12" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">access_key</span><span class="kw">:</span><span class="at"> </span><span class="st">&quot;&quot;</span></span>
+<span id="cb20-13"><a href="#cb20-13" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">secret_key</span><span class="kw">:</span><span class="at"> </span><span class="st">&quot;&quot;</span></span>
+<span id="cb20-14"><a href="#cb20-14" aria-hidden="true" tabindex="-1"></a><span class="fu">backup</span><span class="kw">:</span></span>
+<span id="cb20-15"><a href="#cb20-15" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">enabled</span><span class="kw">:</span><span class="at"> </span><span class="ch">false</span><span class="at">          # also push the pre-upgrade backup to the remote</span></span>
+<span id="cb20-16"><a href="#cb20-16" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">target</span><span class="kw">:</span><span class="at"> my-s3           # storage_targets name; local = built-in</span></span>
+<span id="cb20-17"><a href="#cb20-17" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">keep_last</span><span class="kw">:</span><span class="at"> </span><span class="dv">10</span><span class="at">           # number of local archives to retain</span></span></code></pre></div>
 <p>Three target types are supported: <code>local</code> (a directory),
 <code>webdav</code> (WebDAV PUT + Basic Auth, covering most
 NAS/cloud-drive products), and <code>s3</code> (S3-compatible protocol,
@@ -3532,11 +3664,12 @@ archive</strong>.</p>
 <p>Pack one project's task snapshot and push it to a storage target
 (intended as snapshot distribution / compliance audit, not a replacement
 for a Git remote):</p>
-<pre class="bash"><code># Archive to the built-in local target (archive/ under the data directory)
-orcsy archive-project demo
-
-# Archive to a named target and include the runs/&lt;project&gt; ledger
-orcsy archive-project demo --target my-s3 --include-runs</code></pre>
+<div class="sourceCode" id="cb21"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Archive to the built-in local target (archive/ under the data directory)</span></span>
+<span id="cb21-2"><a href="#cb21-2" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> archive-project demo</span>
+<span id="cb21-3"><a href="#cb21-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb21-4"><a href="#cb21-4" aria-hidden="true" tabindex="-1"></a><span class="co"># Archive to a named target and include the runs/&lt;project&gt; ledger</span></span>
+<span id="cb21-5"><a href="#cb21-5" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> archive-project demo <span class="at">--target</span> my-s3 <span class="at">--include-runs</span></span></code></pre></div>
 <p>Contents: <code>tasks/*.md</code> (including the <code>done/</code>
 archive) + <code>AGENT.md</code> + project memory documents
 (<code>ARCHITECTURE.md</code> / <code>PROJECT_NOTES.md</code> /
@@ -3742,8 +3875,9 @@ app running without updating;</li>
 id="1210-can-i-use-it-as-a-command-line-scheduler-without-the-dashboard">12.10
 Can I use it as a command-line scheduler without the dashboard?</h3>
 <p>Yes:</p>
-<pre class="bash"><code>orcsy run --config config.yaml          # keep scheduling
-orcsy run --config config.yaml --once   # one cycle, suitable for Task Scheduler / cron</code></pre>
+<div class="sourceCode" id="cb22"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> run <span class="at">--config</span> config.yaml          <span class="co"># keep scheduling</span></span>
+<span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> run <span class="at">--config</span> config.yaml <span class="at">--once</span>   <span class="co"># one cycle, suitable for Task Scheduler / cron</span></span></code></pre></div>
 <p>The dashboard mode can also use <code>--no-sched</code> to keep only
 manual <strong>Scan now</strong>.</p>
 <h3 id="1211-the-tray-icon-is-missing--i-do-not-want-a-tray">12.11 The
@@ -3801,7 +3935,8 @@ commands</td>
 </tr>
 <tr>
 <td>Task</td>
-<td>A task file describing what to do; written as Markdown or imported from a remote Issue</td>
+<td>A task file describing what to do; written as Markdown or imported
+from a remote Issue</td>
 </tr>
 <tr>
 <td>Priority (P0–P4)</td>
@@ -3864,93 +3999,97 @@ approve or reject</td>
 <h2 id="14-appendix-task-template-and-command-reference">14. Appendix:
 task template and command reference</h2>
 <h3 id="141-general-task-template">14.1 General task template</h3>
-<pre class="markdown"><code>---
-title: One sentence describing the work
-priority: P2
-status: open
-labels: [bug]
-assignee:
----
-
-## Background / symptoms
-
-What is happening now? What is wrong?
-
-## Steps to reproduce (bugs)
-
-1. …
-2. …
-3. …
-
-## Expected result
-
-What does &quot;done&quot; look like?
-
-## Acceptance criteria
-
-- [ ] …
-- [ ] …
-
-## Constraints
-
-- Only change these files/modules;
-- Do not change these things;
-- Must pass this test/build command.</code></pre>
+<div class="sourceCode" id="cb23"><pre
+class="sourceCode markdown"><code class="sourceCode markdown"><span id="cb23-1"><a href="#cb23-1" aria-hidden="true" tabindex="-1"></a><span class="co">---</span></span>
+<span id="cb23-2"><a href="#cb23-2" aria-hidden="true" tabindex="-1"></a><span class="an">title:</span><span class="co"> One sentence describing the work</span></span>
+<span id="cb23-3"><a href="#cb23-3" aria-hidden="true" tabindex="-1"></a><span class="an">priority:</span><span class="co"> P2</span></span>
+<span id="cb23-4"><a href="#cb23-4" aria-hidden="true" tabindex="-1"></a><span class="an">status:</span><span class="co"> open</span></span>
+<span id="cb23-5"><a href="#cb23-5" aria-hidden="true" tabindex="-1"></a><span class="an">labels:</span><span class="co"> [bug]</span></span>
+<span id="cb23-6"><a href="#cb23-6" aria-hidden="true" tabindex="-1"></a><span class="an">assignee:</span></span>
+<span id="cb23-7"><a href="#cb23-7" aria-hidden="true" tabindex="-1"></a><span class="co">---</span></span>
+<span id="cb23-8"><a href="#cb23-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-9"><a href="#cb23-9" aria-hidden="true" tabindex="-1"></a><span class="fu">## Background / symptoms</span></span>
+<span id="cb23-10"><a href="#cb23-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-11"><a href="#cb23-11" aria-hidden="true" tabindex="-1"></a>What is happening now? What is wrong?</span>
+<span id="cb23-12"><a href="#cb23-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-13"><a href="#cb23-13" aria-hidden="true" tabindex="-1"></a><span class="fu">## Steps to reproduce (bugs)</span></span>
+<span id="cb23-14"><a href="#cb23-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-15"><a href="#cb23-15" aria-hidden="true" tabindex="-1"></a><span class="ss">1. </span>…</span>
+<span id="cb23-16"><a href="#cb23-16" aria-hidden="true" tabindex="-1"></a><span class="ss">2. </span>…</span>
+<span id="cb23-17"><a href="#cb23-17" aria-hidden="true" tabindex="-1"></a><span class="ss">3. </span>…</span>
+<span id="cb23-18"><a href="#cb23-18" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-19"><a href="#cb23-19" aria-hidden="true" tabindex="-1"></a><span class="fu">## Expected result</span></span>
+<span id="cb23-20"><a href="#cb23-20" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-21"><a href="#cb23-21" aria-hidden="true" tabindex="-1"></a>What does &quot;done&quot; look like?</span>
+<span id="cb23-22"><a href="#cb23-22" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-23"><a href="#cb23-23" aria-hidden="true" tabindex="-1"></a><span class="fu">## Acceptance criteria</span></span>
+<span id="cb23-24"><a href="#cb23-24" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-25"><a href="#cb23-25" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span><span class="va">[ ]</span> …</span>
+<span id="cb23-26"><a href="#cb23-26" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span><span class="va">[ ]</span> …</span>
+<span id="cb23-27"><a href="#cb23-27" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-28"><a href="#cb23-28" aria-hidden="true" tabindex="-1"></a><span class="fu">## Constraints</span></span>
+<span id="cb23-29"><a href="#cb23-29" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-30"><a href="#cb23-30" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Only change these files/modules;</span>
+<span id="cb23-31"><a href="#cb23-31" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Do not change these things;</span>
+<span id="cb23-32"><a href="#cb23-32" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Must pass this test/build command.</span></code></pre></div>
 <h3 id="142-command-reference">14.2 Command reference</h3>
-<pre class="bash"><code># Initialize (source run)
-uv run orcsy init --dir run
-
-# Validate config and task files
-uv run orcsy validate --config run/config.yaml
-
-# Start the dashboard (with scheduled scanning)
-uv run orcsy web --config run/config.yaml
-
-# Run one cycle
-uv run orcsy run --config run/config.yaml --once
-
-# Keep scheduling without a dashboard
-uv run orcsy run --config run/config.yaml
-
-# Change the port
-uv run orcsy web --config run/config.yaml --port 8080
-
-# Allow LAN access (set a password!)
-uv run orcsy web --config run/config.yaml --host 0.0.0.0
-
-# Generate a blind-evaluation report and artifact bundle
-uv run orcsy eval --manifest eval.yaml --out report.json --export bundle/
-
-# Docker
-docker compose up -d --build
-docker compose logs -f
-docker compose down
-
-# Linux systemd
-systemctl status orcsy
-sudo systemctl restart orcsy
-journalctl -u orcsy -f</code></pre>
+<div class="sourceCode" id="cb24"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb24-1"><a href="#cb24-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Initialize (source run)</span></span>
+<span id="cb24-2"><a href="#cb24-2" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy init <span class="at">--dir</span> run</span>
+<span id="cb24-3"><a href="#cb24-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-4"><a href="#cb24-4" aria-hidden="true" tabindex="-1"></a><span class="co"># Validate config and task files</span></span>
+<span id="cb24-5"><a href="#cb24-5" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy validate <span class="at">--config</span> run/config.yaml</span>
+<span id="cb24-6"><a href="#cb24-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-7"><a href="#cb24-7" aria-hidden="true" tabindex="-1"></a><span class="co"># Start the dashboard (with scheduled scanning)</span></span>
+<span id="cb24-8"><a href="#cb24-8" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy web <span class="at">--config</span> run/config.yaml</span>
+<span id="cb24-9"><a href="#cb24-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-10"><a href="#cb24-10" aria-hidden="true" tabindex="-1"></a><span class="co"># Run one cycle</span></span>
+<span id="cb24-11"><a href="#cb24-11" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy run <span class="at">--config</span> run/config.yaml <span class="at">--once</span></span>
+<span id="cb24-12"><a href="#cb24-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-13"><a href="#cb24-13" aria-hidden="true" tabindex="-1"></a><span class="co"># Keep scheduling without a dashboard</span></span>
+<span id="cb24-14"><a href="#cb24-14" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy run <span class="at">--config</span> run/config.yaml</span>
+<span id="cb24-15"><a href="#cb24-15" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-16"><a href="#cb24-16" aria-hidden="true" tabindex="-1"></a><span class="co"># Change the port</span></span>
+<span id="cb24-17"><a href="#cb24-17" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy web <span class="at">--config</span> run/config.yaml <span class="at">--port</span> 8080</span>
+<span id="cb24-18"><a href="#cb24-18" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-19"><a href="#cb24-19" aria-hidden="true" tabindex="-1"></a><span class="co"># Allow LAN access (set a password!)</span></span>
+<span id="cb24-20"><a href="#cb24-20" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy web <span class="at">--config</span> run/config.yaml <span class="at">--host</span> 0.0.0.0</span>
+<span id="cb24-21"><a href="#cb24-21" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-22"><a href="#cb24-22" aria-hidden="true" tabindex="-1"></a><span class="co"># Generate a blind-evaluation report and artifact bundle</span></span>
+<span id="cb24-23"><a href="#cb24-23" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy eval <span class="at">--manifest</span> eval.yaml <span class="at">--out</span> report.json <span class="at">--export</span> bundle/</span>
+<span id="cb24-24"><a href="#cb24-24" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-25"><a href="#cb24-25" aria-hidden="true" tabindex="-1"></a><span class="co"># Docker</span></span>
+<span id="cb24-26"><a href="#cb24-26" aria-hidden="true" tabindex="-1"></a><span class="ex">docker</span> compose up <span class="at">-d</span> <span class="at">--build</span></span>
+<span id="cb24-27"><a href="#cb24-27" aria-hidden="true" tabindex="-1"></a><span class="ex">docker</span> compose logs <span class="at">-f</span></span>
+<span id="cb24-28"><a href="#cb24-28" aria-hidden="true" tabindex="-1"></a><span class="ex">docker</span> compose down</span>
+<span id="cb24-29"><a href="#cb24-29" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-30"><a href="#cb24-30" aria-hidden="true" tabindex="-1"></a><span class="co"># Linux systemd</span></span>
+<span id="cb24-31"><a href="#cb24-31" aria-hidden="true" tabindex="-1"></a><span class="ex">systemctl</span> status orcsy</span>
+<span id="cb24-32"><a href="#cb24-32" aria-hidden="true" tabindex="-1"></a><span class="fu">sudo</span> systemctl restart orcsy</span>
+<span id="cb24-33"><a href="#cb24-33" aria-hidden="true" tabindex="-1"></a><span class="ex">journalctl</span> <span class="at">-u</span> orcsy <span class="at">-f</span></span></code></pre></div>
 <h3 id="143-minimal-configuration">14.3 Minimal configuration</h3>
-<pre class="yaml"><code>llm:
-  provider: openai
-  api_key: &quot;sk-your-key&quot;
-  base_url: https://api.deepseek.com/v1
-  model: deepseek-chat
-
-scheduler:
-  interval_seconds: 300
-  max_parallel_agents: 1
-
-web:
-  host: 127.0.0.1
-  port: 5116
-  open_browser: true
-  auth_password: &quot;&quot;
-
-projects:
-  - name: my-app
-    path: D:/Repos/my-app
-    enabled: true</code></pre>
+<div class="sourceCode" id="cb25"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb25-1"><a href="#cb25-1" aria-hidden="true" tabindex="-1"></a><span class="fu">llm</span><span class="kw">:</span></span>
+<span id="cb25-2"><a href="#cb25-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">provider</span><span class="kw">:</span><span class="at"> openai</span></span>
+<span id="cb25-3"><a href="#cb25-3" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="co"># Migrated to api_key_ref on first launch; you may also use secret://orcsy/llm/default</span></span>
+<span id="cb25-4"><a href="#cb25-4" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">api_key</span><span class="kw">:</span><span class="at"> </span><span class="st">&quot;sk-your-key&quot;</span></span>
+<span id="cb25-5"><a href="#cb25-5" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">base_url</span><span class="kw">:</span><span class="at"> https://api.deepseek.com/v1</span></span>
+<span id="cb25-6"><a href="#cb25-6" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">model</span><span class="kw">:</span><span class="at"> deepseek-chat</span></span>
+<span id="cb25-7"><a href="#cb25-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb25-8"><a href="#cb25-8" aria-hidden="true" tabindex="-1"></a><span class="fu">scheduler</span><span class="kw">:</span></span>
+<span id="cb25-9"><a href="#cb25-9" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">interval_seconds</span><span class="kw">:</span><span class="at"> </span><span class="dv">300</span></span>
+<span id="cb25-10"><a href="#cb25-10" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">max_parallel_agents</span><span class="kw">:</span><span class="at"> </span><span class="dv">1</span></span>
+<span id="cb25-11"><a href="#cb25-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb25-12"><a href="#cb25-12" aria-hidden="true" tabindex="-1"></a><span class="fu">web</span><span class="kw">:</span></span>
+<span id="cb25-13"><a href="#cb25-13" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">host</span><span class="kw">:</span><span class="at"> 127.0.0.1</span></span>
+<span id="cb25-14"><a href="#cb25-14" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">port</span><span class="kw">:</span><span class="at"> </span><span class="dv">5116</span></span>
+<span id="cb25-15"><a href="#cb25-15" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">open_browser</span><span class="kw">:</span><span class="at"> </span><span class="ch">true</span></span>
+<span id="cb25-16"><a href="#cb25-16" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">auth_password</span><span class="kw">:</span><span class="at"> </span><span class="st">&quot;&quot;</span></span>
+<span id="cb25-17"><a href="#cb25-17" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb25-18"><a href="#cb25-18" aria-hidden="true" tabindex="-1"></a><span class="fu">projects</span><span class="kw">:</span></span>
+<span id="cb25-19"><a href="#cb25-19" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">- </span><span class="fu">name</span><span class="kw">:</span><span class="at"> my-app</span></span>
+<span id="cb25-20"><a href="#cb25-20" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">path</span><span class="kw">:</span><span class="at"> D:/Repos/my-app</span></span>
+<span id="cb25-21"><a href="#cb25-21" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">enabled</span><span class="kw">:</span><span class="at"> </span><span class="ch">true</span></span></code></pre></div>
 <blockquote>
 <p>For the full configuration reference, see
 <code>config.example.yaml</code> and <code>README.md</code> in the
@@ -3959,18 +4098,7 @@ repository root.</p>
 <hr />
 <p><strong>Hand the repetitive work to Orcsy and keep your time for what
 matters.</strong></p>
-
-
-
-
-
-
-
-
-
-
-
-  </article>
+</article>
 </main>
 
 
