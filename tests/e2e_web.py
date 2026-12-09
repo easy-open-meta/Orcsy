@@ -217,14 +217,18 @@ def main() -> int:
         assert not r.get("ok"), "未知项目应报错"
         print("ok: 拖拽排序落盘（order 重编号/未知 id 跳过/未知项目报错/新建接末尾）")
 
-        # 4. 自更新 API：源码运行被门禁拦下（400 + 指引），状态含一次性结果字段
+        # 4. 自更新 API：非 Windows 安装版被门禁拦下（400 + 平台指引），
+        # 状态含一次性结果字段。Windows 源码运行 / Linux / Docker 的提示文案不同。
         r = api(5199, "/api/update/install", {"path": "x/orcsy-update-0.15.0.zip"})
-        assert not r.get("ok") and "源码运行" in r.get("message", ""), r
+        msg = r.get("message", "")
+        assert not r.get("ok") and (
+            "源码运行" in msg or "Docker / Linux" in msg
+            or "不支持程序内自更新" in msg), r
         r = api(5199, "/api/update/install", {})
         assert not r.get("ok"), r  # 门禁先行：无路径/无包都被如实拒绝，不静默
         s = api(5199, "/api/state")
         assert "update_result" in s
-        print("ok: /api/update/install 门禁如实报错（源码运行给指引），update_result 字段存在")
+        print("ok: /api/update/install 门禁如实报错（按平台给指引），update_result 字段存在")
 
         # 5. 目录选择器：盘符根的「上一级」应回盘符列表根入口（parent=""），
         # 而不是 None（None 会让前端禁用按钮，用户回不到盘符列表）

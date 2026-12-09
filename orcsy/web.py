@@ -2182,7 +2182,8 @@ class AppState:
 
         diff 来源与审查/台账一致（executor._workspace_diff：主仓库 + 嵌套子仓库），
         单轮无工具请求；模型取项目级 llm 覆盖（与任务执行同模型），请求失败返回
-        ok:false + 原因（不打断页面）。
+        ok:false + 原因（不打断页面）。exclude 与提交接口同格式（按仓库分组的
+        排除项），传入时生成上下文跳过这些文件，避免把不提交的临时产物写进说明。
         """
         from .config import resolve_llm
         from .llm import LLMError, generate_commit_message
@@ -2193,7 +2194,11 @@ class AppState:
             raise ValueError(f"未知项目：{name}")
         # 项目生效模型：项目级覆盖 > 全局（与任务执行一致）
         cfg = resolve_llm(self.config.llm, agent.project.llm, context="llm")
-        diff = agent.executor._workspace_diff() if agent.executor.is_git_repo else ""
+        exclude_raw = data.get("exclude")
+        exclude = (exclude_raw if isinstance(exclude_raw, (dict, list, tuple, set))
+                   else None)
+        diff = (agent.executor._workspace_diff(exclude=exclude)
+                if agent.executor.is_git_repo else "")
         if not diff.strip():
             return {"ok": False,
                     "message": "当前没有可分析的改动（工作区干净），无法生成提交说明"}

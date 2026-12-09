@@ -4,7 +4,7 @@ English | [简体中文](用户指南.md)
 
 > For first-time, non-technical users: install Orcsy, connect a project, create tasks, and understand every part of the dashboard — without needing to write code.
 >
-> Version: **0.38.0**　|　Default dashboard: **http://127.0.0.1:5116**
+> Version: **0.39.0**　|　Default dashboard: **http://127.0.0.1:5116**
 >
 
 ---
@@ -156,7 +156,7 @@ When it works, it:
 
 #### Steps
 
-1. Download the installer for your architecture: `orcsy-setup-0.38.0-windows-amd64.exe`, or the native `orcsy-setup-0.38.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
+1. Download the installer for your architecture: `orcsy-setup-0.39.0-windows-amd64.exe`, or the native `orcsy-setup-0.39.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
    - Gitee: <https://gitee.com/java-and-net/Orcsy/releases>
    - GitHub: <https://github.com/easy-open-meta/Orcsy/releases>
 2. Double-click it. If Windows SmartScreen appears, click **More info** → **Run anyway**.
@@ -1169,7 +1169,8 @@ When the Project Team or Worktree isolation is enabled, agent output is only **a
 
 **Committing**
 - Fill in the Commit Message; tick **Push to remote** to also run `git push origin`;
-- Click **Confirm commit to all repos** — only non-excluded files are committed; the working tree becomes clean and the internal stage branch is synced;
+- Commit Message supports **AI generate**: the project model reads the current workspace changes; files marked **Exclude** are omitted from the generation context (temp artifacts never leak into the message);
+- Click **Confirm commit to main branch** — only non-excluded files are committed; the working tree becomes clean and the internal stage branch is synced;
 - With nested repositories Orcsy orchestrates the order automatically: **nested repos commit first → parent commits the updated gitlink pointers last**. Pushes also go nested-first; the parent is pushed only after every nested push succeeds (if a nested push fails or has no remote, the parent push is skipped so the remote never points at an unavailable child commit);
 - All repos share the current Commit Message; the page header shows the repo/file counts actually being committed;
 - If some files remain excluded, the page stays open and tells you exactly which ones were skipped (**"N file(s) excluded and not committed (kept in the working tree)"**);

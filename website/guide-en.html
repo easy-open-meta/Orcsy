@@ -202,7 +202,7 @@ footer{border-top:1px solid var(--line);padding:36px 0 44px;color:var(--faint);f
 <p>For first-time, non-technical users: install Orcsy, connect a
 project, create tasks, and understand every part of the dashboard —
 without needing to write code.</p>
-<p>Version: <strong>0.38.0</strong>　|　Default dashboard: <strong><a
+<p>Version: <strong>0.39.0</strong>　|　Default dashboard: <strong><a
 href="http://127.0.0.1:5116">http://127.0.0.1:5116</a></strong></p>
 </blockquote>
 <hr />
@@ -466,8 +466,8 @@ required, but then you lose automatic commit/merge).</li>
 <h4 id="steps">Steps</h4>
 <ol type="1">
 <li>Download the installer for your architecture:
-<code>orcsy-setup-0.38.0-windows-amd64.exe</code>, or the native
-<code>orcsy-setup-0.38.0-windows-arm64.exe</code> on ARM64 machines (the
+<code>orcsy-setup-0.39.0-windows-amd64.exe</code>, or the native
+<code>orcsy-setup-0.39.0-windows-arm64.exe</code> on ARM64 machines (the
 amd64 build also installs and runs on ARM64 Windows 11 via emulation).
 <ul>
 <li>Gitee: <a
@@ -2499,7 +2499,11 @@ be processed.</li>
 <ul>
 <li>Fill in the Commit Message; tick <strong>Push to remote</strong> to
 also run <code>git push origin</code>;</li>
-<li>Click <strong>Confirm commit to all repos</strong> — only
+<li>Commit Message supports <strong>AI generate</strong>: the project model
+reads the current workspace changes; files marked <strong>Exclude</strong>
+are omitted from the generation context (temp artifacts never leak into
+the message);</li>
+<li>Click <strong>Confirm commit to main branch</strong> — only
 non-excluded files are committed; the working tree becomes clean and the
 internal stage branch is synced;</li>
 <li>With nested repositories Orcsy orchestrates the order automatically:

@@ -333,8 +333,11 @@ def check_scan_and_batch(root: Path, port: int, skills_dir: Path) -> None:
     # 非技能子目录（缺 SKILL.md）不应出现在扫描结果
     (home / ".zcode" / "skills" / "not-a-skill").mkdir()
 
-    old_home = os.environ.get("USERPROFILE")
-    os.environ["USERPROFILE"] = str(home)
+    # 跨平台：Windows 的 expanduser 读 USERPROFILE，POSIX 读 HOME，两者都要指向
+    # 临时 home，否则 Linux 下扫描的是真实 $HOME，fixture 不可见。
+    old_home_env = {k: os.environ.get(k) for k in ("HOME", "USERPROFILE")}
+    for k in old_home_env:
+        os.environ[k] = str(home)
     try:
         s = api(port, "/api/skill/scan")
         sources = {x["tool"]: x for x in s["sources"]}
@@ -371,10 +374,11 @@ def check_scan_and_batch(root: Path, port: int, skills_dir: Path) -> None:
         r = api(port, "/api/skill/import-batch", {"paths": []})
         assert not r.get("ok"), r
     finally:
-        if old_home is None:
-            os.environ.pop("USERPROFILE", None)
-        else:
-            os.environ["USERPROFILE"] = old_home
+        for k, v in old_home_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
     print("10. 扫描 AI 工具技能：分组发现、同名去重、批量导入、重复跳过、已导入标记 ✅")
 
 

@@ -157,15 +157,26 @@ def check_open_folder(root: Path, port: int) -> None:
     import orcsy.web as web_mod
 
     opened: list[str] = []
-    real_startfile = getattr(web_mod.os, "startfile", None)
-    web_mod.os.startfile = lambda p: opened.append(str(p))  # type: ignore[attr-defined]
-    try:
-        r = api(port, "/api/project/open-folder", {"name": "imported-proj"})
-    finally:
-        if real_startfile is not None:
-            web_mod.os.startfile = real_startfile  # type: ignore[attr-defined]
-        else:
-            del web_mod.os.startfile  # type: ignore[attr-defined]
+    # 跨平台记录「调起文件管理器」：Windows 走 os.startfile；Linux/macOS 走
+    # subprocess.Popen([xdg-open/open, path])，容器内通常没有 xdg-open，直接
+    # monkeypatch Popen 记录目标路径（该请求期间 web 层只用它做打开动作）。
+    if sys.platform == "win32":
+        real_startfile = getattr(web_mod.os, "startfile", None)
+        web_mod.os.startfile = lambda p: opened.append(str(p))  # type: ignore[attr-defined]
+        try:
+            r = api(port, "/api/project/open-folder", {"name": "imported-proj"})
+        finally:
+            if real_startfile is not None:
+                web_mod.os.startfile = real_startfile  # type: ignore[attr-defined]
+            else:
+                del web_mod.os.startfile  # type: ignore[attr-defined]
+    else:
+        real_popen = web_mod.subprocess.Popen
+        web_mod.subprocess.Popen = lambda args, **kw: opened.append(str(args[-1]))  # type: ignore[assignment]
+        try:
+            r = api(port, "/api/project/open-folder", {"name": "imported-proj"})
+        finally:
+            web_mod.subprocess.Popen = real_popen  # type: ignore[assignment]
     assert r.get("ok"), r
     # 连接层抖动重试可能让 POST 双执行（打开两次）；去重后仍应是同一目标目录
     unique_opened = sorted(set(opened))

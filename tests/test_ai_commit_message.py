@@ -108,6 +108,23 @@ def check_success_and_failure() -> None:
         assert "新增 feature.py" in r["message"], "要点正文应保留"
         print("ok: 模型成功生成多行 message（标题 + 要点正文）")
 
+        # 1b) 排除项：已勾选「排除」的临时产物不进入生成上下文
+        (proj / "other.py").write_text("print('other')\n", encoding="utf-8")
+        seen: dict[str, str] = {}
+
+        def fake_capture(provider, base_url, api_key, model, diff, timeout_seconds,
+                         enable_thinking=False, max_tokens=4096):
+            seen["diff"] = diff
+            return {"message": "feat: 仅提交 other 模块", "elapsed_seconds": 0.1}
+
+        llm_mod.generate_commit_message = fake_capture
+        r_ex = state.generate_commit_message({
+            "name": "proj", "exclude": {"": ["feature.py"]}})
+        assert r_ex["ok"] is True, r_ex
+        assert "feature.py" not in seen["diff"], "排除的未跟踪文件不应进入生成上下文"
+        assert "other.py" in seen["diff"], "未排除的文件应保留"
+        print("ok: AI 生成跳过已排除的文件（未排除文件仍保留）")
+
         # 2) 模型失败：ok:false 不打断页面
         def fake_fail(provider, base_url, api_key, model, diff, timeout_seconds,
                       enable_thinking=False, max_tokens=4096):
@@ -219,6 +236,18 @@ def check_nested_repo_context() -> None:
             "文件清单应带仓库前缀，模型才能区分前后端"
         print("ok: 嵌套仓库已暂存/新增/未暂存改动全部进入提交说明上下文")
 
+        # 排除项过滤：按仓库分组排除后，被排除的文件不出现在上下文，其余保留
+        filtered = ex._workspace_diff(exclude={
+            "caresy-api": ["new_backend.cs"], "caresy-web": []})
+        assert "NEW_BACKEND_FILE" not in filtered, filtered
+        assert "BACKEND_STAGED_CHANGE" in filtered and "FRONTEND_CHANGE" in filtered, filtered
+        filtered_all = ex._workspace_diff(exclude={
+            "caresy-api": ["app.cs", "new_backend.cs"], "caresy-web": ["App.vue"]})
+        assert "BACKEND_STAGED_CHANGE" not in filtered_all, filtered_all
+        assert "NEW_BACKEND_FILE" not in filtered_all, filtered_all
+        assert "FRONTEND_CHANGE" not in filtered_all, filtered_all
+        print("ok: 嵌套仓库按仓库分组排除生效（其他改动保留）")
+
         # 子仓库已单独提交、父仓库只剩指针：补提交标题 + numstat
         child = Git(api)
         child.add_all()
@@ -230,6 +259,11 @@ def check_nested_repo_context() -> None:
             "子仓库已提交内容应进入上下文"
         assert child_head[:7] in ctx2 and "new_backend.cs" in brief2, brief2
         print("ok: 子仓库已提交、父仓库指针待更新时补提交摘要与文件清单")
+
+        # 父仓库 gitlink 指针被排除时，不再描述该子仓库的已提交摘要
+        ctx3 = ex._workspace_diff(exclude={"": ["caresy-api"]})
+        assert "nested repo committed" not in ctx3, ctx3
+        print("ok: 排除父仓库指针项后不再生成该子仓库提交摘要")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

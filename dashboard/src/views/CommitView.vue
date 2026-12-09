@@ -243,7 +243,7 @@ async function aiGenerate(): Promise<void> {
   form.aiBusy = true
   form.err = ''
   try {
-    const r = await api.generateCommitMessage(projectName.value)
+    const r = await api.generateCommitMessage(projectName.value, excludedByRepo())
     if (r.ok && r.message) {
       form.message = r.message
       window.$message?.(

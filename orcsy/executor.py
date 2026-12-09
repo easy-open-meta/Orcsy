@@ -1515,7 +1515,8 @@ class TaskExecutor:
                                        else "stage_land"),
                         review_verdict=getattr(review, "verdict", ""))
 
-    def _workspace_diff(self) -> str:
+    def _workspace_diff(
+            self, exclude: dict[str, list[str]] | list[str] | None = None) -> str:
         """主工作区 + 嵌套 Git 仓库的合并 diff/状态（工作区模式审查与台账用）。
 
         父仓库的 `git diff` 只显示 gitlink 指针，不包含子仓库文件改动；
@@ -1525,14 +1526,23 @@ class TaskExecutor:
         子仓库提交摘要（提交标题 + numstat），避免只看到两行 Subproject commit。
         未跟踪文件 `git diff` 不可见，附带内容预览（限量截断防大目录撑爆上下文）。
         异常一律降级为空片段，不影响主流程。
+
+        exclude：可选，按仓库分组的「不纳入本次改动」路径（与 manual_commit 的
+        exclude 同格式）。传入时过滤 status/diff/未跟踪预览，供「AI 生成提交说明」
+        跳过人工把关页已排除的文件；审查/台账不传该参数，行为保持不变。
         """
+        excludes = self._normalize_excludes(exclude)
         parts: list[str] = []
         if self.is_git_repo:
             try:
-                parent = self.git.run("diff", "HEAD") or ""
+                parent_excludes = excludes.get("", set())
+                if parent_excludes:
+                    parent = self._diff_excluding(self.git, parent_excludes)
+                else:
+                    parent = self.git.run("diff", "HEAD") or ""
                 # 未跟踪预览放在 diff 之前：分段解析（提交说明生成）时它属于
                 # 本仓库的前导信息，不会粘在最后一个文件 diff 的尾部被截断。
-                untracked = self._untracked_preview()
+                untracked = self._untracked_preview(exclude=parent_excludes)
                 block = (untracked + "\n" if untracked.strip() else "") + parent
                 if block.strip():
                     parts.append(block)
@@ -1544,25 +1554,34 @@ class TaskExecutor:
                 continue
             try:
                 repo_git = Git(repo)
-                status = repo_git.run("status", "--short") or ""
-                try:
-                    # 含已暂存改动：人工/工具执行过 git add 后 git diff 为空，
-                    # 只读普通 diff 会漏掉整个仓库的改动内容
-                    diff = repo_git.run("diff", "HEAD") or ""
-                except GitError:
-                    # 空仓库（尚无 HEAD）：退回已暂存 + 未暂存两段
+                repo_key = str(rel or "").strip().replace("\\", "/").strip("/")
+                repo_excludes = excludes.get(repo_key, set())
+                if repo_excludes:
+                    status = self._status_excluding(repo_git, repo_excludes)
+                    diff = self._diff_excluding(repo_git, repo_excludes)
+                else:
+                    status = repo_git.run("status", "--short") or ""
                     try:
-                        staged = repo_git.run("diff", "--cached") or ""
+                        # 含已暂存改动：人工/工具执行过 git add 后 git diff 为空，
+                        # 只读普通 diff 会漏掉整个仓库的改动内容
+                        diff = repo_git.run("diff", "HEAD") or ""
                     except GitError:
-                        staged = ""
-                    try:
-                        unstaged = repo_git.run("diff") or ""
-                    except GitError:
-                        unstaged = ""
-                    diff = (staged + "\n" + unstaged).strip()
-                pointer = self._gitlink_commit_summary(rel)
+                        # 空仓库（尚无 HEAD）：退回已暂存 + 未暂存两段
+                        try:
+                            staged = repo_git.run("diff", "--cached") or ""
+                        except GitError:
+                            staged = ""
+                        try:
+                            unstaged = repo_git.run("diff") or ""
+                        except GitError:
+                            unstaged = ""
+                        diff = (staged + "\n" + unstaged).strip()
+                # 父仓库的 gitlink 指针项被排除时，不再描述该子仓库的已提交摘要
+                pointer = ("" if repo_key in excludes.get("", set())
+                           else self._gitlink_commit_summary(rel))
                 untracked = self._untracked_preview(
-                    repo, max_files=30, max_chars_per_file=1200)
+                    repo, max_files=30, max_chars_per_file=1200,
+                    exclude=repo_excludes)
                 if status.strip() or diff.strip() or pointer.strip() or untracked.strip():
                     parts.append(
                         f"### nested repo: {rel}\n"
@@ -1573,6 +1592,67 @@ class TaskExecutor:
             except GitError as e:
                 parts.append(f"### nested repo: {rel}\n（读取改动失败：{e}）")
         return "\n\n".join(p for p in parts if p.strip())
+
+    @staticmethod
+    def _normalize_excludes(exclude: object) -> dict[str, set[str]]:
+        """把 exclude 归一化为 {仓库: {相对路径}}；列表=仅主仓库，空值忽略。"""
+        if not exclude:
+            return {}
+        if isinstance(exclude, (list, tuple, set)):
+            raw: dict[str, object] = {"": list(exclude)}
+        elif isinstance(exclude, dict):
+            raw = dict(exclude)
+        else:
+            return {}
+        out: dict[str, set[str]] = {}
+        for key, vals in raw.items():
+            repo = str(key or "").strip().replace("\\", "/").strip("/")
+            if not isinstance(vals, (list, tuple, set)):
+                continue
+            items = {str(v).strip().strip('"') for v in vals if str(v).strip()}
+            if items:
+                out[repo] = items
+        return out
+
+    @staticmethod
+    def _exclude_pathspec(excludes: set[str]) -> list[str]:
+        """把排除路径转成 git pathspec（重命名条目两端都排除）。"""
+        paths: list[str] = []
+        for raw in excludes:
+            parts = raw.split(" -> ") if " -> " in raw else [raw]
+            for p in parts:
+                p = p.strip().strip('"').replace("\\", "/").strip("/")
+                if p:
+                    paths.append(f":(exclude){p}")
+        return paths
+
+    @classmethod
+    def _diff_excluding(cls, git: Git, excludes: set[str]) -> str:
+        """按排除路径取 diff HEAD；空仓库回退到已暂存 + 未暂存。"""
+        pathspec = cls._exclude_pathspec(excludes)
+        try:
+            return git.run("diff", "HEAD", "--", ".", *pathspec) or ""
+        except GitError:
+            try:
+                staged = git.run("diff", "--cached", "--", ".", *pathspec) or ""
+            except GitError:
+                staged = ""
+            try:
+                unstaged = git.run("diff", "--", ".", *pathspec) or ""
+            except GitError:
+                unstaged = ""
+            return (staged + "\n" + unstaged).strip()
+
+    @staticmethod
+    def _status_excluding(git: Git, excludes: set[str]) -> str:
+        """status --short 的过滤版：去掉命中排除路径的条目（含目录前缀匹配）。"""
+        try:
+            entries = git.status_entries()
+        except GitError:
+            return ""
+        lines = [f"{e['xy']} {e['display']}" for e in entries
+                 if not Git.is_path_excluded(e["paths"], excludes)]
+        return "\n".join(lines)
 
     def _gitlink_commit_summary(self, rel: str) -> str:
         """子仓库已单独提交、父仓库指针待更新时的改动摘要。
@@ -1612,11 +1692,13 @@ class TaskExecutor:
         return header + "\n" + body + "\n"
 
     def _untracked_preview(self, repo: Path | None = None, max_files: int = 50,
-                           max_chars_per_file: int = 2000) -> str:
+                           max_chars_per_file: int = 2000,
+                           exclude: set[str] | None = None) -> str:
         """未跟踪文件的路径 + 内容预览（git diff HEAD 看不到新文件）。
 
         repo 缺省为主项目；嵌套仓库传子仓库根目录，一并覆盖子仓库新增文件
         （git status 对未跟踪目录只报目录名，不给文件内容）。
+        exclude：可选排除路径（相对该仓库根），命中前缀/文件名的条目直接跳过。
         只取文本文件前 N 字符；二进制/超大文件只列路径。限量防误入的
         node_modules 等大目录撑爆上下文。内容行统一缩进两格，保证按
         `diff --git` / `### nested repo:` 分段解析时不会误判结构。
@@ -1626,7 +1708,11 @@ class TaskExecutor:
             out = Git(root).run("ls-files", "--others", "--exclude-standard")
         except GitError:
             return ""
-        paths = [p for p in out.splitlines() if p.strip()][:max_files]
+        candidates = [p for p in out.splitlines() if p.strip()]
+        if exclude:
+            candidates = [p for p in candidates
+                          if not Git.is_path_excluded([p], exclude)]
+        paths = candidates[:max_files]
         if not paths:
             return ""
         more = f"\n…（未跟踪文件超过 {max_files} 个，已截断）" if len(paths) >= max_files else ""

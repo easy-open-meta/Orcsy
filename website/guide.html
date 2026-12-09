@@ -201,7 +201,7 @@ footer{border-top:1px solid var(--line);padding:36px 0 44px;color:var(--faint);f
 <blockquote>
 <p>面向第一次接触 Orcsy
 的普通使用者：不需要懂编程，也能完成安装、接入项目、创建任务，并看懂看板上的每一条信息。</p>
-<p>适用版本：<strong>0.38.0</strong>　|　默认看板地址：<strong><a
+<p>适用版本：<strong>0.39.0</strong>　|　默认看板地址：<strong><a
 href="http://127.0.0.1:5116">http://127.0.0.1:5116</a></strong></p>
 </blockquote>
 <hr />
@@ -414,9 +414,9 @@ GLM、Kimi、OpenAI、通义千问等）；</li>
 </ul>
 <h4 id="安装步骤">安装步骤</h4>
 <ol type="1">
-<li>打开项目发布页，按机器架构下载安装包：<code>orcsy-setup-0.38.0-windows-amd64.exe</code>；ARM64
+<li>打开项目发布页，按机器架构下载安装包：<code>orcsy-setup-0.39.0-windows-amd64.exe</code>；ARM64
 机器可优先用原生
-<code>orcsy-setup-0.38.0-windows-arm64.exe</code>（amd64 包也能在 ARM64
+<code>orcsy-setup-0.39.0-windows-arm64.exe</code>（amd64 包也能在 ARM64
 Win11 上通过仿真安装运行）。
 <ul>
 <li>Gitee：<a
@@ -2042,7 +2042,8 @@ HEAD</strong>（撤销本次修改，文件本身保留）</td>
 <ul>
 <li>填写 Commit Message；勾选「同时推送到远程仓库」则额外执行
 <code>git push origin</code>；</li>
-<li>点 <strong>「确认提交所有仓库」</strong> →
+<li>Commit Message 支持 <strong>「AI 生成」</strong>：由项目模型阅读当前工作区改动生成；已勾选「排除」的文件不会进入生成上下文（临时产物不会出现在说明里）；</li>
+<li>点 <strong>「确认提交主分支」</strong> →
 只提交未被排除的文件；提交后主工作区恢复干净，内部 stage
 分支自动同步；</li>
 <li>含嵌套子仓库时自动编排：<strong>子仓库先提交 →

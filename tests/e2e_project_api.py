@@ -86,7 +86,11 @@ def main() -> int:
     p = [x for x in s["projects"] if x["name"] == "web-proj"][0]
     blob = json.dumps(s, ensure_ascii=False)
     assert "api_key" not in (p["llm"] or {}), p["llm"]
-    assert p["llm"]["api_key_configured"] is True and "…" in p["llm"]["api_key_masked"]
+    # SecretStore 启用时项目级 Key 只留 api_key_ref，掩码为圆点（不解析首尾片段）；
+    # 未启用时退回明文键的「首4…尾4」掩码。两种形态都算「已配置且脱敏」。
+    masked = p["llm"]["api_key_masked"]
+    assert p["llm"]["api_key_configured"] is True and (
+        "…" in masked or masked == "••••••••"), p["llm"]
     assert "token" not in (p["repo"] or {}), p["repo"]
     assert p["repo"]["token_configured"] is True and "…" in p["repo"]["token_masked"]
     assert "sk-masked-test" not in blob and "ghp-masked-test" not in blob
