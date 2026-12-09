@@ -1,9 +1,11 @@
 name: Release
 
 # push 到 main 后自动检查版本号：新版本号 → 构建 + 发布 Release；同版本重推 → 跳过
+# 也可在 Actions 页面手动触发（Run workflow）：版本号已有 tag 时同样只做版本检测后跳过
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
