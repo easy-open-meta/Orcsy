@@ -2,47 +2,41 @@
 
 English | [简体中文](README.zh-CN.md)
 
-📖 **[User Guide (Wiki)](docs/user-guide.md)** — installation, features, and step-by-step usage for non-technical users.
+![Orcsy demo — agents work the task list, you review the diff and approve the commit](promo/orcsy-demo.gif)
 
-> Orcsy is an Agent task-orchestration system that plugs into any LLM API. Write tasks as Markdown in a managed project's `tasks/`, or import them from remote Issues on GitHub / Gitee / GitLab / Gitea; a scheduler scans each task list, dispatching them by priority (P0 → P4) to that project's dedicated Agent. The Agent reads and writes real code and runs tests inside an isolated git worktree; on completion an **independent review gate** audits the work, changes land incrementally in the main working tree, and the **final commit is confirmed by a human** — a trusted unattended loop with idempotent dispatch, lease-based resume, budget/circuit-breaker guards and per-task run ledgers, all visible on the web dashboard.
+**Your AI dev team clears the backlog. You approve every commit.**
+
+Orcsy is a self-hosted agent orchestration system. It turns Markdown tasks — or open Issues from GitHub / Gitee / GitLab / Gitea — into code in isolated git worktrees, runs an independent review and real tests, then waits for you to approve the final commit.
 
 ![version](https://img.shields.io/badge/version-0.38.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
 
+[Download](https://github.com/easy-open-meta/Orcsy/releases/latest) · [User Guide](docs/user-guide.md) · [Docker Compose](docker-compose.yml)
 
-```
-┌────────────────────────────────── Orcsy ────────────────────────────────┐
-│                         Scheduler (periodic)                            │
-│   Drives one scan round every interval_seconds (serial or multi-Agent)  │
-└──────┬────────────────────────┬────────────────────────┬───────────────┘
-       ▼                        ▼                        ▼
-┌─────────────┐          ┌─────────────┐          ┌─────────────┐
-│ Agent: app1 │          │ Agent: app2 │          │ Agent: appN │  One Agent per project
-│read AGENT.md│          │read AGENT.md│          │read AGENT.md│
-│ scan tasks/ │          │ scan tasks/ │          │ scan tasks/ │
-│ prioritize  │          │ prioritize  │          │ prioritize  │
-│run worktree │          │run worktree │          │run worktree │
-└──────┬──────┘          └──────┬──────┘          └──────┬──────┘
-       ▼                        ▼                        ▼
-   LLM API (OpenAI-compatible / Anthropic protocol, any vendor)
-       │
-       └── Web dashboard http://127.0.0.1:5116 (overview / tasks / trigger / logs)
-```
+## Why Orcsy?
 
-## ✨ Features
+- **Human-gated by design.** An independent review model and deterministic checks gate every change, and the final commit/push waits for you. Risk approval, cost hard-stops, circuit breakers and an append-only audit log keep unattended runs accountable.
+- **A crew, not a chat.** A PM decomposes the requirement; backend and frontend agents implement in per-task worktrees with upstream API contracts injected; QA drives a real browser, files defects and auto-regresses. One requirement closes in a single cycle.
+- **Runs unattended, where you work.** Windows installer, Linux packages or Docker; any OpenAI-compatible or Anthropic API; tasks from Markdown or remote Issues; a dashboard that also works on your phone.
 
-- **Multi-model Agent team** — PM / Backend / Frontend / QA crews: the PM decomposes DAG subtasks read-only or dispatches directly; developers code in task-isolated worktrees with upstream API contracts injected; QA drives local servers and browsers for E2E testing, files defects and auto-regresses — one requirement closes in a single cycle.
-- **Trusted unattended pipeline** — independent review model as a pre-merge gate (failures return for rework), idempotent dispatch with TTL leases and stale-lease checks, crash resume without duplicate commits, a human-gated commit/push page, high-risk pre-merge approval (single operator or a quorum via GitLab / GitHub / Feishu / DingTalk, with visual provider setup and per-vendor permission hints), token/cost hard gates, circuit breaker, and an append-only write audit log; pre-merge CI steps and deterministic quality gates (hallucinated dependencies, unhandled async, plaintext secret leaks) block bad changes before the AI review, review findings are verified against real files/lines, every run leaves completion evidence, and a task-level transaction can roll back worktree files on cancel/error.
-- **🧭 Adaptive execution** — plan snapshots and dynamic replanning pause downstream tasks instead of cascading failures when assumptions break, the same task type fails twice, or runtime blows past the estimate; external coding CLIs plug in through a harness registry with a JSONL completion contract.
-- **🧠 Project memory & context** — `ARCHITECTURE.md` architecture blackboard plus `PROJECT_NOTES.md` lessons (injected into every task; archives to `LONG_TERM_MEMORY.md` when full), a requirement-batch clipboard for temporary ports/credentials, summary-based context trimming that keeps early facts alive, read-only `delegate_explore` sub-agents, code graph indexing (`code_map`) and prompt-cache-aware accounting for large repositories and repeated runs.
-- **Any LLM, tasks from Markdown or Issues** — OpenAI-compatible and Anthropic protocols with native function calling (DeepSeek / GLM / Kimi / Qwen / Ollama / vLLM…); one `.md` per task, one `AGENT.md` per project, optional per-project model binding; or bind a remote repository to import open Issues one-way (label-based priority, scheduled pulls, archive dedupe).
-- **🛠️ Sandboxed tools & approvals** — file tools confined to the project, 90+ whitelisted commands across 9 ecosystems, three permission modes with a dashboard approval queue, silent toolchain installation (China mirrors included), operation-level risk classes (read/test/local_write/commit/merge/deploy → allow/ask/deny, deny wins), and an env-scrubbed `run_command` layer with an optional bwrap/firejail prefix; cross-platform command guidance injects the actual OS / shell / path separator, enforces argv-only semantics, rejects shell operators, and points failures to `where`/`which` instead of blind shell switching.
-- **🌐 Local debugging & browser automation** — built-in CDP client for Chrome / Edge (element snapshots, ref-based click/type, screenshots, console/network), plus `dev_server_*` and `http_request`; opt-in.
-- **🛡️ Security by default** — secrets are masked locally before model calls and restored when written back; unified egress allowlist for all app-initiated HTTP; dashboard login (PBKDF2) mandatory on any non-loopback bind; external tool output (web_fetch / http_request / browser / dev-server logs / session clipboard) is labeled untrusted, hidden HTML is stripped, high-confidence injection patterns are audited, and high-impact follow-up actions are blocked.
-- **📱 Dashboard & mobile** — overview, task CRUD and drag-sort, human-gated commit page with diffs, run logs with collapsible model thinking, usage heatmap, tray / autostart / self-update / alerts; scan-to-connect mobile layout with PWA install.
-- **🧪 Blind evaluation & closed-loop metrics** — `eval.yaml` defines blind/heldout tasks and acceptance argv; preview and run in the background, then download a JSON report or an artifact bundle (manifest/policy/prompts/traces/checksums). The Usage page tracks throughput, cancel/rework rates, P95, unit cost, cache hit rate and 7–90 day daily trends, and warns when more throughput is not effective scaling.
-- **🧩 Repo compatibility** — gitlink / nested repositories automatically fall back to serial main-workspace mode; the commit page groups changes by repo and commits nested repos before parent pointers.
-- **Skill library & Issues** — import user-level skills from ZCode / Claude Code / Codex (index-only injection, full text on demand); bind GitHub / Gitee / GitLab / Gitea and import open Issues one-way.
-- **Zero-friction onboarding** — adding a project only creates `tasks/` and `AGENT.md`; tech stack is detected to pre-fill run and test commands.
+## How it works
+
+1. **Write or import tasks.** One Markdown file per task in the managed project's `tasks/`, or bind a repository and pull open Issues.
+2. **Agents execute.** The scheduler prioritizes P0 → P4 and runs each task in its own git worktree — with tests, an independent review gate and deterministic quality checks.
+3. **You approve.** Inspect the grouped diff and the AI-written commit message, then confirm the commit (and optionally the push).
+
+## How Orcsy compares
+
+| | **Orcsy** | Coding agent (Aider / Cline / OpenHands) | Agent framework (CrewAI / AutoGen / LangGraph) |
+|---|---|---|---|
+| Form factor | Self-hosted scheduler + web dashboard | Editor / terminal session | Library you build on |
+| Task source | Markdown + GitHub / Gitee / GitLab / Gitea Issues | Current chat / editor context | Defined in code |
+| Isolation | One git worktree per task | Shared workspace | Not built in |
+| Pre-merge review | Independent review model + deterministic gates | You review each change | You implement it |
+| Final commit | **Human-approved commit page** | You commit | You commit |
+| Multi-role crew | Built-in PM / Backend / Frontend / QA | Single agent | You compose it |
+| Best for | Clearing a backlog unattended | Pair-programming in the editor | Building agent products |
+
+<sub>Comparison reflects default out-of-the-box behavior; every tool can be extended.</sub>
 
 ## 🚀 Quick Start
 
@@ -106,6 +100,22 @@ sudo bash deploy/linux/install.sh
 ```
 
 See the "Native Linux Deployment" section below.
+
+## ✨ Features
+
+- **Multi-model Agent team** — PM / Backend / Frontend / QA crews: the PM decomposes DAG subtasks read-only or dispatches directly; developers code in task-isolated worktrees with upstream API contracts injected; QA drives local servers and browsers for E2E testing, files defects and auto-regresses — one requirement closes in a single cycle.
+- **Trusted unattended pipeline** — independent review model as a pre-merge gate (failures return for rework), idempotent dispatch with TTL leases and stale-lease checks, crash resume without duplicate commits, a human-gated commit/push page, high-risk pre-merge approval (single operator or a quorum via GitLab / GitHub / Feishu / DingTalk, with visual provider setup and per-vendor permission hints), token/cost hard gates, circuit breaker, and an append-only write audit log; pre-merge CI steps and deterministic quality gates (hallucinated dependencies, unhandled async, plaintext secret leaks) block bad changes before the AI review, review findings are verified against real files/lines, every run leaves completion evidence, and a task-level transaction can roll back worktree files on cancel/error.
+- **🧭 Adaptive execution** — plan snapshots and dynamic replanning pause downstream tasks instead of cascading failures when assumptions break, the same task type fails twice, or runtime blows past the estimate; external coding CLIs plug in through a harness registry with a JSONL completion contract.
+- **🧠 Project memory & context** — `ARCHITECTURE.md` architecture blackboard plus `PROJECT_NOTES.md` lessons (injected into every task; archives to `LONG_TERM_MEMORY.md` when full), a requirement-batch clipboard for temporary ports/credentials, summary-based context trimming that keeps early facts alive, read-only `delegate_explore` sub-agents, code graph indexing (`code_map`) and prompt-cache-aware accounting for large repositories and repeated runs.
+- **Any LLM, tasks from Markdown or Issues** — OpenAI-compatible and Anthropic protocols with native function calling (DeepSeek / GLM / Kimi / Qwen / Ollama / vLLM…); one `.md` per task, one `AGENT.md` per project, optional per-project model binding; or bind a remote repository to import open Issues one-way (label-based priority, scheduled pulls, archive dedupe).
+- **🛠️ Sandboxed tools & approvals** — file tools confined to the project, 90+ whitelisted commands across 9 ecosystems, three permission modes with a dashboard approval queue, silent toolchain installation (China mirrors included), operation-level risk classes (read/test/local_write/commit/merge/deploy → allow/ask/deny, deny wins), and an env-scrubbed `run_command` layer with an optional bwrap/firejail prefix; cross-platform command guidance injects the actual OS / shell / path separator, enforces argv-only semantics, rejects shell operators, and points failures to `where`/`which` instead of blind shell switching.
+- **🌐 Local debugging & browser automation** — built-in CDP client for Chrome / Edge (element snapshots, ref-based click/type, screenshots, console/network), plus `dev_server_*` and `http_request`; opt-in.
+- **🛡️ Security by default** — secrets are masked locally before model calls and restored when written back; unified egress allowlist for all app-initiated HTTP; dashboard login (PBKDF2) mandatory on any non-loopback bind; external tool output (web_fetch / http_request / browser / dev-server logs / session clipboard) is labeled untrusted, hidden HTML is stripped, high-confidence injection patterns are audited, and high-impact follow-up actions are blocked.
+- **📱 Dashboard & mobile** — overview, task CRUD and drag-sort, human-gated commit page with diffs, run logs with collapsible model thinking, usage heatmap, tray / autostart / self-update / alerts; scan-to-connect mobile layout with PWA install.
+- **🧪 Blind evaluation & closed-loop metrics** — `eval.yaml` defines blind/heldout tasks and acceptance argv; preview and run in the background, then download a JSON report or an artifact bundle (manifest/policy/prompts/traces/checksums). The Usage page tracks throughput, cancel/rework rates, P95, unit cost, cache hit rate and 7–90 day daily trends, and warns when more throughput is not effective scaling.
+- **🧩 Repo compatibility** — gitlink / nested repositories automatically fall back to serial main-workspace mode; the commit page groups changes by repo and commits nested repos before parent pointers.
+- **Skill library & Issues** — import user-level skills from ZCode / Claude Code / Codex (index-only injection, full text on demand); bind GitHub / Gitee / GitLab / Gitea and import open Issues one-way.
+- **Zero-friction onboarding** — adding a project only creates `tasks/` and `AGENT.md`; tech stack is detected to pre-fill run and test commands.
 
 ## 🐳 Docker Deployment
 
@@ -235,6 +245,27 @@ Behavior:
 ### Data masking (secrets never leave the machine)
 
 Agents read workspace files and run commands — API keys and database passwords found there are masked locally **before being sent to the model provider**: processing happens only in memory (no disk writes, never logged, mapping cleared when the task ends); high-confidence rules are on by default (all sk- variants (sk-ant-/sk-or-/sk-tp-/sk-sp-/sk-kimi-/sk-cp-/sk-api- etc.)/tp-/xai-/gsk_/hf_/co_/ark-/AKID/bce-v3/JWT/PEM private keys/Bearer/URL tokens/connection-string passwords, etc.), the model sees `[REDACTED:api_key:xxxx]` placeholders, written-back files are restored to the original values before hitting disk, and finish summaries stay masked (keys never land in task files). Key-value enhanced rules (`api_key=xxx`) and custom regex are configurable in Settings → 🛡 Data masking or the `masking` section of config.yaml.
+
+## 🏗️ Architecture
+
+```
+┌────────────────────────────────── Orcsy ────────────────────────────────┐
+│                         Scheduler (periodic)                            │
+│   Drives one scan round every interval_seconds (serial or multi-Agent)  │
+└──────┬────────────────────────┬────────────────────────┬───────────────┘
+       ▼                        ▼                        ▼
+┌─────────────┐          ┌─────────────┐          ┌─────────────┐
+│ Agent: app1 │          │ Agent: app2 │          │ Agent: appN │  One Agent per project
+│read AGENT.md│          │read AGENT.md│          │read AGENT.md│
+│ scan tasks/ │          │ scan tasks/ │          │ scan tasks/ │
+│ prioritize  │          │ prioritize  │          │ prioritize  │
+│run worktree │          │run worktree │          │run worktree │
+└──────┬──────┘          └──────┬──────┘          └──────┬──────┘
+       ▼                        ▼                        ▼
+   LLM API (OpenAI-compatible / Anthropic protocol, any vendor)
+       │
+       └── Web dashboard http://127.0.0.1:5116 (overview / tasks / trigger / logs)
+```
 
 ## 🧩 Core Concepts
 

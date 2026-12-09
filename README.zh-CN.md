@@ -2,47 +2,41 @@
 
 [English](README.md) | 简体中文
 
-📖 **[用户指南（Wiki）](docs/用户指南.md)** —— 面向普通使用者的安装部署、功能说明与逐步操作教程。
+![Orcsy 演示：Agent 执行任务，你审查 diff 并确认提交](promo/orcsy-demo.gif)
 
-> Orcsy 是一个接入任意大模型 API 的 Agent 任务编排系统：任务可以写成 Markdown 放进受管项目的 `tasks/`，也可以从 GitHub / Gitee / GitLab / Gitea 的远程 Issues 自动导入；定时调度器扫描任务清单，按 P0 → P4 优先级派发给该项目专属 Agent，Agent 在独立 git worktree 里真实地读写代码、跑测试，完成后经**独立审查门**把关、增量落地主分支工作区，**最终提交由人工确认**——幂等派发、租约续跑、预算/熔断与任务级运行台账全程留痕，Web 看板可视化掌控的可信无人值守闭环。
+**把 backlog 交给 AI 开发小组，最终提交仍由你确认。**
+
+Orcsy 是一个自托管的 Agent 任务编排系统：把 Markdown 任务，或 GitHub / Gitee / GitLab / Gitea 的 open Issue，变成独立 git worktree 里的真实代码；经过独立审查与真实测试后，最终提交由你人工确认。
 
 ![version](https://img.shields.io/badge/version-0.38.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
 
+[下载](https://github.com/easy-open-meta/Orcsy/releases/latest) · [用户指南](docs/用户指南.md) · [Docker Compose](docker-compose.yml)
 
-```
-┌────────────────────────────────── Orcsy ────────────────────────────────┐
-│                          定时调度器（scheduler）                         │
-│     每隔 interval_seconds 驱动一轮扫描（可串行或多 Agent 并行）           │
-└──────┬────────────────────────┬────────────────────────┬───────────────┘
-       ▼                        ▼                        ▼
-┌─────────────┐          ┌─────────────┐          ┌─────────────┐
-│ Agent: app1 │          │ Agent: app2 │          │ Agent: appN │  每项目一个 Agent
-│ 读 AGENT.md │          │ 读 AGENT.md │          │ 读 AGENT.md │
-│ 扫 tasks/   │          │ 扫 tasks/   │          │ 扫 tasks/   │
-│ 排优先级    │          │ 排优先级    │          │ 排优先级    │
-│ worktree执行│          │ worktree执行│          │ worktree执行│
-└──────┬──────┘          └──────┬──────┘          └──────┬──────┘
-       ▼                        ▼                        ▼
-   大模型 API（OpenAI 兼容 / Anthropic 协议，任意厂商）
-       │
-       └── Web 看板 http://127.0.0.1:5116（状态总览 / 任务增删改 / 手动触发 / 日志）
-```
+## 为什么是 Orcsy？
 
-## ✨ 特性
+- **默认人工把关。** 独立审查模型 + 确定性质量门拦截坏改动，最终提交与 push 必须经你确认；风险审批、成本硬闸、熔断与只追加写审计让无人值守可追责。
+- **是一个小组，不是一次对话。** PM 拆解需求，后端/前端 Agent 在任务隔离 worktree 中实现并注入上游契约，QA 拉起真实浏览器做 E2E、提 Bug 并自动回归——单个需求一个周期闭环。
+- **在你现有的环境里无人值守运行。** Windows 安装包、Linux 包或 Docker；任意 OpenAI 兼容 / Anthropic 协议模型；任务来自 Markdown 或远程 Issues；看板手机也能用。
 
-- **多模型 Agent 项目小组** —— PM / 后端 / 前端 / QA 自由编排：PM 只读摸底并拆解 DAG 子任务或直接转派；开发在任务隔离 worktree 中编码，上游接口契约自动注入；QA 拉起本地服务与浏览器端到端联调、提 Bug 并自动回归——单个需求一个周期闭环。
-- **可信无人值守流水线** —— 独立审查模型做合并前把关（不通过自动返工）、幂等派发 + TTL 租约与 stale-lease 校验、崩溃后续跑不重复提交、人工把关提交页、高风险合入前风险审批（单人或 GitLab/GitHub/飞书/钉钉多人会签，看板可视化配置 Provider 并提供权限提示）、token/成本硬闸、熔断停机与写操作审计；合入前 CI 步骤与确定性质量门（幻觉依赖 / 未处理异步 / 明文密钥泄露）在 AI 审查前拦截坏改动，审查发现会核对真实文件与行号，每轮运行留下完成证据，任务级事务可在取消/异常时回滚 worktree 文件。
-- **🧭 自适应执行** —— 计划快照 + 动态重规划：假设失效、同类型连续失败或耗时超预估时暂停下游而不是级联失败；外部编码 CLI 通过 Harness 注册表接入，按 JSONL 终结事件回报。
-- **🧠 项目记忆与上下文** —— `ARCHITECTURE.md` 架构黑板报 + `PROJECT_NOTES.md` 经验记忆（每任务注入，满额归档到 `LONG_TERM_MEMORY.md`）、批次共享剪贴板传递临时端口/凭证、摘要式上下文裁剪让早期事实不丢、只读 `delegate_explore` 并发子代理、代码图谱（`code_map`）与提示词缓存记账，让大仓库和重复运行更省上下文/成本。
-- **任意大模型，Markdown 与 Issues 皆任务** —— OpenAI 兼容与 Anthropic 协议均原生 function calling（DeepSeek / GLM / Kimi / 通义 / Ollama / vLLM…）；每任务一个 `.md`、每项目一份 `AGENT.md`，支持项目级专属模型；也可绑定远程仓库把 open Issue 单向导入任务队列（标签映射优先级、定时拉取、含归档去重）。
-- **🛠️ 工具沙箱与三级审批** —— 文件工具禁锢在项目内、90+ 命令白名单（9 大生态）、三档权限 + 看板审批队列，缺工具链时按内置技能静默安装（国内自动切镜像直下）；操作级六档风险（只读/测试/本地写入/提交/合并/部署 → 允许/询问/拒绝，deny 优先）、`run_command` 环境净化与可选 bwrap/firejail 前缀；跨平台命令引导会注入当前系统 / shell / 路径分隔符，强制 argv 语义、拦截 shell 运算符，并在失败时提示用 `where`/`which` 确认而不是盲试多个 shell。
-- **🌐 本地调试与浏览器自动化** —— 纯 Python CDP 直连 Chrome / Edge（结构化快照、按 ref 点击输入、截图、Console/Network），配合 `dev_server_*` 与 `http_request`，默认关闭、按需开启。
-- **🛡️ 默认安全** —— 密钥发送模型前本地掩除、写回文件自动还原；应用自身 HTTP 统一出网白名单；非回环监听强制登录（PBKDF2 密文存储）；外部工具返回（web_fetch / http_request / 浏览器 / 开发服务日志 / 会话剪贴板）统一标注为不可信数据，剥离隐藏 HTML，命中高置信注入话术会落台账并阻止高影响后续操作。
-- **📱 看板与移动端** —— 状态总览、任务增删改与拖拽排序、人工把关提交页（diff 对比）、运行日志与模型思考、用量热力图、托盘/自启/自更新/提醒；扫码连接的移动布局与 PWA 安装。
-- **🧪 盲测评测与闭环指标** —— `eval.yaml` 定义 blind/heldout 任务与验收 argv；看板预览、后台生成报告，可下载 JSON 或导出工件包（清单/策略/提示词/轨迹/校验和）。用量页提供吞吐、取消率、审查返工率、P95、单位成本、缓存命中率与 7~90 天逐日趋势，并在「吞吐上升但质量恶化」时提示非有效扩容。
-- **🧩 特殊仓库兼容** —— gitlink / 嵌套仓库自动回退主工作区串行模式；提交页按仓库分组，先提交子仓库再提交父仓库指针。
-- **技能库与 Issues** —— 一键导入 ZCode / Claude Code / Codex 等用户级技能（只注入索引，按需读全文）；绑定 GitHub / Gitee / GitLab / Gitea，open Issue 单向导入任务。
-- **开箱即用的项目接入** —— 新建/导入项目只新增 `tasks/` 与 `AGENT.md`；自动探测技术栈预填运行与测试命令。
+## 工作方式
+
+1. **写任务或导入任务。** 在受管项目的 `tasks/` 里一任务一个 Markdown 文件，或绑定仓库直接拉取 open Issue。
+2. **Agent 执行。** 调度器按 P0 → P4 派发，每个任务在自己的 git worktree 里编码、跑测试，并经过独立审查门与确定性质量检查。
+3. **你确认提交。** 审查按仓库分组的 diff 与 AI 生成的提交说明，确认后才会提交（可选同时 push）。
+
+## 和其他方案的区别
+
+| | **Orcsy** | 编码 Agent（Aider / Cline / OpenHands） | Agent 框架（CrewAI / AutoGen / LangGraph） |
+|---|---|---|---|
+| 形态 | 自托管调度器 + Web 看板 | 编辑器 / 终端会话 | 需要自己搭的库 |
+| 任务来源 | Markdown + GitHub / Gitee / GitLab / Gitea Issues | 当前对话 / 编辑器上下文 | 代码里定义 |
+| 隔离 | 每任务一个 git worktree | 共享工作区 | 无内置 |
+| 合并前审查 | 独立审查模型 + 确定性质量门 | 每次改动由你看 | 自己实现 |
+| 最终提交 | **人工确认提交页** | 你自己提交 | 你自己提交 |
+| 多角色协作 | 内置 PM / 后端 / 前端 / QA | 单 Agent | 自己编排 |
+| 适合 | 无人值守清 backlog | 编辑器里结对编程 | 构建 Agent 产品 |
+
+<sub>对比仅指开箱默认形态；各工具都可扩展。</sub>
 
 ## 🚀 快速开始
 
@@ -106,6 +100,22 @@ sudo bash deploy/linux/install.sh
 ```
 
 详见下方「Linux 原生部署」章节。
+
+## ✨ 特性
+
+- **多模型 Agent 项目小组** —— PM / 后端 / 前端 / QA 自由编排：PM 只读摸底并拆解 DAG 子任务或直接转派；开发在任务隔离 worktree 中编码，上游接口契约自动注入；QA 拉起本地服务与浏览器端到端联调、提 Bug 并自动回归——单个需求一个周期闭环。
+- **可信无人值守流水线** —— 独立审查模型做合并前把关（不通过自动返工）、幂等派发 + TTL 租约与 stale-lease 校验、崩溃后续跑不重复提交、人工把关提交页、高风险合入前风险审批（单人或 GitLab/GitHub/飞书/钉钉多人会签，看板可视化配置 Provider 并提供权限提示）、token/成本硬闸、熔断停机与写操作审计；合入前 CI 步骤与确定性质量门（幻觉依赖 / 未处理异步 / 明文密钥泄露）在 AI 审查前拦截坏改动，审查发现会核对真实文件与行号，每轮运行留下完成证据，任务级事务可在取消/异常时回滚 worktree 文件。
+- **🧭 自适应执行** —— 计划快照 + 动态重规划：假设失效、同类型连续失败或耗时超预估时暂停下游而不是级联失败；外部编码 CLI 通过 Harness 注册表接入，按 JSONL 终结事件回报。
+- **🧠 项目记忆与上下文** —— `ARCHITECTURE.md` 架构黑板报 + `PROJECT_NOTES.md` 经验记忆（每任务注入，满额归档到 `LONG_TERM_MEMORY.md`）、批次共享剪贴板传递临时端口/凭证、摘要式上下文裁剪让早期事实不丢、只读 `delegate_explore` 并发子代理、代码图谱（`code_map`）与提示词缓存记账，让大仓库和重复运行更省上下文/成本。
+- **任意大模型，Markdown 与 Issues 皆任务** —— OpenAI 兼容与 Anthropic 协议均原生 function calling（DeepSeek / GLM / Kimi / 通义 / Ollama / vLLM…）；每任务一个 `.md`、每项目一份 `AGENT.md`，支持项目级专属模型；也可绑定远程仓库把 open Issue 单向导入任务队列（标签映射优先级、定时拉取、含归档去重）。
+- **🛠️ 工具沙箱与三级审批** —— 文件工具禁锢在项目内、90+ 命令白名单（9 大生态）、三档权限 + 看板审批队列，缺工具链时按内置技能静默安装（国内自动切镜像直下）；操作级六档风险（只读/测试/本地写入/提交/合并/部署 → 允许/询问/拒绝，deny 优先）、`run_command` 环境净化与可选 bwrap/firejail 前缀；跨平台命令引导会注入当前系统 / shell / 路径分隔符，强制 argv 语义、拦截 shell 运算符，并在失败时提示用 `where`/`which` 确认而不是盲试多个 shell。
+- **🌐 本地调试与浏览器自动化** —— 纯 Python CDP 直连 Chrome / Edge（结构化快照、按 ref 点击输入、截图、Console/Network），配合 `dev_server_*` 与 `http_request`，默认关闭、按需开启。
+- **🛡️ 默认安全** —— 密钥发送模型前本地掩除、写回文件自动还原；应用自身 HTTP 统一出网白名单；非回环监听强制登录（PBKDF2 密文存储）；外部工具返回（web_fetch / http_request / 浏览器 / 开发服务日志 / 会话剪贴板）统一标注为不可信数据，剥离隐藏 HTML，命中高置信注入话术会落台账并阻止高影响后续操作。
+- **📱 看板与移动端** —— 状态总览、任务增删改与拖拽排序、人工把关提交页（diff 对比）、运行日志与模型思考、用量热力图、托盘/自启/自更新/提醒；扫码连接的移动布局与 PWA 安装。
+- **🧪 盲测评测与闭环指标** —— `eval.yaml` 定义 blind/heldout 任务与验收 argv；看板预览、后台生成报告，可下载 JSON 或导出工件包（清单/策略/提示词/轨迹/校验和）。用量页提供吞吐、取消率、审查返工率、P95、单位成本、缓存命中率与 7~90 天逐日趋势，并在「吞吐上升但质量恶化」时提示非有效扩容。
+- **🧩 特殊仓库兼容** —— gitlink / 嵌套仓库自动回退主工作区串行模式；提交页按仓库分组，先提交子仓库再提交父仓库指针。
+- **技能库与 Issues** —— 一键导入 ZCode / Claude Code / Codex 等用户级技能（只注入索引，按需读全文）；绑定 GitHub / Gitee / GitLab / Gitea，open Issue 单向导入任务。
+- **开箱即用的项目接入** —— 新建/导入项目只新增 `tasks/` 与 `AGENT.md`；自动探测技术栈预填运行与测试命令。
 
 ## 🐳 Docker 部署
 
@@ -233,6 +243,27 @@ web:
 ### 数据脱敏（敏感信息不出本地）
 
 Agent 干活时会读工作区文件、执行命令——里面的 API 密钥、数据库密码默认**发送模型厂商前在本地掩除**：处理只在内存中进行（不写磁盘、不进日志、任务结束即清除）；高置信规则默认生效（sk- 全系（含 sk-ant-/sk-or-/sk-tp-/sk-sp-/sk-kimi-/sk-cp-/sk-api- 等厂商变体）/tp-/xai-/gsk_/hf_/co_/ark-/AKID/bce-v3/JWT/PEM 私钥块/Bearer/URL token/连接串密码段等），模型看到 `[REDACTED:api_key:xxxx]` 占位符，写回文件时自动还原原文，finish 结论保持脱敏形态（密钥不落任务文件）。键值对增强规则（`api_key=xxx`）与自定义正则可在设置页「🛡 数据脱敏」或 config.yaml `masking` 节调整。
+
+## 🏗️ 架构
+
+```
+┌────────────────────────────────── Orcsy ────────────────────────────────┐
+│                          定时调度器（scheduler）                         │
+│     每隔 interval_seconds 驱动一轮扫描（可串行或多 Agent 并行）           │
+└──────┬────────────────────────┬────────────────────────┬───────────────┘
+       ▼                        ▼                        ▼
+┌─────────────┐          ┌─────────────┐          ┌─────────────┐
+│ Agent: app1 │          │ Agent: app2 │          │ Agent: appN │  每项目一个 Agent
+│ 读 AGENT.md │          │ 读 AGENT.md │          │ 读 AGENT.md │
+│ 扫 tasks/   │          │ 扫 tasks/   │          │ 扫 tasks/   │
+│ 排优先级    │          │ 排优先级    │          │ 排优先级    │
+│ worktree执行│          │ worktree执行│          │ worktree执行│
+└──────┬──────┘          └──────┬──────┘          └──────┬──────┘
+       ▼                        ▼                        ▼
+   大模型 API（OpenAI 兼容 / Anthropic 协议，任意厂商）
+       │
+       └── Web 看板 http://127.0.0.1:5116（状态总览 / 任务增删改 / 手动触发 / 日志）
+```
 
 ## 🧩 核心概念
 
