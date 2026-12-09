@@ -222,7 +222,7 @@ const heat = computed(() => {
     </div>
 
     <NCard size="small" class="scard">
-      <template #header><i class="ms">monitoring</i> {{ t('闭环指标') }}</template>
+      <template #header><i class="ms">insights</i> {{ t('闭环指标') }}</template>
       <template #header-extra>
         <NSelect v-model:value="metricsDays" size="small" :options="metricsDayOptions"
                  style="width:110px" :loading="metricsLoading" />
