@@ -40,6 +40,17 @@ Orcsy is a self-hosted agent orchestration system. It turns Markdown tasks — o
 
 ## 🚀 Quick Start
 
+### Try the demo in 5 minutes (source checkout)
+
+```bash
+uv run python tools/seed_demo.py
+# edit demo-run/config.yaml: set llm.api_key, base_url and model
+uv run orcsy validate --config demo-run/config.yaml
+uv run orcsy web --config demo-run/config.yaml
+```
+
+This creates `demo-run/project` — a tiny calculator repo with two open tasks — plus a config that already registers it. Open the dashboard, click "Scan now", and when the tasks finish, review the diff and approve the commit.
+
 ### Option 1: Windows installer (recommended)
 
 1. Run `orcsy-setup-<version>-windows-amd64.exe` (or the native `-windows-arm64.exe` on ARM64) and follow the wizard;
@@ -488,6 +499,10 @@ On first launch the API key is migrated into the OS credential store (Windows Cr
 - Agent changes are confined to managed projects; merge conflicts turn into blocked instead of force-pushing; the final `git commit` / `push` is always human-gated;
 - Tasks marked `blocked` / `cannot_do` state their reason; after human confirmation, click "Requeue" on the dashboard to re-enter the queue;
 - The default guidelines require: any change involving dependencies, CI or secrets must be blocked for human confirmation (adjustable in AGENT.md).
+
+## 🤝 Contributing
+
+Issues and pull requests are welcome in Chinese or English. See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, tests, the demo script and PR guidelines. For security reports, see [SECURITY.md](SECURITY.md).
 
 ## 📄 License
 

@@ -40,6 +40,17 @@ Orcsy 是一个自托管的 Agent 任务编排系统：把 Markdown 任务，或
 
 ## 🚀 快速开始
 
+### 5 分钟跑通演示（源码运行）
+
+```bash
+uv run python tools/seed_demo.py
+# 编辑 demo-run/config.yaml：填写 llm.api_key、base_url、model
+uv run orcsy validate --config demo-run/config.yaml
+uv run orcsy web --config demo-run/config.yaml
+```
+
+脚本会生成 `demo-run/project`——一个带两个待办任务的计算器小仓库——以及已注册该项目的配置。打开看板点「立即扫描」，任务完成后在提交页看 diff、确认提交即可。
+
 ### 方式一：Windows 安装包（推荐）
 
 1. 运行 `orcsy-setup-<版本>-windows-amd64.exe`（ARM64 机器可用原生 `-windows-arm64.exe`），按向导安装；
@@ -487,6 +498,10 @@ API Key 首次启动会迁入 OS 凭据库（Windows 凭据管理器 / macOS Key
 - Agent 改动限定在受管项目内，合并冲突转 blocked 不强推；最终 `git commit` / `push` 由人工把关；
 - `blocked` / `cannot_do` 任务写明原因，看板「重新入队」即可重新进队列；
 - 默认指引要求：涉及依赖、CI、密钥的变更一律 blocked 等人工确认（可在 AGENT.md 调整）。
+
+## 🤝 参与贡献
+
+欢迎用中文或英文提交 Issue 与 PR。开发环境、测试、演示脚本与 PR 规范见 [CONTRIBUTING.md](CONTRIBUTING.md)；安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。
 
 ## 📄 许可证
 

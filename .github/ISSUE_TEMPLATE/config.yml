@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/easy-open-meta/Orcsy/discussions
+    about: Ask usage questions or discuss a design before filing an issue.
+  - name: User guide
+    url: https://orcsy.oscode.top/guide-en.html
+    about: Installation, configuration and a dashboard walkthrough.
+  - name: Report a security vulnerability
+    url: https://github.com/easy-open-meta/Orcsy/security/advisories/new
+    about: Please report vulnerabilities privately, not in a public issue.
