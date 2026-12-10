@@ -6,6 +6,8 @@ English | [简体中文](用户指南.md)
 >
 > Version: **0.38.0**　|　Default dashboard: **http://127.0.0.1:5116**
 >
+> **In one line: let an AI dev team clear your backlog — you approve every commit.**
+>
 
 ---
 
