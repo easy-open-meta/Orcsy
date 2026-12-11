@@ -1920,8 +1920,12 @@ class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb14-1"><a href=
 <span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">model_identity</span><span class="kw">:</span><span class="at"> </span><span class="st">&quot;&quot;</span><span class="at">                 </span><span class="co"># 开启审查时必填</span></span>
 <span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">reports_usage</span><span class="kw">:</span><span class="at"> </span><span class="ch">false</span><span class="at">               # 硬预算开启时必须为 true</span></span></code></pre></div>
 <p>看板也可直接维护同一份注册表：设置 → 工具与网络 → Agent
-工具与访问权限 → 权限模式与环境 →「外部 Harness 注册表」，用 JSON
-编辑并保存，立即生效；空对象表示全部走内置 Agent。</p>
+工具与访问权限 → 权限模式与环境 →「外部 Harness
+注册表」，支持可视化添加/编辑（名称、可执行文件、argv、输入/输出、超时、模型身份与用量上报），也可切换
+JSON 编辑；保存后立即生效，空注册表表示全部走内置 Agent。「检测本机
+CLI」可自动探测 Claude Code / Codex CLI 并填入预设（Claude 含
+<code>Bash(python:*)</code> 放行；Codex 使用 <code>--approve-for-me</code> 与
+<code>~/.codex</code> 配置），检测到多个 CLI 时弹窗多选；确认后保存（安装版同样支持）。</p>
 <p>然后在项目设置「编码执行器」选择 external 与该 Harness。外部 Harness
 只在<strong>已启用 Git worktree 的代码任务</strong>上生效，PM/QA
 等只读角色仍走内置 Agent；它只负责改动工作区，不
@@ -1930,6 +1934,10 @@ commit/push，改了什么、能否合入由 Orcsy 重新计算。终结事件�
 Harness 未提供
 <code>model_identity</code>、或开启硬预算但未提供可信用量时，预检会直接拒绝启动（fail
 closed）。真实 Claude Code 适配与真机验收尚未完成（M3）。</p>
+<p>项目小组成员也可在「项目小组」名册中单独选择执行器与 Harness（留空继承项目）。
+项目不是 Git 仓库、含嵌套仓库（gitlink）、未启用每任务 worktree
+隔离、尚未注册 Harness，或成员角色不产出代码时，看板会禁用 external
+并显示具体原因。</p>
 <hr />
 <h3 id="10123-任务级事务沙盒可选">10.12.3 任务级事务沙盒（可选）</h3>
 <p>默认关闭。开启后仅对启用<strong>每任务 Git worktree</strong>

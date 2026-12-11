@@ -1098,9 +1098,11 @@ harnesses:
     reports_usage: false               # required for a hard budget
 ```
 
-The dashboard can edit the same registry directly: Settings → Tools & Network → Agent tools & access → Permissions & environment → **External harness registry** (JSON, applied immediately; `{}` means all built-in).
+The dashboard can edit the same registry directly: Settings → Tools & Network → Agent tools & access → Permissions & environment → **External harness registry** (visual editor for name, executable, argv, input/output, timeout, model identity and usage reporting, with an optional JSON mode; applied immediately; `{}` means all built-in). The **Detect local CLI** button auto-detects Claude Code / Codex CLI and fills presets (Claude Code with the `Bash(python:*)` allowlist; Codex with `--approve-for-me` and the `~/.codex` config). When multiple CLIs are found, a multi-select dialog appears; review and save (works in the installed build as well).
 
 Then choose **external** and the harness under the project's **Coding runner** setting. External harnesses apply only to **code tasks with a Git worktree**; PM/QA and other read-only roles stay on the built-in agent. The harness only edits the worktree — it must not commit or push, and Orcsy recomputes the diff and decides whether the result can land. It must emit exactly one final JSONL line `{"type":"result","status":"completed|blocked|error","summary":"..."}`; progress events are optional. If review is enabled without `model_identity`, or a hard budget is enabled without trustworthy usage, preflight refuses to start (fail closed). Real Claude Code integration and cross-platform acceptance are still pending (M3).
+
+Team members can override the runner and harness individually in the project's **Project Team** roster (leave empty to inherit the project). The dashboard disables the external option and shows the reason when the project is not a Git repository, contains nested repositories (gitlinks), has per-task worktree isolation disabled, has no registered harness, or the member's role does not produce code.
 
 
 ---

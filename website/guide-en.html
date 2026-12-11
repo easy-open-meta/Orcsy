@@ -2340,8 +2340,15 @@ class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb14-1"><a href=
 <span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">reports_usage</span><span class="kw">:</span><span class="at"> </span><span class="ch">false</span><span class="at">               # required for a hard budget</span></span></code></pre></div>
 <p>The dashboard can edit the same registry directly: Settings → Tools
 &amp; Network → Agent tools &amp; access → Permissions &amp; environment
-→ <strong>External harness registry</strong> (JSON, applied immediately;
-<code>{}</code> means all built-in).</p>
+→ <strong>External harness registry</strong> (visual editor for name,
+executable, argv, input/output, timeout, model identity and usage
+reporting, with an optional JSON mode; applied immediately;
+<code>{}</code> means all built-in). The <strong>Detect local CLI</strong>
+button auto-detects Claude Code / Codex CLI and fills presets (Claude
+Code with a <code>Bash(python:*)</code> allowlist; Codex with
+<code>--approve-for-me</code> and the <code>~/.codex</code> config). When
+multiple CLIs are found, a multi-select dialog appears; review and save
+(works in the installed build as well).</p>
 <p>Then choose <strong>external</strong> and the harness under the
 project's <strong>Coding runner</strong> setting. External harnesses
 apply only to <strong>code tasks with a Git worktree</strong>; PM/QA and
@@ -2355,6 +2362,12 @@ progress events are optional. If review is enabled without
 trustworthy usage, preflight refuses to start (fail closed). Real Claude
 Code integration and cross-platform acceptance are still pending
 (M3).</p>
+<p>Team members can override the runner and harness individually in the
+project's <strong>Project Team</strong> roster (leave empty to inherit
+the project). The dashboard disables the external option and shows the
+reason when the project is not a Git repository, contains nested
+repositories (gitlinks), has per-task worktree isolation disabled, has no
+registered harness, or the member's role does not produce code.</p>
 <hr />
 <h3 id="10123-task-level-transaction-sandbox-optional">10.12.3
 Task-level transaction sandbox (optional)</h3>

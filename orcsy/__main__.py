@@ -1402,12 +1402,23 @@ def cmd_reset_password(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_harness_adapter(args: argparse.Namespace) -> int:
+    """内部子命令：把 orcsy 自身当作外部 Harness 的协议桥（安装版预设调用）。"""
+    adapter = str(getattr(args, "adapter", "") or "")
+    if adapter == "codex":
+        from .harness_adapters.codex import main as adapter_main
+    else:
+        from .harness_adapters.claude_code import main as adapter_main
+    return adapter_main(list(getattr(args, "adapter_args", []) or []))
+
+
 def main(argv: list[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
     # 托盘 exe 允许省略子命令：`orcsy-tray.exe --tray --config ...`
     # 等价于 `web --tray ...`（自启动注册表与快捷方式都这样写；--tray 现为兼容参数）
-    if argv and "--tray" in argv and argv[0] not in ("init", "validate", "run", "web"):
+    if argv and "--tray" in argv and argv[0] not in (
+            "init", "validate", "run", "web", "harness-adapter"):
         argv = ["web", *argv]
     parser = argparse.ArgumentParser(
         prog="orcsy",
@@ -1503,6 +1514,14 @@ def main(argv: list[str] | None = None) -> int:
                        help="清除访问密码（关闭登录鉴权，切回本地免密模式）")
     p_pwd.add_argument("--config", default=None, help="配置文件路径（默认自动发现）")
     p_pwd.set_defaults(func=cmd_reset_password)
+
+    p_hadapter = sub.add_parser(
+        "harness-adapter",
+        help="内部：外部 Harness 协议桥（安装版预设用，勿手动调用）")
+    p_hadapter.add_argument("adapter", choices=["claude-code", "codex"])
+    p_hadapter.add_argument("adapter_args", nargs=argparse.REMAINDER,
+                            help="透传给协议桥的参数")
+    p_hadapter.set_defaults(func=cmd_harness_adapter)
 
     args = parser.parse_args(argv)
     if not hasattr(args, "func"):

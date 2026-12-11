@@ -81,6 +81,11 @@
   白名单内；非法结构/重复步骤名/超时越界返回 `400`。`quality_gate.fail_on` 取
   `major`（默认，blocker/major 阻断）或 `blocker`，`exclude` 为相对项目根的 glob 数组。
   两者默认关闭，未配置时任务执行与合入行为完全不变。
+- `POST /api/project` 的 `team.members[]` 支持成员级 `runner`（`""` 继承项目 /
+  `builtin` / `external`）与 `harness`（external 时必须引用注册表）；键缺失 = 保持该成员
+  原值，显式 `""` = 清除覆盖；`produces_code` 缺键同样保持原值。`GET /api/state` 的
+  `team.members[]` 返回原始覆盖值，`team_members_effective[]` 返回最终生效的
+  `runner` / `harness`（不产出代码的角色已回落 `builtin`）。
 
 ## 已知非契约端点（会变，勿依赖）
 

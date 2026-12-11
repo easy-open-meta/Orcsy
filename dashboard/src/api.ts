@@ -33,6 +33,25 @@ export interface AgentProfileT {
   extra_prompt?: string
 }
 
+/** 本机外部 CLI 探测结果：可直接填入 Harness 可视化注册表 */
+export interface HarnessPresetT {
+  name: string
+  label: string
+  version: string
+  /** 探测到的 CLI 可执行文件（供展示/排错；实际启动用 spec.executable） */
+  executable: string
+  notes?: string
+  spec: {
+    executable: string
+    args: string[]
+    input: 'stdin' | 'prompt_file'
+    output: 'jsonl' | 'text'
+    timeout_seconds: number
+    model_identity: string
+    reports_usage: boolean
+  }
+}
+
 export interface TeamMemberT {
   id: string
   profile: string
@@ -49,6 +68,9 @@ export interface TeamMemberT {
   produces_code?: boolean | null
   allow_test_scripts?: boolean | null
   extra_prompt?: string
+  /** 成员级执行器覆盖：'' = 继承项目；external 时引用顶层 harnesses 名称 */
+  runner?: '' | 'builtin' | 'external'
+  harness?: string
 }
 
 export interface ProjectTeamT {
@@ -1245,6 +1267,10 @@ export const api = {
     get(summary ? '/api/state?summary=true' : '/api/state'),
   /** 轻量日志尾部（移动端日志区展开期间的实时刷新用，只回 60KB 日志） */
   logs: (): Promise<{ ok: boolean; log_tail: string }> => get('/api/logs'),
+  /** 本机外部 CLI 预设（只读探测；用于可视化注册表一键填入） */
+  harnessPresets: () => get('/api/harness/presets') as Promise<{
+    ok: boolean; presets: HarnessPresetT[]; message?: string
+  }>,
   /** 鉴权状态：enabled=是否配置了登录密码；authed=当前会话是否有效 */
   authStatus: () => get('/api/auth') as Promise<{
     ok: boolean; enabled: boolean; authed: boolean

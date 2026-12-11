@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+### 变更
+- **成员级外部 Harness 选择（Harness M2 收口）**：项目小组成员可在看板「项目小组」名册中单独选择编码执行器与已注册 Harness（留空继承项目，显式空串清除覆盖）；`/api/state` 回显成员级配置与最终生效执行器，保存项目时未携带这些键的旧调用方保持原值。项目不是 Git 仓库、含嵌套仓库（gitlink）、未启用每任务 worktree 隔离、未注册 Harness 或角色不产出代码时，看板禁用 external 并显示原因；后端预检仍 fail closed。
+- **Harness 注册表可视化编辑**：设置页「外部 Harness 注册表」新增可视化表单（名称、可执行文件绝对路径、每行一个 argv、输入/输出方式、超时、模型身份、用量上报），支持添加/删除与前置校验；保留「JSON 编辑」高级模式，两者可互相切换，保存后立即生效。「检测本机 CLI」可自动探测 Claude Code / Codex（npm 包装/原生 exe、版本、默认模型）并填入模块化 adapter 预设；检测到多个 CLI 时弹出多选（默认全选）。每条 Harness 默认折叠，点击标题展开编辑（手动新增时自动展开），避免多行表单拉高页面。
+- **Harness M3 首验（Claude Code / Windows）**：新增 `tools/harness/claude_code_adapter.py` 协议桥（实现位于 `orcsy/harness_adapters/claude_code.py`），把 Claude Code `-p --output-format json` 映射为 Orcsy 终结事件（含 usage），并支持 `--allowed-tools` 放行命令执行。Windows 真机完成真实工作树任务（除零修复 + 单测），Claude 自行执行 `python -m unittest -q` 并回报 3 项通过；Orcsy 重算 diff 并安全合入。安装版通过 `orcsy-web.exe harness-adapter claude-code` 内部子命令运行协议桥（不依赖外部 Python），并修复 frozen 子进程 stdout 代码页导致的中文摘要乱码。产品化具名 adapter 与 Linux 验收仍待排期。
+- **Codex CLI 具名 adapter（M3）**：新增 `orcsy/harness_adapters/codex.py`，把 `codex exec --json` 的 thread/turn/item 事件映射为 Orcsy 终结事件（含 usage），默认 `--approve-for-me`（workspace-write + 自动审批，Windows 可用）；检测本机 CLI 现在同时识别 Codex。Windows 真机完成真实工作树任务（除零修复 + 单测，Codex 自行执行 `python -m unittest -q` 3 项通过），源码编排 115.2s、安装版 176.5s；安装版通过 `orcsy-web.exe harness-adapter codex` 运行。
+
 ## [0.38.0] — 2026-12-10
 
 ### 新增

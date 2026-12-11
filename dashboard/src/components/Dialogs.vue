@@ -37,6 +37,10 @@ interface TeamMemberDraft {
   ll_key_masked: string
   allow_test_scripts: boolean
   extra_prompt: string
+  produces_code: boolean | null
+  // 成员级执行器覆盖：'' = 继承项目；external 时必须引用已注册 Harness
+  runner: '' | 'builtin' | 'external'
+  harness: string
 }
 
 const pDraft = reactive({
@@ -98,6 +102,14 @@ const pDraft = reactive({
 const teamMemberKeyTouched = reactive<Record<string, boolean>>({})
 const gitIniting = shallowRef(false)
 
+// 项目 Git 状态（/api/state）：外部 Harness 依赖每任务 worktree 隔离，
+// 无 Git / 嵌套仓库（gitlink）/ 未启用 worktree 时前端直接禁用并说明原因。
+const pGit = reactive({
+  isGit: true,
+  nested: [] as string[],
+  worktreeIsolation: true,
+})
+
 // 选项标签随语言切换更新：tNow 为一次性取值，须包 computed 才响应 lang 变化
 const roleSelectOptions = computed(() => [
   { label: t('项目经理 (PM)'), value: 'pm' },
@@ -111,10 +123,49 @@ const roleSelectOptions = computed(() => [
 ])
 const runnerOptions = computed(() => [
   { label: t('内置 Agent（builtin）'), value: 'builtin' },
-  { label: t('外部 Harness（external）'), value: 'external' },
+  { label: t('外部 Harness（external）'), value: 'external', disabled: !!externalHarnessBlockReason.value },
 ])
 const harnessOptions = computed(() =>
   Object.keys(store.state?.harnesses || {}).map(name => ({ label: name, value: name })))
+
+// 外部 Harness 预检与后端 fail closed 同源：项目须为 Git 仓库并启用每任务 worktree；
+// 嵌套仓库（gitlink）会回退主工作区串行，不能提供隔离；注册表为空无法选择。
+const externalHarnessBlockReason = computed(() => {
+  if (!pGit.isGit) return t('项目不是 Git 仓库，外部 Harness 需要 Git worktree 隔离')
+  if (pGit.nested.length) {
+    return tFmt('项目包含嵌套仓库（{p0}），任务在主工作区串行执行，无法提供 Git worktree 隔离', {
+      p0: pGit.nested.join(', '),
+    })
+  }
+  if (!pGit.worktreeIsolation) return t('项目未启用每任务 worktree 隔离，外部 Harness 无法启动')
+  if (harnessOptions.value.length === 0) return t('尚未在 config.yaml 注册任何 Harness，请先在设置页注册')
+  return ''
+})
+
+function memberProducesCode(m: TeamMemberDraft): boolean {
+  if (m.produces_code !== null) return m.produces_code
+  const roleMeta = m.role ? store.state?.built_in_roles?.[m.role] : undefined
+  if (roleMeta) return !!roleMeta.produces_code
+  const prof = m.profile ? store.state?.agent_profiles?.[m.profile] : undefined
+  if (prof?.produces_code !== undefined && prof?.produces_code !== null) return !!prof.produces_code
+  return true
+}
+
+function memberExternalBlockReason(m: TeamMemberDraft): string {
+  if (externalHarnessBlockReason.value) return externalHarnessBlockReason.value
+  if (!memberProducesCode(m)) return t('该角色不产出代码（规划/测试/审查类），运行期强制 builtin')
+  return ''
+}
+
+function memberRunnerOptions(m: TeamMemberDraft) {
+  const projectLabel = pDraft.runner === 'external'
+    ? t('外部 Harness（external）') : t('内置 Agent（builtin）')
+  return [
+    { label: tFmt('继承项目设置（{p0}）', { p0: projectLabel }), value: '' },
+    { label: t('内置 Agent（builtin）'), value: 'builtin' },
+    { label: t('外部 Harness（external）'), value: 'external', disabled: !!memberExternalBlockReason(m) },
+  ]
+}
 
 function getMemberRoleIcon(role: string): string {
   const map: Record<string, string> = {
@@ -146,6 +197,7 @@ function addTeamMember(): void {
     id, profile: '', enabled: true, name: '', role: 'custom',
     description: '', ll_model: '', ll_protocol: '', ll_base: '', ll_key: '', ll_key_masked: '',
     allow_test_scripts: false, extra_prompt: '',
+    produces_code: null, runner: '', harness: '',
   })
 }
 
@@ -168,6 +220,7 @@ function defaultTeamMembers(): TeamMemberDraft[] {
     name: '', role: r.role, description: '', ll_model: '', ll_key: '',
     ll_key_masked: '', allow_test_scripts: false, extra_prompt: '',
     ll_protocol: '', ll_base: '',
+    produces_code: null, runner: '', harness: '',
   }))
 }
 
@@ -520,6 +573,9 @@ watch(() => ui.projectDlg, (dlg) => {
   pDraft.replan_max_replans = p?.replan?.max_replans ?? null
   pDraft.runner = (p?.runner as 'builtin' | 'external') ?? 'builtin'
   pDraft.harness = p?.harness ?? ''
+  pGit.isGit = p?.is_git_repo !== false
+  pGit.nested = [...(p?.nested_gitlinks ?? [])]
+  pGit.worktreeIsolation = p?.worktree_isolation_effective !== false
 
   for (const k of Object.keys(teamMemberKeyTouched)) delete teamMemberKeyTouched[k]
   const ptTeam = p?.team ?? null
@@ -545,6 +601,9 @@ watch(() => ui.projectDlg, (dlg) => {
       ll_key_masked: m.llm?.api_key_masked || '',
       allow_test_scripts: m.allow_test_scripts ?? false,
       extra_prompt: m.extra_prompt || '',
+      produces_code: m.produces_code ?? null,
+      runner: (m.runner as '' | 'builtin' | 'external') ?? '',
+      harness: m.harness || '',
     }))
   } else {
     pDraft.team.enabled = false
@@ -881,6 +940,15 @@ async function saveProject(): Promise<void> {
     pDraft.err = t('选择外部 Harness 时必须选择一个已在 config.yaml 注册的 Harness')
     return
   }
+  const badMemberRunner = pDraft.team.enabled
+    ? pDraft.team.members.find(m => m.runner === 'external' && !m.harness.trim())
+    : undefined
+  if (badMemberRunner) {
+    pDraft.err = tFmt('成员 {p0} 选择外部 Harness 时必须选择一个已注册的 Harness', {
+      p0: badMemberRunner.name || badMemberRunner.id,
+    })
+    return
+  }
   try {
     await api.projectSave({
       name: pDraft.name.trim(), path: pDraft.path.trim(),
@@ -970,6 +1038,10 @@ async function saveProject(): Promise<void> {
             description: m.description.trim() || undefined,
             allow_test_scripts: m.allow_test_scripts,
             extra_prompt: m.extra_prompt.trim() || undefined,
+            produces_code: m.produces_code ?? undefined,
+            // 成员级执行器：'' = 继承项目；显式空串会清除旧覆盖（后端按显式键处理）
+            runner: m.runner,
+            harness: m.runner === 'external' ? m.harness.trim() : '',
           }
           if (m.ll_model.trim() || m.ll_protocol || m.ll_base.trim() || teamMemberKeyTouched[m.id]) {
             const mLlm: any = {}
@@ -1814,6 +1886,12 @@ async function newFolder(): Promise<void> {
       <div class="hint" style="margin-top:6px">
         {{ t('builtin = 内置 Agent 工具循环；external = 使用 config.yaml 注册的本机可信 CLI。外部 Harness 仅用于已启用 Git worktree 的代码任务，PM/QA 仍走 builtin；开启审查时必须配置 model_identity，硬预算需要 reports_usage。') }}
       </div>
+      <div v-if="externalHarnessBlockReason" class="hint" style="margin-top:2px;">
+        {{ t('外部 Harness 不可用：') + externalHarnessBlockReason }}
+      </div>
+      <div class="hint" style="margin-top:2px">
+        {{ t('成员级可在「项目小组」名册中单独覆盖执行器；规划/测试/审查角色运行期强制 builtin。') }}
+      </div>
     </div>
     <div class="premerge-test" style="margin-top:12px; padding:10px; border:1px solid var(--line); border-radius:6px">
       <label class="checkline">
@@ -2045,6 +2123,21 @@ async function newFolder(): Promise<void> {
                           :placeholder="m.ll_key_masked ? tFmt('已配置({p0})', { p0: m.ll_key_masked }) : t('留空继承')"
                           @update:value="teamMemberKeyTouched[m.id] = true" />
                 </div>
+              </div>
+              <div v-if="m.enabled" style="margin-top:6px; display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                <div>
+                  <label style="font-size:11px">{{ t('成员级编码执行器（留空继承项目）') }}</label>
+                  <NSelect size="small" v-model:value="m.runner" :options="memberRunnerOptions(m)" />
+                </div>
+                <div v-if="m.runner === 'external'">
+                  <label style="font-size:11px">{{ t('外部 Harness（config.yaml → harnesses）') }}</label>
+                  <NSelect size="small" v-model:value="m.harness" :options="harnessOptions" clearable
+                           :placeholder="harnessOptions.length ? '' : t('尚未注册任何 Harness')" />
+                </div>
+              </div>
+              <div v-if="m.enabled && (m.runner === 'external' || (m.runner === '' && pDraft.runner === 'external')) && memberExternalBlockReason(m)"
+                   class="hint" :style="{ marginTop: '4px', color: m.runner === 'external' ? '#d03050' : 'var(--dim)' }">
+                {{ tFmt('外部 Harness 不可用：{p0}；该成员将使用 builtin', { p0: memberExternalBlockReason(m) }) }}
               </div>
               <div style="margin-top:6px">
                 <label style="font-size:11px">{{ t('工具调用协议（留空 = 跟随全局）') }}</label>

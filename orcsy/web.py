@@ -769,6 +769,16 @@ class AppState:
             self._login_failures.clear()
             self._login_locked_until.clear()
 
+    def harness_presets(self) -> dict:
+        """本机外部 CLI 预设：只读探测可执行文件/版本，不读取或返回凭据。"""
+        try:
+            from .harness_presets import detect_harness_presets
+            presets = detect_harness_presets()
+        except Exception as e:  # noqa: BLE001 — 探测失败不能拖垮看板
+            log.warning("外部 CLI 预设探测失败", exc_info=True)
+            return {"ok": False, "presets": [], "message": f"探测失败：{e}"}
+        return {"ok": True, "presets": presets}
+
     def system_endpoints(self) -> dict:
         """手机连接向导：枚举本机可达的看板访问地址（局域网直连/公网域名/回环）。
 
@@ -1891,6 +1901,9 @@ class AppState:
                     "produces_code": m.produces_code,
                     "allow_test_scripts": m.allow_test_scripts,
                     "extra_prompt": m.extra_prompt,
+                    # 成员级执行器覆盖：空串=继承项目；external 需引用顶层 harnesses
+                    "runner": m.runner,
+                    "harness": m.harness,
                 }
                 for m in team.members
             ],
@@ -1915,6 +1928,9 @@ class AppState:
                 "produces_code": m["produces_code"],
                 "allow_test_scripts": m["allow_test_scripts"],
                 "max_turns": m["max_turns"],
+                # 生效执行器（成员覆盖 → 项目 → 只读角色强制 builtin 的最终结果）
+                "runner": m.get("runner", ""),
+                "harness": m.get("harness", ""),
             }
             for m in resolved.values()
         ]
@@ -2433,6 +2449,12 @@ class AppState:
                     raise ValueError("team.members 每项必须是字典")
                 m2 = dict(m)
                 old = old_members.get(str(m2.get("id") or "").strip())
+                # 成员级执行器：未携带该键的旧调用方保持原值（显式 ""=清除并继承项目）
+                if old is not None:
+                    m2.setdefault("runner", old.runner)
+                    m2.setdefault("harness", old.harness)
+                    if old.produces_code is not None:
+                        m2.setdefault("produces_code", old.produces_code)
                 m_llm = m2.get("llm")
                 if isinstance(m_llm, dict):
                     mid = str(m2.get("id") or "").strip()
@@ -3651,6 +3673,8 @@ class WebHandler(BaseHTTPRequestHandler):
         elif path == "/api/state":
             self._json(self.state.full_state(
                 summary=self._query_params().get("summary") in ("1", "true")))
+        elif path == "/api/harness/presets":
+            self._json(self.state.harness_presets())
         elif path == "/api/logs":
             # 轻量日志尾部：移动端摘要轮询省略 log_tail（省流量），日志区展开期间
             # 用本端点单独拉取（只回 60KB 日志，不带全量 state），实时性不打折
