@@ -8,6 +8,7 @@
 
 ### 修复
 - **技术栈探测支持嵌套仓库/单仓多项目**：新建项目时自动探测不再只看根目录，会继续扫描 `frontend/`、`backend/`、`packages/*` 等嵌套子目录（最多 3 层、12 个项目目录，跳过 `node_modules`/`dist`/`tasks`/隐藏目录与符号链接）；Stack / Run / Test 按 `目录: 内容` 合并，根目录有 manifest 时也一并保留。无 manifest 时仍留空，不瞎猜。
+- **技术栈探测扩展语言覆盖**：新增 Ruby（Gemfile/Rakefile，识别 Rails/Sinatra/Hanami/Grape）、Dart/Flutter（`pubspec.yaml`）、Swift/Xcode（`Package.swift`/`*.xcodeproj`/Podfile）、Scala（sbt/Mill）与 Elixir（Mix/Phoenix）；Java/Gradle 与 Maven 现在区分 Kotlin、Android、Spring Boot，并补上对应的 run/test 命令。Flutter 的 `android/`/`ios/` 等生成目录与 Gradle 的 `app/` 模块不会重复计入技术栈。
 
 ## [0.40.0] — 2026-12-12
 

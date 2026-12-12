@@ -25,6 +25,10 @@ _PHP_FRAMEWORKS = [
     ("laravel", "Laravel"), ("symfony", "Symfony"), ("hyperf", "Hyperf"),
     ("thinkphp", "ThinkPHP"), ("codeigniter", "CodeIgniter"),
 ]
+_RUBY_FRAMEWORKS = [
+    ("rails", "Rails"), ("sinatra", "Sinatra"), ("hanami", "Hanami"),
+    ("grape", "Grape"),
+]
 
 # 嵌套仓库/单仓多项目：最多向下扫 3 层，避免拖慢新建项目时的防抖探测。
 # 跳过依赖、构建产物、任务目录与隐藏目录；symlink 不跟随，防止环路。
@@ -34,23 +38,51 @@ _MAX_PROJECT_DIRS = 12
 _SKIP_DIRS = {
     ".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__",
     "dist", "build", "target", "vendor", "coverage", ".next", ".nuxt",
-    "tasks", "runs", ".idea", ".vscode", "bin", "obj",
+    "tasks", "runs", ".idea", ".vscode", "bin", "obj", "pods",
+    ".dart_tool", ".gradle", ".build", "deriveddata", "deps", "_build",
 }
 _MANIFESTS = {
     "package.json", "pyproject.toml", "requirements.txt", "setup.py", "uv.lock",
     "Cargo.toml", "go.mod", "pom.xml", "build.gradle", "build.gradle.kts",
-    "CMakeLists.txt", "composer.json",
+    "CMakeLists.txt", "composer.json", "Gemfile", "Rakefile", "pubspec.yaml",
+    "Package.swift", "Podfile", "build.sbt", "build.sc", "mix.exs",
 }
+_FLUTTER_PLATFORM_DIRS = {"android", "ios", "web", "linux", "macos", "windows"}
+_GRADLE_MODULE_DIRS = {"app", "buildsrc"}
 
 
 def _has_manifest(path: Path) -> bool:
     try:
         if any((path / name).is_file() for name in _MANIFESTS):
             return True
-        # .NET 的 manifest 是 *.csproj / *.sln
-        return any(path.glob("*.csproj")) or any(path.glob("*.sln"))
+        # 非常规 manifest：.NET 工程、Ruby gemspec、Xcode 工程目录
+        for pattern in ("*.csproj", "*.sln", "*.gemspec", "*.xcodeproj", "*.xcworkspace"):
+            if any(path.glob(pattern)):
+                return True
+        return False
     except OSError:
         return False
+
+
+def _is_flutter_project(path: Path) -> bool:
+    pubspec = path / "pubspec.yaml"
+    if not pubspec.is_file():
+        return False
+    text = _read(pubspec).lower()
+    return "sdk: flutter" in text or "flutter:" in text or "flutter_test" in text
+
+
+def _gradle_text(path: Path) -> str:
+    files = (path / "build.gradle", path / "build.gradle.kts",
+             path / "app" / "build.gradle", path / "app" / "build.gradle.kts")
+    return "\n".join(_read(f).lower() for f in files if f.is_file())
+
+
+def _is_android_project(path: Path) -> bool:
+    if (path / "AndroidManifest.xml").is_file():
+        return True
+    text = _gradle_text(path)
+    return "com.android.application" in text or "com.android.library" in text
 
 
 def _manifest_dirs(path: Path) -> list[tuple[str, Path]]:
@@ -70,12 +102,17 @@ def _manifest_dirs(path: Path) -> list[tuple[str, Path]]:
             found.append((rel, current))
         if depth >= _MAX_SCAN_DEPTH:
             continue
+        skip_names = _SKIP_DIRS
+        if _is_flutter_project(current):
+            skip_names = skip_names | _FLUTTER_PLATFORM_DIRS
+        if _is_android_project(current):
+            skip_names = skip_names | _GRADLE_MODULE_DIRS
         try:
             children = sorted(
                 (d for d in current.iterdir()
                  if d.is_dir() and not d.is_symlink()
                  and not d.name.startswith(".")
-                 and d.name.lower() not in _SKIP_DIRS),
+                 and d.name.lower() not in skip_names),
                 key=lambda d: d.name.lower(),
             )
         except OSError:
@@ -197,12 +234,39 @@ def _probe_dotnet(path: Path, stack: list[str], run: list[str], test: list[str])
 
 
 def _probe_java(path: Path, stack: list[str], run: list[str], test: list[str]) -> None:
-    if (path / "pom.xml").is_file():
-        stack.append("Java (Maven)")
+    pom = path / "pom.xml"
+    if pom.is_file():
+        text = _read(pom).lower()
+        if "kotlin" in text:
+            stack.append("Kotlin (Maven)")
+        elif "spring-boot" in text:
+            stack.append("Java (Maven, Spring Boot)")
+        else:
+            stack.append("Java (Maven)")
+        if "spring-boot" in text:
+            run.append("mvn spring-boot:run")
         test.append("mvn test")
-    elif (path / "build.gradle").is_file() or (path / "build.gradle.kts").is_file():
+        return
+    gradle_files = [f for f in (path / "build.gradle", path / "build.gradle.kts")
+                    if f.is_file()]
+    if not gradle_files:
+        return
+    text = _gradle_text(path)
+    android = _is_android_project(path)
+    kotlin = "org.jetbrains.kotlin" in text or "kotlin(" in text
+    if android:
+        stack.append("Android (Kotlin)" if kotlin else "Android (Java)")
+    elif kotlin:
+        stack.append("Kotlin (Gradle)")
+    else:
         stack.append("Java (Gradle)")
-        test.append("gradle test")
+    test.append("gradle test")
+    if android:
+        return
+    if "spring-boot" in text:
+        run.append("gradle bootRun")
+    elif "application" in text or "mainclass" in text:
+        run.append("gradle run")
 
 
 def _probe_cmake(path: Path, stack: list[str], run: list[str], test: list[str]) -> None:
@@ -233,5 +297,80 @@ def _probe_php(path: Path, stack: list[str], run: list[str], test: list[str]) ->
         run.append("composer start")
 
 
+def _probe_ruby(path: Path, stack: list[str], run: list[str], test: list[str]) -> None:
+    gemfile = path / "Gemfile"
+    gemspecs = sorted(path.glob("*.gemspec"))
+    rakefile = path / "Rakefile"
+    if not (gemfile.is_file() or gemspecs or rakefile.is_file()):
+        return
+    sources = [gemfile, *gemspecs, rakefile]
+    text = "\n".join(_read(p).lower() for p in sources if p.is_file())
+    frameworks = [fw for key, fw in _RUBY_FRAMEWORKS if key in text]
+    stack.append("Ruby" + (f" ({', '.join(frameworks)})" if frameworks else ""))
+    if (path / "bin" / "rails").is_file() or "rails" in text:
+        run.append("bundle exec rails server")
+    elif (path / "config.ru").is_file():
+        run.append("bundle exec rackup")
+    if "rspec" in text or (path / "spec").is_dir():
+        test.append("bundle exec rspec")
+    elif "rails" in text:
+        test.append("bundle exec rails test")
+    else:
+        test.append("bundle exec rake test")
+
+
+def _probe_dart(path: Path, stack: list[str], run: list[str], test: list[str]) -> None:
+    pubspec = path / "pubspec.yaml"
+    if not pubspec.is_file():
+        return
+    text = _read(pubspec).lower()
+    flutter = "sdk: flutter" in text or "flutter:" in text or "flutter_test" in text
+    stack.append("Dart (Flutter)" if flutter else "Dart")
+    run.append("flutter run" if flutter else "dart run")
+    test.append("flutter test" if flutter else "dart test")
+
+
+def _probe_swift(path: Path, stack: list[str], run: list[str], test: list[str]) -> None:
+    package = path / "Package.swift"
+    has_xcode = any(path.glob("*.xcodeproj")) or any(path.glob("*.xcworkspace"))
+    podfile = path / "Podfile"
+    if not (package.is_file() or has_xcode or podfile.is_file()):
+        return
+    if package.is_file():
+        stack.append("Swift (SwiftPM)")
+        run.append("swift run")
+        test.append("swift test")
+    if has_xcode:
+        stack.append("Xcode (Swift/ObjC)")
+    if podfile.is_file():
+        stack.append("CocoaPods")
+
+
+def _probe_scala(path: Path, stack: list[str], run: list[str], test: list[str]) -> None:
+    if (path / "build.sbt").is_file():
+        stack.append("Scala (sbt)")
+        run.append("sbt run")
+        test.append("sbt test")
+    elif (path / "build.sc").is_file():
+        stack.append("Scala (Mill)")
+        run.append("./mill run")
+        test.append("./mill test")
+
+
+def _probe_elixir(path: Path, stack: list[str], run: list[str], test: list[str]) -> None:
+    mix = path / "mix.exs"
+    if not mix.is_file():
+        return
+    text = _read(mix).lower()
+    if "phoenix" in text:
+        stack.append("Elixir (Phoenix)")
+        run.append("mix phx.server")
+    else:
+        stack.append("Elixir (Mix)")
+        run.append("mix run --no-halt")
+    test.append("mix test")
+
+
 _PROBERS = (_probe_node, _probe_python, _probe_rust, _probe_go,
-            _probe_dotnet, _probe_java, _probe_cmake, _probe_php)
+            _probe_dotnet, _probe_java, _probe_cmake, _probe_php,
+            _probe_ruby, _probe_dart, _probe_swift, _probe_scala, _probe_elixir)

@@ -422,7 +422,7 @@ Fill in, in order:
 10. **Permission mode**: default **Follow global**. Choose **Ask before changes** if you want more safety.
 11. **Override Agent tool switches**: optional. Follow global by default; leave it alone unless needed.
 12. **Bind remote repository Issues**: optional. Turn on if you want GitHub/Gitee/GitLab/Gitea Issues to become tasks automatically.
-13. **Stack / Run / Test**: after you enter the path, Orcsy scans the root and nested subdirectories (e.g. `frontend/`, `backend/`, `packages/*`) and pre-fills these. Multi-project results are prefixed with the directory name. You can edit them; they are written into `AGENT.md` to save the AI time.
+13. **Stack / Run / Test**: after you enter the path, Orcsy scans the root and nested subdirectories (e.g. `frontend/`, `backend/`, `packages/*`) and pre-fills these. Common manifests for Node.js, Python, Rust, Go, .NET, Java/Kotlin/Android, C/C++, PHP, Ruby, Dart/Flutter, Swift, Scala, and Elixir are recognized. Multi-project results are prefixed with the directory name. You can edit them; they are written into `AGENT.md` to save the AI time.
 14. **Enable this project**: keep it on.
 
 Click **Save**. You will see:
