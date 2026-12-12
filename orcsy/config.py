@@ -1189,6 +1189,66 @@ def resolve_replan(global_cfg: ReplanConfig,
 
 
 @dataclass
+class WindowsSandboxConfig:
+    """Windows AppContainer 本地执行沙箱（SEC-06，默认关闭）。
+
+    仅在 Windows 原生、未配置 Runner 时生效；Runner 优先。AppContainer 默认
+    无网络能力，项目目录授予 Modify，工具链目录授予 Read+Execute。需要
+    ``SeAssignPrimaryTokenPrivilege``（通常以管理员运行 Orcsy）；无法启用时
+    fail closed，绝不回退为同用户直接执行。
+    """
+
+    enabled: bool = False
+    profile: str = "OrcsySandbox"
+    grant_project_acl: bool = True
+    grant_paths: list[str] = field(default_factory=list)
+    job_memory_mb: int = 0          # 0 = 不限制单进程内存
+    job_process_limit: int = 0      # 0 = 不限制活动进程数
+
+
+def validate_windows_sandbox(raw: Any) -> WindowsSandboxConfig:
+    if raw is None:
+        return WindowsSandboxConfig()
+    if not isinstance(raw, dict):
+        raise ValueError("exec_sandbox.windows 必须是字典")
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ValueError("exec_sandbox.windows.enabled 必须是布尔值")
+    profile = str(raw.get("profile") or "OrcsySandbox").strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", profile):
+        raise ValueError(
+            "exec_sandbox.windows.profile 只能包含字母/数字/._-，且不超过 64 字符")
+    grant_acl = raw.get("grant_project_acl", True)
+    if not isinstance(grant_acl, bool):
+        raise ValueError("exec_sandbox.windows.grant_project_acl 必须是布尔值")
+    paths_raw = raw.get("grant_paths", [])
+    if not isinstance(paths_raw, list) or len(paths_raw) > 50:
+        raise ValueError("exec_sandbox.windows.grant_paths 必须是不超过 50 条的字符串数组")
+    paths: list[str] = []
+    for idx, item in enumerate(paths_raw, 1):
+        text = str(item or "").strip()
+        if not text or "\x00" in text:
+            raise ValueError(
+                f"exec_sandbox.windows.grant_paths[{idx}] 必须是非空路径")
+        paths.append(text)
+
+    def _limit(name: str, default: int, maximum: int) -> int:
+        value = raw.get(name, default)
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"exec_sandbox.windows.{name} 必须是整数")
+        if value < 0 or value > maximum:
+            raise ValueError(
+                f"exec_sandbox.windows.{name} 必须在 0~{maximum} 之间")
+        return value
+    return WindowsSandboxConfig(
+        enabled=enabled, profile=profile, grant_project_acl=grant_acl,
+        grant_paths=paths,
+        job_memory_mb=_limit("job_memory_mb", 0, 262144),
+        job_process_limit=_limit("job_process_limit", 0, 10000),
+    )
+
+
+@dataclass
 class ExecSandboxConfig:
     """最小权限执行层（SEC-03）：Agent 命令的环境净化 + 可选外壳前缀。
 
@@ -1196,6 +1256,8 @@ class ExecSandboxConfig:
     SECRET/PASSWORD/CREDENTIAL/AUTH），保留系统必需变量与显式 env.vars。
     command_prefix：可选 argv 前缀（如 bwrap/firejail），用于真正的网络/文件
     隔离；Windows 无内置隔离，未配置前缀时仅做环境净化。
+    windows：Windows AppContainer 本地沙箱（SEC-06）；Runner 优先，未配置
+    Runner 时才使用，无法启用时 fail closed。
     """
 
     enabled: bool = False
@@ -1205,6 +1267,7 @@ class ExecSandboxConfig:
     ])
     env_allow: list[str] = field(default_factory=list)
     command_prefix: list[str] = field(default_factory=list)
+    windows: WindowsSandboxConfig = field(default_factory=WindowsSandboxConfig)
 
 
 def validate_exec_sandbox(raw: Any) -> ExecSandboxConfig:
@@ -1243,9 +1306,11 @@ def validate_exec_sandbox(raw: Any) -> ExecSandboxConfig:
             or any(not isinstance(arg, str) or not arg.strip() or "\x00" in arg
                    for arg in prefix_raw)):
         raise ValueError("exec_sandbox.command_prefix 必须是非空字符串 argv 数组")
+    windows = validate_windows_sandbox(raw.get("windows"))
     return ExecSandboxConfig(enabled=enabled, scrub_env=scrub,
                              env_deny_patterns=patterns, env_allow=allow,
-                             command_prefix=[str(a) for a in prefix_raw])
+                             command_prefix=[str(a) for a in prefix_raw],
+                             windows=windows)
 
 
 def validate_operation_policy(raw: Any) -> OperationPolicyConfig:
@@ -3705,6 +3770,14 @@ def save_config(cfg: AppConfig) -> None:
             "env_deny_patterns": list(cfg.exec_sandbox.env_deny_patterns),
             "env_allow": list(cfg.exec_sandbox.env_allow),
             "command_prefix": list(cfg.exec_sandbox.command_prefix),
+            "windows": {
+                "enabled": cfg.exec_sandbox.windows.enabled,
+                "profile": cfg.exec_sandbox.windows.profile,
+                "grant_project_acl": cfg.exec_sandbox.windows.grant_project_acl,
+                "grant_paths": list(cfg.exec_sandbox.windows.grant_paths),
+                "job_memory_mb": cfg.exec_sandbox.windows.job_memory_mb,
+                "job_process_limit": cfg.exec_sandbox.windows.job_process_limit,
+            },
         },
         "transactional_sandbox": {
             "enabled": cfg.transactional_sandbox.enabled,

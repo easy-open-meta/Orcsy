@@ -3522,6 +3522,17 @@ variables were removed.</li>
 <strong>environment scrubbing</strong>, not full sandboxing. The prefix
 is user-supplied; verify it works on your machine. Config section:
 <code>exec_sandbox</code>.</p>
+<p>On native Windows <strong>without a Runner</strong>, the same card can
+enable the <strong>Windows native AppContainer sandbox (SEC-06)</strong>:
+AppContainer has no network capability by default and cannot read the
+current user's credential store, <code>%LOCALAPPDATA%</code>, or user
+profile unless explicitly granted. The project directory gets Modify;
+extra toolchain directories can be granted Read+Execute. Starting it
+usually requires administrator rights
+(<code>SeAssignPrimaryTokenPrivilege</code>); if unavailable the command
+fails closed and is not executed, never silently falling back to the same
+user. Temporary output lives under <code>%PUBLIC%\OrcsySandbox</code> and
+is removed after the command; network is disabled by default.</p>
 <h3 id="1032-code-graph-optional">10.32 Code graph (optional)</h3>
 <p>Settings → Tools &amp; Network → Agent tools &amp; access →
 Permissions &amp; environment → <strong>Advanced execution</strong> →

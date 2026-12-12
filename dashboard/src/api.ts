@@ -1008,6 +1008,15 @@ export interface AppStateT {
     env_deny_patterns: string[]
     env_allow: string[]
     command_prefix: string[]
+    /** Windows 原生 AppContainer 沙箱（SEC-06） */
+    windows?: {
+      enabled: boolean
+      profile: string
+      grant_project_acl: boolean
+      grant_paths: string[]
+      job_memory_mb: number
+      job_process_limit: number
+    }
   }
   /** 代码图谱（CTX-01）：索引开关与上限 */
   code_graph_cfg?: {

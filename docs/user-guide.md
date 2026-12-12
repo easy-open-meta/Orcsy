@@ -1579,6 +1579,14 @@ When enabled, every Agent `run_command` subprocess is sanitized first:
 
 Boundary: on Windows without a command prefix this only performs **environment scrubbing**, not full sandboxing. The prefix is user-supplied; verify it works on your machine. Config section: `exec_sandbox`.
 
+On native Windows **without a Runner**, you can also enable **Windows native AppContainer sandbox (SEC-06)** in the same card:
+
+- AppContainer has no network capability by default and cannot read the current user's credential store, `%LOCALAPPDATA%`, or user profile unless explicitly granted. The project directory is granted Modify so project scripts can run;
+- If a toolchain lives in user AppData (for example uv's Python or nvm's Node), add that directory to **extra toolchain directories**; system directories plus the project's `.venv` / `node_modules/.bin` are added to PATH automatically;
+- Starting it requires `SeAssignPrimaryTokenPrivilege` (normally run Orcsy as administrator). If it cannot start, the command fails and is not executed (fail closed); it never silently falls back to the same user;
+- Temporary output goes to `%PUBLIC%\OrcsySandbox` and is deleted after each command. AppContainer ACLs on the project/toolchain directories remain; remove them with `icacls` after disabling;
+- Network is disabled by default. Use a Runner or prepare dependencies outside the sandbox when network access is needed.
+
 ### 10.32 Code graph (optional)
 
 Settings → Tools & Network → Agent tools & access → Permissions & environment → **Advanced execution** → **Code graph** (off by default).

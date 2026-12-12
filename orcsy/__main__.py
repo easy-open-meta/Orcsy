@@ -176,6 +176,13 @@ exec_sandbox:                # 最小权限执行层（SEC-03，默认关闭；�
   env_allow: []              # 例外保留的变量名（如 ORCSY_DEBUG）
   command_prefix: []         # 可选沙箱前缀 argv，如 ["bwrap", "--unshare-net", "--dev-bind", "/", "/"]
                              # Windows 无内置隔离；不配前缀时仅做环境净化
+  windows:                   # Windows 原生 AppContainer 沙箱（SEC-06；Runner 优先）
+    enabled: false
+    profile: OrcsySandbox
+    grant_project_acl: true  # 给项目目录授予 Modify；关闭则需自行预授权
+    grant_paths: []          # 额外授予 Read+Execute 的工具链目录（如 C:\\Python312）
+    job_memory_mb: 0         # 0 = 不限制单进程内存
+    job_process_limit: 0     # 0 = 不限制活动进程数
 
 transactional_sandbox:     # 任务级事务沙盒（SEC-01 MVP，默认关闭；仅每任务 worktree）
   enabled: false

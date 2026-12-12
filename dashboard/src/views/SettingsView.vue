@@ -778,6 +778,12 @@ const execSandboxDraft = reactive({
   scrub_env: true,
   env_allow: '',
   command_prefix: '',
+  win_enabled: false,
+  win_profile: 'OrcsySandbox',
+  win_grant_acl: true,
+  win_grant_paths: '',
+  win_job_memory_mb: 0,
+  win_job_process_limit: 0,
 })
 const txSandboxDraft = reactive({
   enabled: false,
@@ -1485,6 +1491,12 @@ watch(() => store.state, (s) => {
   execSandboxDraft.scrub_env = sandbox?.scrub_env ?? true
   execSandboxDraft.env_allow = (sandbox?.env_allow ?? []).join('\n')
   execSandboxDraft.command_prefix = (sandbox?.command_prefix ?? []).join(' ')
+  execSandboxDraft.win_enabled = sandbox?.windows?.enabled ?? false
+  execSandboxDraft.win_profile = sandbox?.windows?.profile ?? 'OrcsySandbox'
+  execSandboxDraft.win_grant_acl = sandbox?.windows?.grant_project_acl ?? true
+  execSandboxDraft.win_grant_paths = (sandbox?.windows?.grant_paths ?? []).join('\n')
+  execSandboxDraft.win_job_memory_mb = sandbox?.windows?.job_memory_mb ?? 0
+  execSandboxDraft.win_job_process_limit = sandbox?.windows?.job_process_limit ?? 0
   const tx = s.transactional_sandbox_cfg
   txSandboxDraft.enabled = tx?.enabled ?? false
   txSandboxDraft.rollback_on = [...(tx?.rollback_on
@@ -2514,6 +2526,15 @@ async function saveTools(): Promise<void> {
           .split(/[\n,;]+/).map(s => s.trim()).filter(Boolean),
         command_prefix: execSandboxDraft.command_prefix
           .split(/\s+/).map(s => s.trim()).filter(Boolean),
+        windows: {
+          enabled: execSandboxDraft.win_enabled,
+          profile: execSandboxDraft.win_profile.trim() || 'OrcsySandbox',
+          grant_project_acl: execSandboxDraft.win_grant_acl,
+          grant_paths: execSandboxDraft.win_grant_paths
+            .split(/[\n,;]+/).map(s => s.trim()).filter(Boolean),
+          job_memory_mb: execSandboxDraft.win_job_memory_mb ?? 0,
+          job_process_limit: execSandboxDraft.win_job_process_limit ?? 0,
+        },
       },
       code_graph: {
         enabled: codeGraphDraft.enabled,
@@ -4195,6 +4216,34 @@ const protocolOptions = computed(() => [
                     <NSwitch v-model:value="execSandboxDraft.scrub_env" />
                     <span>{{ it('净化敏感环境变量（关闭则只套命令前缀）') }}</span>
                   </label>
+
+                  <div style="border-top: 1px solid var(--line); margin: 12px 0 8px;"></div>
+                  <label class="checkline stack" style="margin: 0;">
+                    <div style="display:flex;align-items:center;gap:8px">
+                      <NSwitch v-model:value="execSandboxDraft.win_enabled" />
+                      <span style="font-weight: 600; font-size: 13px; color: var(--text);">{{ it('Windows 原生 AppContainer 沙箱（SEC-06）') }}</span>
+                    </div>
+                    <span class="hint" style="margin-top: 6px;">{{ it('仅在 Windows 原生、未配置 Runner 时生效；Runner 优先。AppContainer 默认无网络能力，不能读取当前用户凭据库/AppData（除非显式授权）；无法启用时 fail closed，不会静默回退为同用户执行。通常需要以管理员运行 Orcsy。') }}</span>
+                  </label>
+                  <template v-if="execSandboxDraft.win_enabled">
+                    <div class="frow" style="margin-top: 8px;">
+                      <div class="f1"><label>{{ it('AppContainer profile 名') }}</label>
+                        <NInput v-model:value="execSandboxDraft.win_profile" placeholder="OrcsySandbox" /></div>
+                      <div class="f1"><label>{{ it('工具链额外授权目录（每行一个，Read+Execute）') }}</label>
+                        <NInput v-model:value="execSandboxDraft.win_grant_paths" type="textarea" :rows="2"
+                                placeholder="C:\Python312" /></div>
+                    </div>
+                    <div class="frow" style="margin-top: 8px;">
+                      <div class="f1"><label>{{ it('单进程内存上限（MB，0 = 不限制）') }}</label>
+                        <NInputNumber v-model:value="execSandboxDraft.win_job_memory_mb" :min="0" :max="262144" /></div>
+                      <div class="f1"><label>{{ it('活动进程数上限（0 = 不限制）') }}</label>
+                        <NInputNumber v-model:value="execSandboxDraft.win_job_process_limit" :min="0" :max="10000" /></div>
+                    </div>
+                    <label class="checkline" style="margin-top: 6px;">
+                      <NSwitch v-model:value="execSandboxDraft.win_grant_acl" />
+                      <span>{{ it('自动给项目目录授予 Modify（关闭则需自行预授权）') }}</span>
+                    </label>
+                  </template>
                 </template>
 
                 <div style="border-top: 1px solid var(--line); margin: 10px 0;"></div>

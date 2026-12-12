@@ -2823,6 +2823,13 @@ OS 级沙箱；真正的隔离请配合 10.31
 </ul>
 <p>边界：Windows
 未配置命令前缀时只做<strong>环境变量净化</strong>，不是完整沙箱；命令前缀由使用者提供，需自行确认在本机可用。配置节：<code>exec_sandbox</code>。</p>
+<p>Windows 原生且<strong>未配置 Runner</strong> 时，可在同一张卡片开启「Windows 原生
+AppContainer 沙箱（SEC-06）」：AppContainer 默认无网络能力，不能读取当前用户凭据库、
+<code>%LOCALAPPDATA%</code> 或用户目录（未显式授权时）；项目目录授予
+Modify，工具链目录用「工具链额外授权目录」补充 Read+Execute。启动通常需要管理员权限
+（<code>SeAssignPrimaryTokenPrivilege</code>）；无法启用时命令直接失败且不执行
+（fail closed），不会静默回退为同用户。临时输出在
+<code>%PUBLIC%\OrcsySandbox</code>，命令结束删除；网络默认关闭。</p>
 <h3 id="1032-代码图谱可选">10.32 代码图谱（可选）</h3>
 <p>设置 → 工具与网络 → Agent 工具与访问权限 → 权限模式与环境
 →「高级执行」→「代码图谱」，默认关闭。</p>

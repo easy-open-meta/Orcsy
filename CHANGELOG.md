@@ -6,6 +6,9 @@
 
 ## [Unreleased]
 
+### 新增
+- **Windows AppContainer 本地执行沙箱（SEC-06 MVP）**：Windows 原生且未配置 Runner 时，Agent `run_command` 可用 AppContainer profile + SID 启动；项目目录授予 Modify，工具链目录/`grant_paths` 授予 Read+Execute；默认无网络能力，用户凭据库与 `%LOCALAPPDATA%` 未授权不可读；Job Object 绑定并终止进程树（可配单进程内存/活动进程上限）；临时输出在 `%PUBLIC%\OrcsySandbox` 并自动清理。需要 `SeAssignPrimaryTokenPrivilege`（通常管理员），不可用时 fail closed，绝不回退同用户。看板「高级执行」可配置；剩余网络策略、本地用户模式、profile/ACL 卸载清理。
+
 ## [0.40.1] — 2026-12-13
 
 ### 修复

@@ -1418,6 +1418,7 @@ async function loadTransaction(runId: string): Promise<void> {
 
 function txIsolationLabel(value?: string): string {
   if (value === 'runner') return t('Runner 容器')
+  if (value === 'appcontainer') return t('AppContainer 沙箱')
   if (value === 'command_prefix') return t('命令前缀沙箱')
   return t('仅 worktree（无 OS 隔离）')
 }
