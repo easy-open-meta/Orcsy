@@ -4,7 +4,7 @@ English | [简体中文](用户指南.md)
 
 > For first-time, non-technical users: install Orcsy, connect a project, create tasks, and understand every part of the dashboard — without needing to write code.
 >
-> Version: **0.39.0**　|　Default dashboard: **http://127.0.0.1:5116**
+> Version: **0.40.0**　|　Default dashboard: **http://127.0.0.1:5116**
 >
 > **In one line: let an AI dev team clear your backlog — you approve every commit.**
 >
@@ -158,7 +158,7 @@ When it works, it:
 
 #### Steps
 
-1. Download the installer for your architecture: `orcsy-setup-0.39.0-windows-amd64.exe`, or the native `orcsy-setup-0.39.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
+1. Download the installer for your architecture: `orcsy-setup-0.40.0-windows-amd64.exe`, or the native `orcsy-setup-0.40.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
    - Gitee: <https://gitee.com/java-and-net/Orcsy/releases>
    - GitHub: <https://github.com/easy-open-meta/Orcsy/releases>
 2. Double-click it. If Windows SmartScreen appears, click **More info** → **Run anyway**.
@@ -505,7 +505,30 @@ Click **New task** under the project card. You can fill in:
 
 Click **Save**. The task enters `open` (to-do) status.
 
-> ⚠️ Only **open** tasks are directly editable. In-progress, blocked, and completed tasks open read-only. To change one, click **Requeue** first. In-progress tasks cannot change status here, so **Force stop** stays reachable; if the task file is deleted, archived, or changed externally, the watchdog aborts the execution thread and the scheduler recovers.
+> ⚠️ Only **open** tasks are directly editable. In-progress, blocked, cancelled, and completed tasks open read-only. Blocked/cancelled/completed tasks can be returned to open with **Requeue** from the row or details; for an in-progress task, click **Force stop** first. In-progress tasks cannot change status here, so **Force stop** stays reachable; if the task file is deleted, archived, or changed externally, the watchdog aborts the execution thread and the scheduler recovers.
+
+### 7.2.1 Batch add: enter tasks row by row
+
+Click **Batch add** under a project card. The dialog starts with three rows, each with a task title and a priority selector:
+
+- Fill in **Task title** and pick `P0`–`P4` on the right; rows without a title are skipped;
+- Click **+ Add row** at the bottom to add more rows; use `×` on a row to remove it;
+- Max 200 characters per title and 200 rows per batch; over-long titles are reported per row, never silently truncated;
+- With **Skip duplicate titles** on, titles are compared with existing tasks and within the batch (optionally including archived tasks); comparison ignores case and repeated whitespace;
+- Click **Batch add**. Each row reports its result (created / already exists / duplicate in batch / failed); one failure does not block the rest, and the list refreshes on success.
+
+For scripted imports, `POST /api/task/batch-create` also accepts `text` (one title per line; Markdown markers such as `- [ ]`, `*`, `1.` are stripped, and a leading `[P1]` / `P1:` overrides the priority).
+
+### 7.2.2 Import MD files: title and body detected automatically
+
+In the **Batch add** dialog, click **Import MD files** and choose one or more `.md` / `.markdown` files; each file becomes one task:
+
+- Title priority: frontmatter `title` > first H1 (`# Title`) > file name;
+- Everything except the title is saved as the task body. A frontmatter `priority: P1` is honored; invalid values fall back to the default `P2`;
+- A `#` inside a code fence is not treated as a title;
+- Max 200 KB per file, 50 files per batch, and 400 KB total;
+- Each imported row shows **Body · N chars**; click it to preview or edit the body. Duplicate or failed files are listed separately and do not block the rest;
+- Tasks are created only after you click **Batch add**.
 
 ### 7.3 How to choose a priority
 
@@ -563,7 +586,7 @@ in_progress (running)
   │
   ├── success ──▶ done ──▶ moved to tasks/done/
   ├── blocked ──▶ blocked ──▶ waiting for you; can be requeued
-  └── manual stop ──▶ cancelled ──▶ set `status` back to `open` in the task file to rerun
+  └── manual stop ──▶ cancelled ──▶ click Requeue to return it to open and rerun
 
 (tasks that need the *task approval gate* take one extra step before the Agent claims them)
 open (to-do)
@@ -580,9 +603,9 @@ awaiting_approval (awaiting approval) ──▶ no worktree, no tokens; waits fo
 | `open` | Open | Edit, delete, drag to reorder |
 | `in_progress` | In progress | View, force stop, mark done (not recommended) |
 | `awaiting_approval` | Awaiting approval | Write a comment and **approve / reject** in the task details; comment and `@` members for opinions. Description is read-only |
-| `done` | Done | View; archived automatically |
+| `done` | Done | View; archived automatically; use Requeue in task details to move it back and rerun |
 | `blocked` | Blocked | View reason, requeue, delete |
-| `cancelled` | Cancelled | View, delete; to rerun, set `status` back to `open` in the task file (or copy it into a new task) |
+| `cancelled` | Cancelled | View, requeue, delete; Requeue returns it to open so you can edit and rerun |
 
 > 💡 Tasks awaiting approval are sorted to the top of the list and light up the "🔔 awaiting approval" badge. They are **not** executed, so they cost no tokens. Approve to let one run through, or discuss in the comments first. See [10.28 Task approval gate](#1028-task-approval-gate-human-check-before-execution).
 
@@ -596,7 +619,7 @@ awaiting_approval (awaiting approval) ──▶ no worktree, no tokens; waits fo
 | Select page | Above the list | Select the 10 tasks on the current page |
 | Batch delete | Appears after selection | Delete the selected task files; irreversible |
 | Clear tasks (N) | Above the list | Delete all active tasks in the project; archived tasks are kept |
-| Requeue | Blocked/in-progress task | Back to open; picked up first next scan (tasks awaiting approval have no such button — going back to open is not an approval; approve or reject in the task details) |
+| Requeue | Blocked/cancelled/completed task (row or read-only details) | Back to open; picked up first next scan. For in-progress tasks, use Force stop first. Tasks awaiting approval have no such button — going back to open is not an approval; approve or reject in the task details |
 | Mark done | Open/in-progress task | Mark complete manually and archive it to `tasks/done/` (same location as agent completions; appears in the Archived list immediately) |
 | Force stop | In-progress task | Abort the AI loop and running commands, discard temporary changes, mark cancelled |
 | Delete | Each task row | Delete one task file |
@@ -1042,6 +1065,19 @@ After a task finishes and before its changes are merged and archived, Orcsy can 
 **Cost note:** one review costs roughly 3–8 rounds of read-only calls; on the settings **Usage** view it is recorded separately under the review kind, so you can account it apart from execution.
 
 **Review-finding verification:** every structured issue returned by the reviewer is checked against the worktree — the file must exist, stay inside the workspace, and the line must be within range. Findings that fail these checks are shown as **unverified** with a reason, but do not by themselves force a failed verdict, so hallucinated line numbers cannot deadlock a task.
+
+**Independent security review round (on by default):** before the AI review, Orcsy runs a deterministic security pass without extra model calls: high-confidence plaintext secrets (blocking) and dependency CVEs from the project configuration (also blocking by default). A failure skips the AI review and sends the task back; the task body gets a separate **## Security review result** section (it no longer overwrites **## Review result**). The **Task review** card on the settings page controls:
+
+- **Blocking threshold**: `major` (default) blocks both secrets and CVEs; `blocker` blocks only secrets and keeps CVEs as advisory hints. This threshold is independent of the project quality gate's blocking level.
+- **Retained issue limit** (`review.max_issues`, default 100): the task body and rework input keep only a severity-first subset; over-long messages are truncated. Issues left out still count toward the pass/fail verdict and summary totals, and the run ledger keeps evidence under the same limit.
+- When the security round passes, its conclusion is given to the AI reviewer as machine evidence; the AI reviewer does not repeat secret/CVE findings and focuses on semantic risks instead.
+
+**Review quality and disputes (anti-nitpick):** review findings are hypotheses to verify, not commands.
+
+- The rework Agent checks each finding: if valid, make a minimal fix and run tests; if invalid, conflicting with the acceptance criteria, or the fix would break existing behavior, do not change blindly. Run a counter-check with `run_command` and file a `finish.review_disputes` entry keyed by the `[id:xxxxxxxx]` shown after each finding, with reason and evidence.
+- The reviewer re-evaluates disputes: valid counter-evidence withdraws the finding; otherwise the reviewer must explain why it stands (rebuttal). Repeated findings without new evidence are downgraded to hints and no longer block.
+- Humans can expand the run under **Run history** and **Accept / Reject** each finding (a rejection reason is required). When all blocking findings are rejected, **Requeue (apply rejections)** appears; the next review filters rejected findings by `file+line+severity`. Decisions are written to `review.json`, the run event stream, the audit log, and task progress.
+- **Rework rounds must run and pass test/build/lint/typecheck by default** (tasks marked `review_no_tests` are exempt). If a finding claims a test fails, the system re-runs its `repro_command`; if it cannot reproduce, the finding is downgraded. All three switches live under **Task review** on the settings page.
 
 ### 10.12.1 Pre-merge quality gates: CI commands + deterministic checks
 

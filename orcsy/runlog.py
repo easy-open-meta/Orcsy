@@ -55,6 +55,9 @@ EVENT_TYPES = frozenset({
     "harness_start", "harness_event", "harness_result",
     "transaction_start", "transaction_commit", "transaction_rollback",
     "transaction_skipped", "transaction_manual_rollback",
+    # 审查可靠性：证据降级 / 执行 Agent 申诉 / 人工逐条裁决 / 复现命令核验
+    "review_evidence_downgraded", "review_dispute", "review_override",
+    "review_issue_disposition", "review_repro",
 })
 
 # 全过程日志（S 后续/④ 回放增强）字段上限：保证单事件净负荷 < MAX_EVENT_DATA_BYTES
@@ -852,6 +855,11 @@ class RunStore:
         meta_path = rdir / "meta.json"
         if not meta_path.is_file():
             return False
+        with self._lock:
+            return self._append_event_locked(rdir, meta_path, kind, actor, data)
+
+    def _append_event_locked(self, rdir: Path, meta_path: Path, kind: str,
+                             actor: str, data: dict) -> bool:
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             seq = int(meta.get("event_count") or 0)
@@ -916,8 +924,91 @@ class RunStore:
                     artifacts.append({"name": name, "size": p.stat().st_size})
                 except OSError:
                     pass
+        review_issues: list[dict] = []
+        review_payload: dict = {}
+        try:
+            review_payload = json.loads(
+                (rdir / "review.json").read_text(encoding="utf-8"))
+            if isinstance(review_payload.get("issues"), list):
+                review_issues = [
+                    i for i in review_payload["issues"] if isinstance(i, dict)
+                ]
+        except (OSError, ValueError):
+            review_payload = {}
         return {"meta": meta, "events": events, "event_total": total,
-                "offset": int(offset), "artifacts": artifacts}
+                "offset": int(offset), "artifacts": artifacts,
+                "review_issues": review_issues,
+                "review_summary": str(review_payload.get("summary") or ""),
+                "review_verdict": str(review_payload.get("verdict") or "")}
+
+    def review_issues_for_task(self, project: str, task_id: str,
+                               limit: int = 200) -> list[dict]:
+        """读取该任务历史 review.json 的问题（含人工裁决），最新 run 在前。
+
+        用于下一轮审查：人工已驳回/撤回的问题按 fingerprint 过滤；执行 Agent
+        的申诉也按 issue_id 映射到上一轮问题。只读结构化字段，不执行任何动作。
+        """
+        if not self.enabled:
+            return []
+        out: list[dict] = []
+        for run in self.list_runs(project=project, task_id=task_id, limit=50):
+            run_id = str(run.get("run_id") or "")
+            try:
+                data = json.loads(
+                    (self.run_dir(project, run_id) / "review.json")
+                    .read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            issues = data.get("issues") if isinstance(data, dict) else None
+            if not isinstance(issues, list):
+                continue
+            for issue in issues:
+                if not isinstance(issue, dict):
+                    continue
+                item = dict(issue)
+                item["run_id"] = run_id
+                item.setdefault("fingerprint",
+                                f"{item.get('file') or ''}|"
+                                f"{int(item.get('line') or 0)}|"
+                                f"{item.get('severity') or ''}")
+                out.append(item)
+            if len(out) >= max(1, min(int(limit or 200), 500)):
+                break
+        return out[:max(1, min(int(limit or 200), 500))]
+
+    def update_review_issue(self, project: str, run_id: str, issue_id: str,
+                            **fields: Any) -> dict | None:
+        """更新 review.json 中某条问题的裁决字段；返回更新后的问题。"""
+        if not self.enabled:
+            return None
+        try:
+            path = self.run_dir(project, run_id) / "review.json"
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        issues = data.get("issues") if isinstance(data, dict) else None
+        if not isinstance(issues, list):
+            return None
+        updated = None
+        for issue in issues:
+            if not isinstance(issue, dict):
+                continue
+            if str(issue.get("issue_id") or "") != str(issue_id):
+                continue
+            for key, value in fields.items():
+                if value is not None:
+                    issue[key] = value
+            updated = issue
+            break
+        if updated is None:
+            return None
+        try:
+            self.write_artifact(
+                project, run_id, "review.json",
+                json.dumps(data, ensure_ascii=False, indent=2))
+        except Exception:  # noqa: BLE001 — 工件写入失败不抛出
+            return None
+        return updated
 
     def review_issue_stats(self, project: str, run_id: str) -> dict:
         """读取 review.json 的问题统计（VAL-02 人工采纳率/误报率的基础）。
@@ -926,11 +1017,14 @@ class RunStore:
         """
         p = self.run_dir(project, run_id) / "review.json"
         empty = {"total": 0, "verified": 0, "unverified": 0, "pre_existing": 0,
-                 "by_severity": {}}
+                 "by_severity": {}, "accepted": 0, "rejected": 0,
+                 "withdrawn": 0, "pending": 0, "evidence_downgraded": 0}
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return empty
+        if isinstance(data, dict):
+            empty["evidence_downgraded"] = int(data.get("evidence_downgraded") or 0)
         issues = data.get("issues") if isinstance(data, dict) else None
         if not isinstance(issues, list):
             return empty
@@ -946,6 +1040,11 @@ class RunStore:
                 empty["unverified"] += 1
             sev = str(issue.get("severity") or "unknown")
             empty["by_severity"][sev] = empty["by_severity"].get(sev, 0) + 1
+            disp = str(issue.get("disposition") or "")
+            if disp in ("accepted", "rejected", "withdrawn"):
+                empty[disp] += 1
+            else:
+                empty["pending"] += 1
         return empty
 
     def read_artifact(self, project: str, run_id: str, name: str) -> tuple[bytes, str]:

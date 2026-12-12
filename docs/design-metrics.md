@@ -83,5 +83,5 @@ v1 的口径混合「窗口运行」与「当前任务快照」：运行指标�
 - **等待时间**：按任务窗口内最早 run 的 `started_at - created_at` 计算，输出 `waiting_time_seconds`（平均值）与 `waiting_samples`；坏时间戳/无 created_at 不计入。
 - **人工修订时间**：任务 frontmatter 可选 `manual_revision_minutes`（人工填写，系统不猜测）；输出 `manual_revision_minutes` 平均值与样本数。
 - **单位合格补丁成本**：分子仍为窗口总成本，分母改为「可验收补丁」= done 且（commit 非空或 review_verdict 为 pass/skipped）；输出 `accepted_patches`。
-- **审查问题（VAL-02）**：`review_issues` 汇总 total/verified/unverified/pre_existing/by_severity；`adoption_rate` 为失败轮问题在后续 pass 任务中的占比，`false_positive_rate` 为未核实问题占比（结构性代理，不等同人工判定）。
+- **审查问题（VAL-02）**：`review_issues` 汇总 total/verified/unverified/pre_existing/by_severity，以及 `accepted/rejected/withdrawn/pending` 与 `evidence_downgraded`；`human_rejection_rate = rejected / (accepted + rejected)` 来自人工逐条裁决，是**真实人工口径**；`adoption_rate` 为失败轮问题在后续 pass 任务中的占比，`false_positive_rate` 为未核实问题占比（结构性代理，不等同人工判定）。
 - **口径版本**：`METRICS_VERSION=obs-2`，`definitions` 同步更新。

@@ -463,6 +463,9 @@ def set_task_status(agents: dict, data: dict) -> dict:
     if status == "open":
         _set_frontmatter_field(path, None, "requeue_seq",
                                str(_next_requeue_seq(path.parent)))
+        # 重新入队清掉上一轮结束时间：否则等待时间/端到端指标会把上次
+        # stopped/blocked 的 finished_at 算进新一轮（与 Agent 回写 open 一致）
+        _set_frontmatter_field(path, None, "finished_at", None)
     else:
         _set_frontmatter_field(path, None, "requeue_seq", None)
     # 手工重开已归档任务：回迁到 tasks/ 根目录重新参与调度（评论一并回迁）

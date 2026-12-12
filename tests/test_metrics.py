@@ -66,9 +66,13 @@ def check_current_metrics() -> None:
             _run(now - timedelta(hours=1), 30, outcome="cancelled", task_id="T3"),
         ]
         runs[0]["review_issues"] = {"total": 1, "verified": 1, "unverified": 0,
-                                    "pre_existing": 0, "by_severity": {"minor": 1}}
+                                    "pre_existing": 0, "by_severity": {"minor": 1},
+                                    "accepted": 1, "rejected": 0, "withdrawn": 0,
+                                    "pending": 0, "evidence_downgraded": 0}
         runs[1]["review_issues"] = {"total": 2, "verified": 1, "unverified": 1,
-                                    "pre_existing": 0, "by_severity": {"major": 2}}
+                                    "pre_existing": 0, "by_severity": {"major": 2},
+                                    "accepted": 0, "rejected": 1, "withdrawn": 0,
+                                    "pending": 1, "evidence_downgraded": 1}
         usage = [
             {"ts": time.time() - 3600, "project": "p", "model": "m",
              "prompt_tokens": 1_000_000, "completion_tokens": 500_000,
@@ -94,6 +98,10 @@ def check_current_metrics() -> None:
         assert t["review_issues"]["unverified"] == 1
         assert t["review_issues"]["false_positive_rate"] == 0.333
         assert t["review_issues"]["adoption_rate"] == 0.0
+        assert t["review_issues"]["accepted"] == 1
+        assert t["review_issues"]["rejected"] == 1
+        assert t["review_issues"]["human_rejection_rate"] == 0.5
+        assert t["review_issues"]["evidence_downgraded"] == 1
         p = m["projects"][0]
         assert p["done_tasks"] == 2 and p["task_rework_rate"] == 0.5
         daily = m["daily"]

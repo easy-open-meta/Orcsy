@@ -79,6 +79,11 @@ _FINISH_PROTOCOL = """\
 - commit_message：Conventional Commits 风格提交信息（如 fix: ... / feat: ...）；
   action 非 completed 时留空
 - notes：补充说明、未尽事项；无则留空
+- review_disputes（可选，仅返工轮）：对上一轮审查意见的申诉数组，每条
+  {"issue_id": "审查意见后的 [id:xxxxxxxx]", "reason": "为何不成立/不应修改",
+   "evidence": "反证（测试结果/需求原文/调用点）", "test_command": ["可选 argv"]}。
+  没有证据不要申诉；不要把所有意见都申诉——只对确认不成立、或修改会破坏既有
+  行为的问题申诉。
 
 不要用纯文本回复结论；不要自己执行 git commit / git push（系统统一处理）。
 """
@@ -633,10 +638,17 @@ _REVIEW_FINISH_PROTOCOL = """\
 - summary：一句话审查结论
 - issues（action=blocked 时提供）：结构化问题数组，每条：
   {"file": "相对根的文件路径", "line": 行号（可省）, "severity": "blocker|major|minor",
-   "message": "问题与建议", "pre_existing": true（可省）}
+   "message": "问题与建议", "criterion": "违反的需求/验收标准原文",
+   "evidence": "可核实证据（代码路径、复现命令及输出、测试失败）",
+   "repro_command": ["可选：复现命令 argv 数组，仅测试/构建/静态检查类"],
+   "rebuttal": "若该问题属于上轮执行 Agent 的申诉项：说明申诉为何不成立",
+   "pre_existing": true（可省）}
   severity 含义：blocker=不满足需求或阻断验收；major=功能缺陷/明显质量问题；minor=次要问题。
-  **blocker / major 属于「重要问题」，存在未处置的重要问题时必须 action=blocked。**
+  **blocker / major 属于「重要问题」，必须填写 criterion + evidence（或
+  repro_command）；缺少证据的阻断项会被系统自动降级为提示。**
+  **不确定是否为问题、只是风格偏好、或要求任务范围外重构的，不得标 blocker/major。**
   pre_existing=true 表示改动前就已存在（不是本次引入）：列出供参考，但不作为本次阻断项。
+  修复建议若可能影响既有功能，必须在 message 中写明需要回归验证的行为。
   同一根因合并为一条说全，不要拆成多条重复问题。
 - notes：补充说明（可留空）；不要用纯文本回复结论，不要自己执行 git 操作
 """
@@ -692,7 +704,10 @@ def build_review_system_prompt(project: ProjectConfig, work_root: Path,
 def build_review_prompt(task: Task, agent_summary: str, agent_notes: str,
                         diff_text: str, allow_test_commands: bool = True,
                         diff_max_chars: int = 80000,
-                        ci_summary: str = "", quality_summary: str = "") -> str:
+                        ci_summary: str = "", quality_summary: str = "",
+                        security_summary: str = "",
+                        prior_issues: list[dict] | None = None,
+                        disputes: list[dict] | None = None) -> str:
     """组装审查任务提示词：任务原文 + Agent 自述 + 改动 diff + 审查要求。"""
     diff = (diff_text or "").strip()
     if len(diff) > diff_max_chars:
@@ -718,6 +733,42 @@ def build_review_prompt(task: Task, agent_summary: str, agent_notes: str,
         verify_line += (
             f"\n- 确定性质量门已执行：{quality_summary}。"
             "不要重复报告已由质量门拦截的同类硬性问题；重点审查语义与需求满足度。")
+    if security_summary:
+        verify_line += (
+            f"\n- 确定性安全审查已执行：{security_summary}。"
+            "密钥/CVE 类硬性问题无需重复报告；重点审查认证、授权、注入与数据流等语义风险。")
+    prior_lines: list[str] = []
+    for p in (prior_issues or [])[:30]:
+        if not isinstance(p, dict):
+            continue
+        if str(p.get("disposition") or "") not in ("rejected", "withdrawn"):
+            continue
+        loc = str(p.get("file") or "") + (
+            f":{p.get('line')}" if p.get("line") else "")
+        reason = str(p.get("disposition_reason") or "").strip()
+        prior_lines.append(
+            f"- [{p.get('severity') or '?'}] {loc or '（无文件）'} — "
+            f"{str(p.get('message') or '')[:300]}"
+            + (f"（人工驳回理由：{reason[:300]}）" if reason else "（人工已驳回）"))
+    prior_block = ""
+    if prior_lines:
+        prior_block = ("## 人工审查裁决（以下问题不得再次作为阻断项）\n\n"
+                       + "\n".join(prior_lines) + "\n\n")
+    dispute_lines: list[str] = []
+    for d in disputes or []:
+        if not isinstance(d, dict):
+            continue
+        dispute_lines.append(
+            f"- issue_id: {d.get('issue_id') or '-'}；理由："
+            f"{str(d.get('reason') or '')[:500]}"
+            + (f"；证据：{str(d.get('evidence') or '')[:1000]}"
+               if d.get("evidence") else "")
+            + (f"；反证命令：`{' '.join(str(x) for x in d.get('test_command') or [])}`"
+               if d.get("test_command") else ""))
+    dispute_block = ""
+    if dispute_lines:
+        dispute_block = ("## 执行 Agent 的审查申诉\n\n"
+                         + "\n".join(dispute_lines) + "\n\n")
     return (
         f"# 待审查任务\n\n"
         f"- 任务 ID：{task.id}\n"
@@ -732,14 +783,26 @@ def build_review_prompt(task: Task, agent_summary: str, agent_notes: str,
         + (f"## 本次 CI 门禁结果（机器证据）\n\n{ci_summary}\n\n" if ci_summary else "")
         + (f"## 本次确定性质量门结果（机器证据）\n\n{quality_summary}\n\n"
            if quality_summary else "")
+        + (f"## 本次确定性安全审查结果（机器证据）\n\n{security_summary}\n\n"
+           if security_summary else "")
+        + prior_block
+        + dispute_block
         + f"## 审查要求\n\n"
         f"1. 对照任务内容逐条核对：需求是否都实现？验收标准是否满足？\n"
         f"2. 用 read_file/grep 抽查关键实现的真实性——防止「声称完成实则未做/只做了一半」。\n"
         f"3. {verify_line}\n"
-        f"4. 只报实质问题（不满足需求、功能缺陷、明显质量问题）；代码风格与个人偏好不算问题。\n"
-        f"5. 若任务正文含「## 审查结果」「## CI 门禁结果」或「## 质量门结果」：先逐条核对"
+        f"4. 只报实质问题（不满足需求、功能缺陷、明显质量问题）；代码风格与个人偏好不算问题；"
+        f"不得要求任务范围外的重构。\n"
+        f"5. 若任务正文含「## 审查结果」「## CI 门禁结果」「## 质量门结果」或"
+        f"「## 安全审查结果」：先逐条核对"
         f"上轮问题是否已解决——已解决的不再重复提出；未解决或未修复必须再次列出。\n"
         f"6. 同类问题一次说全（同一根因合并为一条），不要重复已解决的问题。\n"
-        f"7. 全部通过则 finish(action=completed)；存在任何未处置的重要问题则 finish(action=blocked) "
-        f"并用 issues 逐条列出（宁缺勿滥：不通过的代价是整个任务返工）。\n"
+        f"7. 若任务正文含「## 审查申诉」或上方有「执行 Agent 的审查申诉」节：逐条裁决。"
+        f"申诉证据成立则撤回该问题；"
+        f"不成立则重新列入 issues 并填写 rebuttal 说明申诉为何不成立；"
+        f"只重复原结论、无 rebuttal 的申诉项会被系统降级。\n"
+        f"8. 每条 blocker/major 必须填写 criterion（违反的验收标准）与 evidence"
+        f"（代码路径/复现命令输出/测试失败）；缺少证据的阻断项会被系统降级为提示。\n"
+        f"9. 全部通过则 finish(action=completed)；存在任何未处置的重要问题则 "
+        f"finish(action=blocked) 并用 issues 逐条列出（宁缺勿滥：不通过的代价是整个任务返工）。\n"
     )

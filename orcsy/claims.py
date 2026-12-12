@@ -54,7 +54,9 @@ _SYSTEM_KEYS = frozenset({
 
 # 正文里由系统追加的节：指纹只取这些节之前的内容
 _SYSTEM_HEADINGS = ("## 执行进度", "## Agent 处理结果", "## 审查结果",
-                    "## CI 门禁结果", "## 质量门结果")
+                    "## CI 门禁结果", "## 质量门结果", "## 安全审查结果",
+                    "## 审查申诉", "## 人工审查裁决",
+                    "<!-- orcsy:section:start:")
 
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _FRONTMATTER_RE = re.compile(r"\A---\n(.*?)\n---\n?", re.DOTALL)

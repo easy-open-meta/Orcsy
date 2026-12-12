@@ -156,7 +156,9 @@ def check_fail_rework_then_blocked() -> None:
                 "files_changed": [], "commit_message": "",
                 "notes": "",
                 "issues": [{"file": "app.py", "line": 3, "severity": "blocker",
-                            "message": "if 分支缺缩进，空名字仍会崩溃"}]}),
+                            "message": "if 分支缺缩进，空名字仍会崩溃",
+                            "criterion": "空名字返回问候语不崩溃",
+                            "evidence": "app.py:3 的 return 未缩进到 if 内，空名字仍走 name.upper()"}]}),
         ]}
         _inject(ex, task_llm, review_cfg.llm)
         result = ex.run_task(task, guide_content="指南")
@@ -465,6 +467,70 @@ def check_review_tools_gate() -> None:
     print("⑧ 审查工具面：allow_test_commands 开关与只读约束 ✅")
 
 
+def check_dispute_without_new_evidence_passes() -> None:
+    """返工 Agent 申诉且审查未给 rebuttal：同一问题降级，不再阻断合入。"""
+    from orcsy.review import ReviewIssue, issue_id_for
+
+    with tempfile.TemporaryDirectory() as tmp:
+        proj = make_git_project(Path(tmp))
+        (proj.path / "tasks" / "P1-dispute.md").write_text(
+            "---\ntitle: 申诉复核\npriority: P1\nstatus: open\n---\n\n"
+            "## 验收标准\n- [ ] 空名字返回问候语不崩溃\n", encoding="utf-8")
+        task = parse_task_file(proj.path / "tasks" / "P1-dispute.md")
+        issue = {"file": "README.md", "line": 1, "severity": "major",
+                 "message": "README 没写用途",
+                 "criterion": "README 描述项目用途",
+                 "evidence": "README.md:1 只有标题"}
+        iid = issue_id_for(ReviewIssue(
+            file=issue["file"], line=1, severity="major",
+            message=issue["message"]))
+        fail = ("finish", {
+            "action": "blocked", "summary": "README 说明不足",
+            "files_changed": [], "commit_message": "", "notes": "",
+            "issues": [issue]})
+        rework = [
+            ("read_file", {"path": "app.py"}),
+            ("edit_file", {"path": "app.py",
+                           "old_string": _REWORK_OLD, "new_string": _REWORK_NEW}),
+            ("finish", {
+                "action": "completed", "summary": "修复缩进；README 属任务范围外",
+                "files_changed": ["app.py"], "commit_message": "fix: review issues",
+                "notes": "",
+                "review_disputes": [{
+                    "issue_id": iid,
+                    "reason": "任务只要求修 greet，README 现状是既有内容，不应阻断",
+                    "evidence": "验收标准只涉及空名字问候；README 未被任务要求修改",
+                }]}),
+        ]
+        review_cfg = ReviewConfig(
+            llm=LLMConfig(api_key="f", base_url="http://localhost:9",
+                          model="reviewer-x"))
+        task_llm = LLMConfig(api_key="f", base_url="http://localhost:9",
+                             model="worker-y")
+        ex = TaskExecutor(proj, task_llm, review_cfg=review_cfg,
+                          review_llm=review_cfg.llm, worktree_isolation=True)
+        from orcsy.agent import ProjectAgent
+        agent = ProjectAgent(proj, task_llm, review_cfg=review_cfg)
+
+        ScriptedLLM.scripts = {"task": TASK_SCRIPT, "review": [fail]}
+        _inject(ex, task_llm, review_cfg.llm)
+        first = ex.run_task(task, guide_content="指南")
+        assert first.outcome == "blocked" and first.review.verdict == "fail"
+        agent._write_back_result(task, first)
+        assert parse_task_file(task.path).review_round == 1
+
+        ScriptedLLM.scripts = {"task": rework, "review": [fail]}
+        second = ex.run_task(task, guide_content="指南")
+        assert second.outcome == "done", second.notes
+        assert second.review is not None and second.review.verdict == "pass"
+        agent._write_back_result(task, second)
+        archived = proj.path / "tasks" / "done" / "P1-dispute.md"
+        assert archived.exists(), "申诉复核通过后应归档"
+        body = archived.read_text(encoding="utf-8")
+        assert "审查通过" in body, body
+    print("⑩ 执行 Agent 申诉、审查无 rebuttal → 重复问题降级并合入归档 ✅")
+
+
 def check_issues_parsing() -> None:
     """finish.issues 结构化解析与非法回退。"""
     from orcsy.llm import finish_response
@@ -490,7 +556,10 @@ def check_issues_parsing() -> None:
 _FAIL_REVIEW = ("finish", {
     "action": "blocked", "summary": "实现有问题",
     "files_changed": [], "commit_message": "", "notes": "",
-    "issues": [{"file": "app.py", "severity": "major", "message": "缺少边界检查"}]})
+    "issues": [{"file": "app.py", "severity": "major",
+                "message": "缺少边界检查",
+                "criterion": "空名字返回问候语不崩溃",
+                "evidence": "app.py:2 直接 name.upper()，name 为空时抛 AttributeError"}]})
 _PASS_REVIEW = ("finish", {"action": "completed", "summary": "实现正确",
                            "files_changed": [], "commit_message": "", "notes": ""})
 
@@ -571,6 +640,7 @@ def main() -> int:
     check_skip_and_agent_blocked()
     check_squash_merge()
     check_review_tools_gate()
+    check_dispute_without_new_evidence_passes()
     check_issues_parsing()
     print("\nreview 端到端全部自检通过 ✅")
     return 0

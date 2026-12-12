@@ -110,6 +110,7 @@ def _result_block(result_section: str) -> str:
 _REVIEW_HEADING = "## 审查结果"
 _CI_HEADING = "## CI 门禁结果"
 _QUALITY_HEADING = "## 质量门结果"
+_SECURITY_HEADING = "## 安全审查结果"
 
 # 合入前风险审批节（仅实际触发审批的任务写，避免日常噪音）
 _RISK_HEADING = "## 风险审批"
@@ -971,6 +972,7 @@ class ProjectAgent:
         set_task_file_review_pending(task.path, False)
         self._record_review_usage(task, review,
                                   role=ex.team_role, agent_name=ex.agent_name)
+        ex._record_review_artifact(review)
         if review.verdict == "pass":
             result.outcome = "done"
             merged = ex._merge_with_premerge(task, result, branch, wt_path)
@@ -1022,6 +1024,7 @@ class ProjectAgent:
         set_task_file_review_pending(task.path, False)
         self._record_review_usage(task, review,
                                   role=ex.team_role, agent_name=ex.agent_name)
+        ex._record_review_artifact(review)
         if review.verdict == "pass":
             ok, reason = ex._verify_claim(task)
             if not ok:
@@ -1354,7 +1357,8 @@ class ProjectAgent:
         from .review import VERDICT_PASS, ReviewResult
         for attr, source, fallback in (
                 ("ci", "ci", "CI 门禁通过"),
-                ("quality", "quality", "质量门通过")):
+                ("quality", "quality", "质量门通过"),
+                ("security", "security", "安全审查通过")):
             gate = getattr(result, attr, None)
             if gate is not None and getattr(gate, "verdict", "") in ("pass", "warn", "skipped"):
                 self._write_review_section(task, ReviewResult(
@@ -1445,8 +1449,9 @@ class ProjectAgent:
         只负责任务文件的状态机流转。
         """
         source = getattr(review, "source", "review")
-        label = {"ci": "CI 门禁", "quality": "质量门"}.get(source, "独立审查")
-        if source not in ("ci", "quality"):
+        label = {"ci": "CI 门禁", "quality": "质量门",
+                 "security": "安全审查"}.get(source, "独立审查")
+        if source not in ("ci", "quality", "security"):
             self._record_review_usage(task, review,
                                       role=getattr(result, "role", ""),
                                       agent_name=getattr(result, "agent_name", ""))
@@ -1500,8 +1505,9 @@ class ProjectAgent:
         error 轮数与 fail 轮数共用 review_round 计数（都是「审查未放行」次数）。
         """
         source = getattr(review, "source", "review")
-        label = {"ci": "CI 门禁", "quality": "质量门"}.get(source, "审查")
-        if source not in ("ci", "quality"):
+        label = {"ci": "CI 门禁", "quality": "质量门",
+                 "security": "安全审查"}.get(source, "审查")
+        if source not in ("ci", "quality", "security"):
             self._record_review_usage(task, review,
                                       role=getattr(result, "role", ""),
                                       agent_name=getattr(result, "agent_name", ""))
@@ -1599,11 +1605,13 @@ class ProjectAgent:
         if review is None:
             return
         source = getattr(review, "source", "review")
-        heading = {"ci": _CI_HEADING, "quality": _QUALITY_HEADING}.get(
-            source, _REVIEW_HEADING)
-        title = {"ci": "CI 门禁", "quality": "质量门"}.get(source, "审查")
+        heading = {"ci": _CI_HEADING, "quality": _QUALITY_HEADING,
+                   "security": _SECURITY_HEADING}.get(source, _REVIEW_HEADING)
+        title = {"ci": "CI 门禁", "quality": "质量门",
+                 "security": "安全审查"}.get(source, "审查")
         verdict = review.verdict
-        label = {"pass": "通过", "fail": "不通过", "skipped": "未执行"}.get(verdict, verdict)
+        label = {"pass": "通过", "fail": "不通过", "error": "异常",
+                 "skipped": "未执行"}.get(verdict, verdict)
         lines = [f"### {title}结论：{label}", ""]
         if review.summary:
             lines += [review.summary, ""]
@@ -1615,7 +1623,8 @@ class ProjectAgent:
                 pre = "（改动前已存在）" if getattr(i, "pre_existing", False) else ""
                 unverified = ("" if getattr(i, "verified", True)
                               else f"（未核实：{getattr(i, 'verification', '') or '无法定位'}）")
-                lines.append(f"- [{i.severity}] {loc} — {i.message}{pre}{unverified}")
+                ident = (f" [id:{i.issue_id}]" if getattr(i, "issue_id", "") else "")
+                lines.append(f"- [{i.severity}] {loc} — {i.message}{pre}{unverified}{ident}")
             lines.append("")
         elif review.issues_raw:
             lines += [review.issues_raw, ""]

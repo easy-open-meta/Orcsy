@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { NButton, NCheckbox, NInput, NInputNumber, NModal, NSelect, NSpin, NSwitch, NTag, useDialog, useMessage } from 'naive-ui'
 import { computed, nextTick, onMounted, reactive, ref, shallowRef, watch } from 'vue'
-import { api, ConflictError, type DirListing, type ModelInfo, type PermissionMode, type RunDetailT, type RunSummaryT, type TaskApprovalT, type TaskDepT, type TaskTransactionInfoT, type TeamMemberT } from '../api'
+import { api, ConflictError, type BatchCreateItemT, type BatchCreateResultT, type DirListing, type ModelInfo, type PermissionMode, type RunDetailT, type RunSummaryT, type TaskApprovalT, type TaskDepT, type TaskTransactionInfoT, type TeamMemberT } from '../api'
 import { PRI_COLOR } from '../theme'
 import { isMobile, viewportHeight } from '../mobile'
 import { miIcon } from '../mi'
@@ -813,7 +813,7 @@ async function fetchReviewModels(): Promise<void> {
 }
 
 // ---- 结构化审查意见解析：从任务正文「## 审查结果」节提取 - [severity] file:line — msg ----
-interface ReviewIssueVm { severity: string; loc: string; message: string }
+interface ReviewIssueVm { severity: string; loc: string; message: string; id?: string }
 const reviewIssues = computed<ReviewIssueVm[]>(() => {
   const body = tDraft.description || ''
   const m = /## 审查结果([\s\S]*?)(?=\n## |$)/.exec(body)
@@ -821,7 +821,14 @@ const reviewIssues = computed<ReviewIssueVm[]>(() => {
   const out: ReviewIssueVm[] = []
   for (const line of m[1].split('\n')) {
     const hit = /^\s*-\s*\[(blocker|major|minor)\]\s*(.+?)\s+—\s+(.+)$/.exec(line.trim())
-    if (hit) out.push({ severity: hit[1], loc: hit[2], message: hit[3] })
+    if (hit) {
+      const idm = /\[id:([A-Za-z0-9_-]+)\]/.exec(hit[3])
+      out.push({
+        severity: hit[1], loc: hit[2],
+        message: hit[3].replace(/\s*\[id:[^\]]+\]\s*$/, ''),
+        id: idm?.[1] || '',
+      })
+    }
   }
   return out
 })
@@ -1072,6 +1079,186 @@ const tVisible = computed({
   get: () => !!ui.taskDlg,
   set: (v: boolean) => { if (!v) ui.taskDlg = null },
 })
+
+// ---------- 任务源 M1：批量添加 ----------
+const batchVisible = computed({
+  get: () => !!ui.batchDlg,
+  set: (v: boolean) => { if (!v) ui.batchDlg = null },
+})
+interface BatchRow {
+  title: string
+  priority: string
+  description: string
+  source: string
+}
+const batchRows = ref<BatchRow[]>([])
+const batchOptions = reactive({ skip_duplicates: true, include_archived: false })
+const batchResult = ref<BatchCreateResultT | null>(null)
+const batchBusy = ref(false)
+const batchImportBusy = ref(false)
+const batchImportInput = ref<HTMLInputElement | null>(null)
+const batchImportInfo = ref('')
+const batchImportIssues = ref<BatchCreateItemT[]>([])
+const batchBodyOpen = ref<number | null>(null)
+const BATCH_IMPORT_MAX_FILES = 50
+const BATCH_IMPORT_MAX_BYTES = 400_000
+
+function _blankBatchRow(): BatchRow {
+  return { title: '', priority: 'P2', description: '', source: '' }
+}
+function resetBatchRows(): void {
+  batchRows.value = [_blankBatchRow(), _blankBatchRow(), _blankBatchRow()]
+}
+function addBatchRow(): void {
+  if (batchRows.value.length < 200) batchRows.value.push(_blankBatchRow())
+}
+function removeBatchRow(idx: number): void {
+  if (batchRows.value.length <= 1) return
+  batchRows.value.splice(idx, 1)
+  if (batchBodyOpen.value === idx) batchBodyOpen.value = null
+  else if (batchBodyOpen.value !== null && batchBodyOpen.value > idx) batchBodyOpen.value -= 1
+}
+function toggleBatchBody(idx: number): void {
+  batchBodyOpen.value = batchBodyOpen.value === idx ? null : idx
+}
+
+watch(() => ui.batchDlg, (v) => {
+  if (!v) return
+  resetBatchRows()
+  batchOptions.skip_duplicates = true
+  batchOptions.include_archived = false
+  batchResult.value = null
+  batchImportInfo.value = ''
+  batchImportIssues.value = []
+  batchBodyOpen.value = null
+})
+
+const batchPriorityOptions = [
+  { label: 'P0', value: 'P0' }, { label: 'P1', value: 'P1' },
+  { label: 'P2', value: 'P2' }, { label: 'P3', value: 'P3' },
+  { label: 'P4', value: 'P4' },
+]
+
+function batchRowItem(line: number) {
+  return batchResult.value?.items.find(item => item.line === line)
+}
+
+function batchItemLabel(item: { status: string; reason?: string }): string {
+  if (item.status === 'created') return t('已创建')
+  if (item.status === 'error') return t('失败')
+  if (item.reason === 'duplicate_in_batch') return t('批内重复')
+  if (item.status === 'duplicate') return t('已存在')
+  return t('待创建')
+}
+
+function triggerBatchImport(): void {
+  if (batchImportBusy.value) return
+  batchImportInput.value?.click()
+}
+
+async function onBatchFiles(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  input.value = ''
+  const dlg = ui.batchDlg
+  if (!dlg || !files.length || batchImportBusy.value) return
+  if (files.length > BATCH_IMPORT_MAX_FILES) {
+    message(tFmt('一次最多导入 {p0} 个文档', { p0: BATCH_IMPORT_MAX_FILES }), 'warning')
+    return
+  }
+  const bad = files.find(f => !/\.(md|markdown)$/i.test(f.name))
+  if (bad) {
+    message(tFmt('仅支持 .md / .markdown 文档（{p0}）', { p0: bad.name }), 'warning')
+    return
+  }
+  const totalBytes = files.reduce((sum, f) => sum + f.size, 0)
+  if (totalBytes > BATCH_IMPORT_MAX_BYTES) {
+    message(t('文档总大小不能超过 400 KB，请分批导入'), 'warning')
+    return
+  }
+  batchImportBusy.value = true
+  batchImportInfo.value = ''
+  batchImportIssues.value = []
+  batchResult.value = null
+  batchBodyOpen.value = null
+  try {
+    const payload = await Promise.all(files.map(async f => ({
+      name: f.name,
+      content: await f.text(),
+    })))
+    const res = await api.taskMarkdownImport({
+      project: dlg.project,
+      files: payload,
+      dry_run: true,
+      skip_duplicates: batchOptions.skip_duplicates,
+      include_archived: batchOptions.include_archived,
+    })
+    const addable = res.items.filter(item => item.status === 'new')
+    if (batchRows.value.every(row => !row.title.trim())) batchRows.value = []
+    const room = Math.max(0, 200 - batchRows.value.length)
+    const accepted = addable.slice(0, room)
+    for (const item of accepted) {
+      batchRows.value.push({
+        title: item.title,
+        priority: item.priority,
+        description: item.description || '',
+        source: item.source || '',
+      })
+    }
+    if (addable.length > accepted.length) {
+      message(tFmt('批量添加最多 200 行，本次仅加入前 {p0} 个文档', {
+        p0: accepted.length,
+      }), 'warning')
+    }
+    if (!batchRows.value.length) resetBatchRows()
+    batchImportIssues.value = res.items.filter(item => item.status !== 'new')
+    batchImportInfo.value = tFmt('已识别 {p0} 个文档：加入 {p1}，重复 {p2}，失败 {p3}', {
+      p0: res.total,
+      p1: accepted.length,
+      p2: res.skipped_count,
+      p3: res.error_count,
+    })
+    message(batchImportInfo.value, res.error_count ? 'warning' : 'success')
+  } catch (e: any) {
+    message(String(e?.message || e), 'error')
+  } finally {
+    batchImportBusy.value = false
+  }
+}
+
+async function runBatch(): Promise<void> {
+  const dlg = ui.batchDlg
+  if (!dlg || batchBusy.value) return
+  if (!batchRows.value.some(row => row.title.trim())) {
+    message(t('请先填写任务标题'), 'warning')
+    return
+  }
+  batchBusy.value = true
+  try {
+    const res = await api.taskBatchCreate({
+      project: dlg.project,
+      items: batchRows.value.map(row => ({
+        title: row.title.trim(),
+        priority: row.priority,
+        description: row.description || undefined,
+        source: row.source || undefined,
+      })),
+      skip_duplicates: batchOptions.skip_duplicates,
+      include_archived: batchOptions.include_archived,
+    })
+    batchResult.value = res
+    batchImportInfo.value = ''
+    batchImportIssues.value = []
+    message(tFmt('已创建 {p0}，跳过 {p1}，失败 {p2}', {
+      p0: res.created_count, p1: res.skipped_count, p2: res.error_count,
+    }), res.error_count ? 'warning' : 'success')
+    await refresh(true)
+  } catch (e: any) {
+    message(String(e?.message || e), 'error')
+  } finally {
+    batchBusy.value = false
+  }
+}
 // 关闭时 ui.taskDlg 被置 null，computed 会立刻翻回非只读态，导致收起动画期间
 // 按钮/提示/标题闪变——打开时快照到 ref，动画期间保持最后状态
 const tReadonly = shallowRef(false)
@@ -1108,6 +1295,27 @@ const approvalOptions = computed(() => [
 function onTaskStatusChange(status: string): void {
   tStatus.value = status
   void refresh(true)
+}
+
+// 只读详情里可直接重新入队：手动停止（cancelled）、受阻、已完成（归档回迁）。
+// 执行中先强制停止；待审批需在评论区同意/拒绝，不能靠改回 open 绕过审批门。
+const canRequeueDialog = computed(() => {
+  if (!ui.taskDlg?.readonly || !ui.taskDlg.id) return false
+  return tStatus.value === 'cancelled' || tStatus.value === 'blocked'
+    || tStatus.value === 'done'
+})
+
+async function requeueFromDialog(): Promise<void> {
+  const dlg = ui.taskDlg
+  if (!dlg?.id) return
+  try {
+    await api.taskStatus(dlg.project, dlg.id, 'open')
+    message(t('已重新入队'), 'success')
+    ui.taskDlg = null
+    await refresh(true)
+  } catch (e: any) {
+    message(String(e?.message || e), 'error')
+  }
 }
 
 type DepTagType = 'success' | 'warning' | 'default' | 'error' | 'info'
@@ -1237,6 +1445,98 @@ function rollbackRunTx(r: RunSummaryT): void {
         message(String(e?.message || e), 'error')
       } finally {
         txRollbacking.value = false
+      }
+    },
+  })
+}
+
+// ---- AI 审查意见逐条裁决（接受/驳回；驳回后可按指纹在下一轮过滤）----
+const reviewIssueActing = ref('')
+const reviewRejectId = ref('')
+const reviewRejectReason = ref('')
+const reviewRequeueing = ref(false)
+const reviewBlockingRemaining = computed(() => {
+  const issues = runDetail.value?.review_issues || []
+  return issues.filter(i =>
+    (i.severity === 'blocker' || i.severity === 'major')
+    && !i.pre_existing && i.verified !== false
+    && i.disposition !== 'rejected' && i.disposition !== 'withdrawn').length
+})
+const reviewAllBlockingRejected = computed(() => {
+  const issues = runDetail.value?.review_issues || []
+  const hasBlockingRejection = issues.some(i =>
+    (i.severity === 'blocker' || i.severity === 'major')
+    && i.disposition === 'rejected')
+  return reviewBlockingRemaining.value === 0 && hasBlockingRejection
+})
+
+async function reloadRunDetail(r: RunSummaryT): Promise<void> {
+  const dlg = ui.taskDlg
+  if (!dlg?.id) return
+  runDetail.value = await api.runDetail(r.project || dlg.project, r.run_id)
+}
+
+async function disposeReviewIssue(
+  r: RunSummaryT, issue: { issue_id?: string }, action: 'accept' | 'reject',
+  reason = '',
+): Promise<void> {
+  const dlg = ui.taskDlg
+  if (!dlg?.id || !issue.issue_id || reviewIssueActing.value) return
+  reviewIssueActing.value = issue.issue_id
+  try {
+    const res = await api.reviewDisposition({
+      project: r.project || dlg.project, id: dlg.id, run_id: r.run_id,
+      issue_id: issue.issue_id, action, reason,
+    })
+    message(action === 'reject' ? t('已驳回') : t('已接受'), 'success')
+    await reloadRunDetail(r)
+    await loadRuns()
+    if (res.all_blocking_rejected) message(t('阻断项已全部驳回，可重新入队应用驳回'), 'info')
+    void import('../store').then(m => m.refresh(true))
+  } catch (e: any) {
+    message(String(e?.message || e), 'error')
+  } finally {
+    reviewIssueActing.value = ''
+    reviewRejectId.value = ''
+    reviewRejectReason.value = ''
+  }
+}
+
+function startRejectReviewIssue(issue: { issue_id?: string }): void {
+  reviewRejectId.value = issue.issue_id || ''
+  reviewRejectReason.value = ''
+}
+
+async function confirmRejectReviewIssue(
+  r: RunSummaryT, issue: { issue_id?: string },
+): Promise<void> {
+  if (!reviewRejectReason.value.trim()) {
+    message(t('请填写驳回理由'), 'warning')
+    return
+  }
+  await disposeReviewIssue(r, issue, 'reject', reviewRejectReason.value.trim())
+}
+
+function requeueAfterReject(r: RunSummaryT): void {
+  const dlg = ui.taskDlg
+  if (!dlg?.id || reviewRequeueing.value) return
+  window.$dialog?.warning({
+    title: t('重新入队（应用驳回）'),
+    content: t('将把任务重新排入执行队列；下一轮审查不会再把已驳回的问题作为阻断项。任务会重新执行/复审，可能消耗 token。'),
+    positiveText: t('确认重新入队'),
+    negativeText: t('取消'),
+    async onPositiveClick() {
+      if (!dlg?.id) return
+      reviewRequeueing.value = true
+      try {
+        await api.taskStatus(dlg.project, dlg.id, 'open')
+        message(t('已重新入队'), 'success')
+        await loadRuns()
+        void import('../store').then(m => m.refresh(true))
+      } catch (e: any) {
+        message(String(e?.message || e), 'error')
+      } finally {
+        reviewRequeueing.value = false
       }
     },
   })
@@ -2441,7 +2741,9 @@ async function newFolder(): Promise<void> {
     <div class="tsheet-bar" v-if="isMobile">
       <NButton size="small" quaternary @click="ui.taskDlg = null">{{ tReadonly ? t('关闭') : t('取消') }}</NButton>
       <span class="tsheet-title">{{ tTitle }}</span>
-      <NButton v-if="!tReadonly" size="small" type="primary"
+      <NButton v-if="canRequeueDialog" size="small" type="primary"
+               @click="requeueFromDialog">{{ t('重新入队') }}</NButton>
+      <NButton v-else-if="!tReadonly" size="small" type="primary"
                @click="saveTask(tForceOverwrite)">{{ t('保存') }}</NButton>
     </div>
     <!-- 未保存草稿恢复提示：来电/切后台被杀后重开不丢输入 -->
@@ -2452,6 +2754,7 @@ async function newFolder(): Promise<void> {
     </div>
     <div class="hint" v-if="tReadonly && tStatus === 'awaiting_approval'">{{ t('任务正在等待人工审批：正文只读，可在下方评论区填写意见并同意或拒绝。') }}</div>
     <div class="hint" v-else-if="tReadonly && tStatus === 'open'">{{ t('任务已回到待办，下个调度周期会执行；关闭后重新打开即可编辑正文。') }}</div>
+    <div class="hint" v-else-if="tReadonly && tStatus === 'cancelled'">{{ t('任务已取消；点下方「重新入队」改回待办后即可编辑。') }}</div>
     <div class="hint" v-else-if="tReadonly">{{ t('该任务不在待办状态（已归档/执行中/受阻），只读查看；重新入队后再编辑。') }}</div>
     <div class="hint" v-else>{{ t('仅待办（open）状态的任务可编辑；执行中/受阻的任务请等本轮结束后再改。') }}</div>
     <div class="err" v-if="tDraft.err">{{ tDraft.err }}</div>
@@ -2587,6 +2890,53 @@ async function newFolder(): Promise<void> {
                 {{ t('回滚到此事务基线') }}
               </NButton>
             </div>
+            <div v-if="(runDetail.review_issues || []).length" class="run-review-issues">
+              <div class="run-review-head">
+                <i class="ms sm">rate_review</i>
+                {{ t('审查意见裁决') }}
+                <span class="hint" style="margin:0">
+                  {{ tFmt('阻断项剩余 {p0}', { p0: reviewBlockingRemaining }) }}
+                </span>
+              </div>
+              <div v-for="(issue, idx) in runDetail.review_issues" :key="issue.issue_id || idx"
+                   class="run-review-issue">
+                <div class="run-ri-head">
+                  <span class="run-ri-sev" :class="`sev-${issue.severity || 'minor'}`">{{ issue.severity || 'minor' }}</span>
+                  <span class="run-ri-loc">{{ issue.file || t('（门禁输出）') }}<template v-if="issue.line">:{{ issue.line }}</template></span>
+                  <span v-if="issue.disposition" class="run-ri-disp" :class="`d-${issue.disposition}`">
+                    {{ issue.disposition === 'rejected' ? t('已驳回') : (issue.disposition === 'accepted' ? t('已接受') : t('已撤回')) }}
+                  </span>
+                  <span v-if="issue.repro_verified === false" class="run-ri-disp d-rejected">{{ t('未复现') }}</span>
+                </div>
+                <div class="run-ri-msg">{{ issue.message }}</div>
+                <div v-if="issue.criterion" class="hint">{{ t('验收标准') }}：{{ issue.criterion }}</div>
+                <div v-if="issue.evidence" class="hint">{{ t('证据') }}：{{ issue.evidence }}</div>
+                <div v-if="issue.repro_command?.length" class="hint">
+                  {{ t('复现命令') }}：<code>{{ issue.repro_command.join(' ') }}</code>
+                </div>
+                <div v-if="issue.disposition_reason" class="hint">{{ t('驳回理由') }}：{{ issue.disposition_reason }}</div>
+                <div v-if="!issue.disposition && !runlogBusy && tStatus !== 'done' && tStatus !== 'in_progress'" class="run-ri-actions">
+                  <NButton size="tiny" :loading="reviewIssueActing === issue.issue_id"
+                           :disabled="!!reviewIssueActing"
+                           @click="disposeReviewIssue(r, issue, 'accept')">{{ t('接受') }}</NButton>
+                  <NButton size="tiny" type="warning" :disabled="!!reviewIssueActing"
+                           @click="startRejectReviewIssue(issue)">{{ t('驳回') }}</NButton>
+                </div>
+                <div v-if="reviewRejectId === issue.issue_id" class="run-ri-reject">
+                  <NInput v-model:value="reviewRejectReason" type="textarea" :rows="2"
+                          :placeholder="t('驳回理由（必填）：为什么该意见不成立或不应修改')" />
+                  <NButton size="tiny" type="warning"
+                           :loading="reviewIssueActing === issue.issue_id"
+                           @click="confirmRejectReviewIssue(r, issue)">{{ t('确认驳回') }}</NButton>
+                  <NButton size="tiny" quaternary @click="reviewRejectId = ''">{{ t('取消') }}</NButton>
+                </div>
+              </div>
+              <div v-if="reviewAllBlockingRejected && tStatus !== 'done' && tStatus !== 'in_progress'" class="run-ri-requeue">
+                <NButton size="tiny" type="primary" :loading="reviewRequeueing"
+                         @click="requeueAfterReject(r)">{{ t('重新入队（应用驳回）') }}</NButton>
+                <span class="hint">{{ t('下一轮审查不会再把已驳回项作为阻断；任务会重新执行/复审。') }}</span>
+              </div>
+            </div>
             <pre v-if="runArtifact" class="run-artifact">{{ runArtifact }}</pre>
             <div v-if="runDetail.event_total > runDetail.events.length" class="hint">
               {{ t('仅显示前') }} {{ runDetail.events.length }} / {{ runDetail.event_total }} {{ t('条事件（可在 meta.json 查看完整计数）') }}
@@ -2605,8 +2955,111 @@ async function newFolder(): Promise<void> {
     </div>
     <div class="dlg-actions" v-if="!isMobile">
       <NButton @click="ui.taskDlg = null">{{ tReadonly ? t('关闭') : t('取消') }}</NButton>
-      <NButton v-if="!tReadonly" type="primary" @click="saveTask(tForceOverwrite)">{{ t('保存') }}</NButton>
+      <NButton v-if="canRequeueDialog" type="primary" @click="requeueFromDialog">{{ t('重新入队') }}</NButton>
+      <NButton v-else-if="!tReadonly" type="primary" @click="saveTask(tForceOverwrite)">{{ t('保存') }}</NButton>
     </div>
+  </NModal>
+
+  <!-- 任务源 M1：批量添加（逐行填写标题 + 优先级） -->
+  <NModal v-model:show="batchVisible" preset="card"
+          :title="t('批量添加任务') + (ui.batchDlg ? ` · ${ui.batchDlg.project}` : '')"
+          :style="isMobile
+            ? { width: '100vw', height: viewportHeight + 'px' }
+            : { width: 'min(720px, calc(100vw - 48px))', maxHeight: 'min(820px, calc(100dvh - 48px))' }">
+    <div class="batch-body">
+      <div class="hint">
+        {{ t('逐行填写任务标题并选择优先级，点 + 新增一行；空行不会创建任务，单行 ≤200 字，一次 ≤200 行。') }}
+      </div>
+      <div class="hint">
+        {{ t('也可以导入 .md / .markdown：优先用 frontmatter title 或首个一级标题作任务标题，其余内容写入正文。') }}
+      </div>
+      <div class="batch-input-head">
+        <span class="h-title">{{ t('任务标题') }}</span>
+        <span class="h-pri">{{ t('优先级') }}</span>
+        <span class="h-gap"></span>
+      </div>
+      <div class="batch-rows">
+        <div v-for="(row, idx) in batchRows" :key="idx" class="batch-input-item">
+          <div class="batch-input-row">
+            <NInput v-model:value="row.title" class="batch-title-input"
+                    :maxlength="200" :placeholder="t('任务标题')"
+                    @keyup.enter="addBatchRow" />
+            <NSelect v-model:value="row.priority" class="batch-pri-select"
+                     :options="batchPriorityOptions" />
+            <span v-if="batchRowItem(idx + 1)" class="batch-status"
+                  :class="`s-${batchRowItem(idx + 1)?.status}`">
+              {{ batchItemLabel(batchRowItem(idx + 1)!) }}
+            </span>
+            <span v-else class="batch-status"></span>
+            <NButton quaternary size="small" class="batch-row-del"
+                     :disabled="batchRows.length <= 1"
+                     :title="t('删除这一行')"
+                     @click="removeBatchRow(idx)">×</NButton>
+          </div>
+          <div v-if="row.source" class="batch-doc-line">
+            <NButton text size="tiny" type="primary" @click="toggleBatchBody(idx)">
+              {{ t('正文') }} · {{ row.description.length }} {{ t('字') }}
+            </NButton>
+            <span class="hint batch-doc-source" :title="row.source">{{ row.source }}</span>
+          </div>
+          <NInput v-if="batchBodyOpen === idx" v-model:value="row.description"
+                  type="textarea" :rows="5" class="batch-body-edit"
+                  :placeholder="t('任务正文（Markdown）')" />
+        </div>
+      </div>
+      <div class="batch-add-rowline">
+        <NButton dashed class="batch-add-row" :disabled="batchRows.length >= 200"
+                 @click="addBatchRow">
+          + {{ t('添加一行') }}
+        </NButton>
+        <NButton dashed :loading="batchImportBusy" :disabled="batchImportBusy"
+                 @click="triggerBatchImport">
+          {{ t('导入 MD 文档') }}
+        </NButton>
+        <input ref="batchImportInput" class="batch-file-input" type="file"
+               accept=".md,.markdown,text/markdown" multiple @change="onBatchFiles" />
+      </div>
+      <div v-if="batchImportInfo" class="hint">{{ batchImportInfo }}</div>
+      <div v-if="batchImportIssues.length" class="batch-preview">
+        <div v-for="item in batchImportIssues.slice(0, 50)"
+             :key="`${item.line}-${item.source || item.title}`" class="batch-row">
+          <span class="batch-line">#{{ item.line }}</span>
+          <span class="batch-title">{{ item.source || item.title }}</span>
+          <span class="batch-status" :class="`s-${item.status}`">{{ batchItemLabel(item) }}</span>
+          <span v-if="item.error" class="hint batch-error">{{ item.error }}</span>
+        </div>
+      </div>
+      <div class="batch-checks">
+        <NCheckbox v-model:checked="batchOptions.skip_duplicates">{{ t('跳过重复标题（现有任务与批内重复）') }}</NCheckbox>
+        <NCheckbox v-model:checked="batchOptions.include_archived">{{ t('包含已归档任务一起查重') }}</NCheckbox>
+      </div>
+      <div v-if="batchResult" class="batch-preview">
+        <div class="hint">
+          {{ tFmt('创建 {p0}，跳过 {p1}，失败 {p2}', { p0: batchResult.created_count, p1: batchResult.skipped_count, p2: batchResult.error_count }) }}
+        </div>
+        <div v-for="item in (batchResult.items || []).filter(x => x.status !== 'created').slice(0, 50)"
+             :key="`${item.line}-${item.title}`" class="batch-row">
+          <span class="batch-line">#{{ item.line }}</span>
+          <span class="batch-pri">{{ item.priority || '-' }}</span>
+          <span class="batch-title">{{ item.title || t('（空标题）') }}</span>
+          <span class="batch-status" :class="`s-${item.status}`">{{ batchItemLabel(item) }}</span>
+          <span v-if="item.error" class="hint batch-error">{{ item.error }}</span>
+        </div>
+        <div v-if="batchResult.items.length > 50" class="hint">
+          {{ t('仅显示前 50 条') }}
+        </div>
+      </div>
+    </div>
+    <template #footer>
+      <div class="batch-footer">
+        <span class="hint">{{ t('创建按行返回结果，单行失败不影响其他行。') }}</span>
+        <div class="batch-actions">
+          <NButton @click="batchVisible = false">{{ t('取消') }}</NButton>
+          <NButton type="primary" :loading="batchBusy" :disabled="batchBusy"
+                   @click="runBatch">{{ t('批量添加') }}</NButton>
+        </div>
+      </div>
+    </template>
   </NModal>
 
   <!-- 手机连接向导：可达地址清单 + 扫码二维码 + 开放指引 -->
@@ -2924,6 +3377,48 @@ async function newFolder(): Promise<void> {
   .project-actions :deep(.n-button) { flex: 1; }
 }
 label, .checkline { font-size: 12.5px; color: var(--dim); display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+.batch-body { display: flex; flex-direction: column; gap: 8px; }
+.batch-input-head { display: flex; align-items: center; gap: 8px; padding: 0 32px 0 12px;
+  font-size: 12px; color: var(--dim); }
+.batch-input-head .h-title { flex: 1 1 auto; min-width: 0; }
+.batch-input-head .h-pri { flex: 0 0 104px; }
+.batch-input-head .h-gap { flex: 0 0 64px; }
+.batch-rows { display: flex; flex-direction: column; gap: 6px;
+  max-height: 46vh; overflow: auto; padding-right: 2px; }
+.batch-input-item { display: flex; flex-direction: column; gap: 3px; }
+.batch-input-row { display: flex; align-items: center; gap: 8px; }
+.batch-input-row .batch-title-input { flex: 1 1 auto; min-width: 0; }
+.batch-input-row .batch-pri-select { flex: 0 0 104px; }
+.batch-input-row .batch-status { flex: 0 0 64px; text-align: center; }
+.batch-row-del { flex: 0 0 26px; min-width: 26px !important; padding: 0 !important;
+  color: var(--faint); }
+.batch-doc-line { display: flex; align-items: center; gap: 8px; padding: 0 32px 0 12px; }
+.batch-doc-source { flex: 1 1 auto; min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.batch-body-edit { margin: 2px 32px 4px 12px; }
+.batch-add-rowline { display: flex; gap: 8px; align-items: stretch; }
+.batch-add-row { flex: 1 1 auto; }
+.batch-file-input { display: none; }
+.batch-checks { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+.batch-preview { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+  max-height: 260px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+.batch-row { display: flex; align-items: baseline; gap: 8px; font-size: 12px; min-width: 0; }
+.batch-line, .batch-pri { color: var(--faint); font: 11.5px/1.4 Consolas, monospace; flex: 0 0 auto; }
+.batch-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.batch-status { flex: 0 0 auto; border-radius: 4px; padding: 0 5px;
+  background: rgba(148, 162, 190, 0.16); color: var(--dim); font-size: 11px; }
+.batch-status.s-created, .batch-status.s-new { background: rgba(61, 220, 151, 0.14); color: #3ddc97; }
+.batch-status.s-duplicate { background: rgba(255, 180, 84, 0.16); color: #ffb454; }
+.batch-status.s-error { background: rgba(255, 107, 129, 0.16); color: #ff6b81; }
+.batch-error { flex: 1 1 100%; padding-left: 34px; color: #ff6b81; }
+.batch-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px; }
+.batch-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 560px) {
+  .batch-input-head .h-pri, .batch-input-row .batch-pri-select { flex-basis: 82px; }
+  .batch-input-head .h-gap, .batch-input-row .batch-status { display: none; }
+  .batch-input-head { padding-right: 32px; }
+}
 .dlg-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
 .pathline { display: flex; gap: 8px; }
 .btnrow { display: flex; gap: 8px; align-items: center; }
@@ -3114,6 +3609,27 @@ label, .checkline { font-size: 12.5px; color: var(--dim); display: flex; gap: 8p
   border-radius: 8px; padding: 8px 10px; margin: 6px 0 8px; display: flex;
   flex-direction: column; gap: 6px; }
 .tx-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--text); }
+.run-review-issues { border: 1px solid color-mix(in srgb, var(--warn, #ffb454) 30%, transparent);
+  border-radius: 8px; padding: 8px 10px; margin: 6px 0 8px; display: flex;
+  flex-direction: column; gap: 8px; }
+.run-review-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  font-size: 12px; font-weight: 600; }
+.run-review-issue { border-top: 1px dashed var(--line); padding-top: 7px; display: flex;
+  flex-direction: column; gap: 3px; }
+.run-review-issue:first-of-type { border-top: none; padding-top: 0; }
+.run-ri-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.run-ri-sev { border-radius: 4px; padding: 0 5px; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+.run-ri-sev.sev-blocker { background: rgba(255, 107, 129, 0.18); color: #ff6b81; }
+.run-ri-sev.sev-major { background: rgba(255, 180, 84, 0.18); color: #ffb454; }
+.run-ri-sev.sev-minor { background: rgba(148, 162, 190, 0.16); color: var(--dim); }
+.run-ri-loc { font: 11.5px/1.4 Consolas, monospace; color: var(--dim); }
+.run-ri-disp { font-size: 11px; border-radius: 4px; padding: 0 5px;
+  background: rgba(148, 162, 190, 0.16); color: var(--dim); }
+.run-ri-disp.d-rejected { background: rgba(255, 107, 129, 0.16); color: #ff6b81; }
+.run-ri-disp.d-accepted { background: rgba(61, 220, 151, 0.14); color: #3ddc97; }
+.run-ri-msg { font-size: 12px; color: var(--text); }
+.run-ri-actions, .run-ri-reject, .run-ri-requeue { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.run-ri-reject { margin-top: 2px; }
 .run-artifact { max-height: 240px; overflow: auto; background: rgba(0, 0, 0, 0.22);
   border-radius: 6px; padding: 8px; font: 11.5px/1.5 Consolas, monospace;
   white-space: pre-wrap; word-break: break-all; margin: 0 0 8px; }

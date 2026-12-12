@@ -285,6 +285,17 @@ masking:
 #                            #   单提交；false = 一律 --no-ff
 #   security_enabled: true   #   独立安全审查轮：AI 审查前做确定性密钥扫描 + 可选
 #                            #   依赖 CVE；默认开启，不额外调用模型
+#   security_fail_on: major  #   安全门阻断阈值：major（默认，密钥 + CVE 都阻断）|
+#                            #   blocker（仅高置信密钥阻断，CVE 只留证据不阻断）；
+#                            #   独立于项目 quality_gate.fail_on
+#   max_issues: 100          #   任务正文/返工输入保留的问题条数上限（1~500，按严重度
+#                            #   优先）；完整问题清单仍在运行台账中
+#   require_evidence: true   #   blocker/major 必须附验收标准与证据（或复现命令）；
+#                            #   缺失自动降级为提示，防止无依据的挑刺阻断合入
+#   require_rework_verification: true  # 返工轮 completed 前必须运行 test/build/lint/
+#                            #   typecheck 并成功；review_no_tests 任务可豁免
+#   verify_repro: true       #   审查问题提供 repro_command 时由系统复跑；退出码 0
+#                            #   （未复现）降级为提示，只允许测试/构建/静态检查类命令
 
 # subagent:                  # 子代理并发预算（delegate_explore 打给厂商的并发请求数）：
 #   max_parallel: 4          #   同一配额池（base_url + api_key + model）的在途请求上限 1~16。

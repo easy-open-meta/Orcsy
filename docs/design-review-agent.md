@@ -1,11 +1,12 @@
 # Review Agent（任务归档前审查）开发方案
 
-> 状态：**已实施**（v3 终审定案；全部里程碑 M1-M4 完成，18 项测试 + 看板构建通过）
+> 状态：**已实施（v4）**（v3 终审定案 + 2026-12-12 审查可靠性加固；全部里程碑 M1-M4 完成）
 > 需求原文：**所有项目默认配置 review agent，在每个任务完成后进入对归档任务前进行审查，该 agent 模型不能与任务 agent 为同一个。**
 >
 > **修订记录：**
 > - 2026-11-06 评审一：**D2 定案**——审查 Agent 默认**不配置**，默认态不审查不告警；已归档任务**不追溯**。**D1 定案**——审查时机改为**合并前**（通过才 merge 主分支）。
 > - 2026-11-06 评审二：**D3 定案**——返工次数默认跟随全局设置页，项目级可单独覆盖（`review_max_rounds`）。**v2 增强全部批准纳入本期**：①审查 agent 可跑测试命令（`review.allow_test_commands`）；②结构化审查意见（file/line/severity，看板渲染）；③返工任务通过审查后 `merge --squash` 收敛 WIP 提交（`review.squash_merge`）。
+> - 2026-12-12 v4：证据契约（criterion/evidence/repro_command）、执行 Agent 申诉与审查复核、人工逐条接受/驳回、返工验证门禁与复现命令核验；见 §11。
 
 ---
 
@@ -371,3 +372,71 @@ def review_task(project, task, result: TaskResult, work_root: Path,
 ## 10. 待确认问题
 
 **无**——D1/D2（评审一）、D3 两级返工次数与三项 v2 增强（评审二）均已定案，方案可进入开发，按 M1→M4 顺序实施。
+
+## 11. v4 审查可靠性加固（2026-12-12）：证据契约、申诉复核与返工回归门禁
+
+### 11.1 背景
+
+v3 的审查门只有结构性护栏：文件/行号核实、`pass + 重要问题`强制不通过、返工上限后转人工。缺少：
+
+- 审查意见不需要验收标准/证据，语义误报可无限阻断；
+- 执行 Agent 没有申诉通道，只能盲改或等 blocked；
+- 人工不能逐条接受/驳回，误报只能整任务重跑或手改；
+- 返工后没有强制回归证据，修一个挑刺意见可能破坏既有功能。
+
+v4 按三档补齐：**误报可申诉、可人工一键驳回、返工必须有回归证据**，同时保留人工最终裁决权。
+
+### 11.2 Tier 1：证据契约
+
+- `ReviewIssue` 新增 `issue_id`（file/line/severity/message 稳定短哈希）、`criterion`（违反的验收标准）、`evidence`（代码路径/复现命令输出/测试失败）、`repro_command`（可选 argv）、`rebuttal`（对申诉的裁决说明）。
+- 审查 finish 协议要求 blocker/major 必须填写 `criterion` + `evidence`（或 `repro_command`）；不确定、风格偏好或任务范围外重构不得标为重要问题。
+- `review.require_evidence`（默认 true）：重要问题缺少证据时由 `apply_evidence_policy` 自动降级为 minor；降级后无重要问题则 fail 转 pass，写 `review_evidence_downgraded` 事件并在 summary/任务正文注明，不静默通过。
+- 任务正文审查节每条问题附 `[id:xxxxxxxx]`，执行 Agent 与人工可按 ID 定位/申诉。
+- `review.json` 完整写入 `verified/verification/issue_id/fingerprint/criterion/evidence/repro_*/rebuttal/disposition`，修复此前漏写 `verified` 导致误报率恒为 0 的问题。
+
+### 11.3 Tier 2：申诉复核与人工逐条裁决
+
+- `finish.review_disputes`（可选，最多 20 条）：`{issue_id, reason, evidence?, test_command?}`；`AgentResponse` → `TaskResult.review_disputes` 透传。
+- Executor 在审查前把申诉写入任务正文「## 审查申诉」节（带起止标记，审查结束清理；纳入 claims 系统节白名单），并把结构化申诉与历史问题传给 `review_task`。
+- 审查模型复核：
+  - 申诉证据成立 → 撤回；
+  - 不成立 → 必须重新列入 issues 并填写 `rebuttal`；
+  - 只重复原结论、无 `rebuttal` 的申诉项由系统降级为提示。
+- 人工已驳回/撤回的问题按 `file+line+severity` 指纹跨轮过滤；过滤后无重要问题则 fail 转 pass（`review_override` 事件），不再空耗返工轮。
+- 人工逐条裁决：
+  - `GET /api/runs/detail` 增加 `review_issues`；看板运行详情渲染问题、证据、复现命令与裁决状态；
+  - `POST /api/task/review/disposition`：`accept|reject`；驳回理由必填；仅看板登录会话（API Key 拒绝）；执行中任务拒绝；
+  - 写回该 run 的 `review.json`，追加 `review_issue_disposition` 事件、审计 `task.review_disposition`、任务进度与「## 人工审查裁决」节；
+  - 全部阻断项被驳回后，看板显示「重新入队（应用驳回）」按钮，人工确认后调用现有状态接口回 `open`，不自动重跑。
+- 补审/工作区路径同样加载历史问题，并在非 Git/工作区审查中补写 `review.json`。
+
+### 11.4 Tier 3：返工验证门禁与复现核验
+
+- `review.require_rework_verification`（默认 true）：返工轮 + 代码角色 + 非 `review_no_tests` 时，`ToolContext.rework_verification_required=true`；`tool_finish(action=completed)` 若 `evidence.verification` 无成功 test/build/lint/typecheck，返回错误字符串要求先跑验证；确实无法运行则 `finish(action=blocked)` 交人工。
+- `review.verify_repro`（默认 true）：审查问题提供 `repro_command` 时，系统在审查工作区复跑；只允许命令白名单内且归类为 test/build/lint/typecheck 的命令，经现有 `run_command`（Runner/沙箱/超时 120s）执行：
+  - 退出码 0（未复现）→ 降级为 minor；
+  - 非 0 → `repro_verified=True` 并记录退出码；
+  - 超时/被策略拒绝 → 保留原严重度并标记未核实。
+- 不新增 premerge 执行路径；项目已有 `premerge_test_enabled` 继续在合入前生效。
+
+### 11.5 配置与看板
+
+`review.require_evidence`、`review.require_rework_verification`、`review.verify_repro` 默认均为 true，设置页「任务审查」可关闭；`config.yaml`/示例/内置模板同步。`review_issue_stats`/OBS-01 增加真实 accepted/rejected/withdrawn/pending/evidence_downgraded 与 `human_rejection_rate`，原结构性代理指标保留。
+
+### 11.6 边界与行为变化
+
+- 无证据的 blocker/major 会降级为提示（可见、可审计），这是有意的防挑刺取舍。
+- 返工轮默认强制验证证据；纯文档/配置任务应标 `review_no_tests: true`，或在设置页关闭该门禁。
+- 人工驳回按指纹生效；代码行移动后视为新问题重新阻断。
+- 申诉由审查模型复核（不新增第三模型）；仍不一致时由人工逐条裁决。
+- 外部 Harness 没有内置工具循环，本轮不强制返工验证门禁；安全/质量/CI 确定性门禁不进入人工逐条裁决。
+- 看板运行详情按 run 读取 `review.json`；任务详情仍渲染任务正文中的审查节，两者互补。
+
+### 11.7 验收
+
+1. 无 criterion/evidence 的 blocker 自动降级，任务不被误阻断；有证据仍阻断。
+2. 执行 Agent 申诉 + 审查无 rebuttal → 重复问题降级并合入；有 rebuttal 仍阻断。
+3. 人工驳回阻断项 → `review.json`/事件/审计/进度落盘，全部驳回后出现重新入队按钮；下一轮按指纹过滤。
+4. 返工轮无成功验证证据时 `finish(completed)` 被拒；有证据或 `review_no_tests` 放行。
+5. 审查声称失败的测试：复跑失败保留、复跑通过降级、超时保留。
+6. `review.json` 字段完整，指标可统计真实人工裁决。

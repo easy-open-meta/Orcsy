@@ -343,6 +343,63 @@ def _progress_now() -> str:
     return _dt.datetime.now().strftime("%Y-%m-%d %H:%M")
 
 
+def _section_marker(heading: str, *, end: bool = False) -> str:
+    return f"<!-- orcsy:section:{'end' if end else 'start'}:{heading} -->"
+
+
+def upsert_task_section(path: Path, heading: str, content: str) -> bool:
+    """在任务正文插入/替换一个 Markdown 节（标题 + 正文）。
+
+    节插在 frontmatter 之后、其他正文之前；同名节先删除再插入，避免多轮
+    返工累积。用 HTML 注释标记起止，删除时不会吃掉后面的用户正文。
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    remove_task_section(path, heading)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    m = _FRONTMATTER_SPLIT_RE.match(text)
+    head, body = (m.group(0), text[m.end():]) if m else ("", text)
+    block = (f"{_section_marker(heading)}\n{heading}\n\n{content.strip()}\n"
+             f"{_section_marker(heading, end=True)}\n\n")
+    try:
+        path.write_text(head + block + body.lstrip("\n"), encoding="utf-8")
+        return True
+    except OSError:
+        return False
+
+
+def remove_task_section(path: Path, heading: str) -> bool:
+    """删除任务正文中的指定系统节；不存在时也返回 True。"""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    marked = re.compile(
+        re.escape(_section_marker(heading))
+        + r".*?"
+        + re.escape(_section_marker(heading, end=True))
+        + r"\n?",
+        re.DOTALL)
+    if _section_marker(heading) in text:
+        updated = marked.sub("", text, count=1)
+    else:
+        # 兼容无标记旧节：只删标题行，绝不按「到下一个 ##」删除，避免吃掉正文
+        updated = re.sub(rf"^{re.escape(heading)}\s*\n", "", text,
+                         count=1, flags=re.MULTILINE)
+    if updated == text:
+        return True
+    try:
+        path.write_text(updated, encoding="utf-8")
+        return True
+    except OSError:
+        return False
+
+
 def append_progress(path: Path, entry: str, keep_last: int = 40) -> None:
     """向任务文件正文追加一行执行进度（时间戳自动加在行首）。
 
@@ -939,6 +996,7 @@ __all__ = [
     "priority_rank",
     "read_dependency_overview",
     "read_done_summaries",
+    "remove_task_section",
     "scan_tasks",
     "set_task_file_assignee",
     "set_task_file_block_reason",
@@ -948,6 +1006,7 @@ __all__ = [
     "set_task_file_resume",
     "set_task_file_review_pending",
     "set_task_file_status",
+    "upsert_task_section",
 ]
 
 

@@ -151,6 +151,38 @@ export interface TaskT {
   comment_count?: number
 }
 
+/** 任务源 M1：批量添加逐行结果 */
+export interface BatchCreateItemT {
+  line: number
+  title: string
+  priority: string
+  status: 'new' | 'duplicate' | 'created' | 'error'
+  /** Markdown 导入预览时返回识别出的正文；普通批量结果为节省流量不返回 */
+  description?: string
+  /** 正文长度（字符） */
+  body_chars?: number
+  /** 导入来源文件名 */
+  source?: string
+  reason?: string
+  existing_id?: string
+  duplicate_of_line?: number
+  id?: string
+  error?: string
+}
+
+export interface BatchCreateResultT {
+  ok: boolean
+  dry_run: boolean
+  total: number
+  created: BatchCreateItemT[]
+  skipped: BatchCreateItemT[]
+  errors: BatchCreateItemT[]
+  items: BatchCreateItemT[]
+  created_count: number
+  skipped_count: number
+  error_count: number
+}
+
 /** 任务详情里的前置依赖概览（Phase 1）：状态/归档/成果摘要 */
 export interface TaskDepT {
   id: string
@@ -780,6 +812,11 @@ export interface AppStateT {
     allow_test_commands: boolean
     squash_merge: boolean
     security_enabled?: boolean
+    security_fail_on?: 'major' | 'blocker'
+    max_issues?: number
+    require_evidence?: boolean
+    require_rework_verification?: boolean
+    verify_repro?: boolean
   }
   scheduler: {
     running: boolean
@@ -1213,6 +1250,28 @@ export interface RunEventT {
   data: Record<string, any>
 }
 
+export interface RunReviewIssueT {
+  file?: string
+  line?: number | null
+  severity?: string
+  message?: string
+  pre_existing?: boolean
+  verified?: boolean
+  verification?: string
+  issue_id?: string
+  fingerprint?: string
+  criterion?: string
+  evidence?: string
+  repro_command?: string[]
+  repro_verified?: boolean | null
+  repro_detail?: string
+  rebuttal?: string
+  disposition?: string
+  disposition_reason?: string
+  disposition_actor?: string
+  disposition_at?: string
+}
+
 export interface RunDetailT {
   ok: boolean
   meta: Record<string, any>
@@ -1220,6 +1279,9 @@ export interface RunDetailT {
   event_total: number
   offset: number
   artifacts: { name: string; size: number }[]
+  review_issues?: RunReviewIssueT[]
+  review_summary?: string
+  review_verdict?: string
 }
 
 /** SEC-01 任务事务：进程/端口台账与人工回滚 */
@@ -1418,6 +1480,20 @@ export const api = {
     /** true=409 冲突后用户明确选择「保留我的修改」：强制覆盖落盘 */
     force_overwrite?: boolean
   }) => post('/api/task', p) as Promise<{ ok: boolean; id: string; version_token?: string }>,
+  /** 任务源 M1：批量添加（逐行 {title, priority}；text 为旧版纯文本入口） */
+  taskBatchCreate: (p: {
+    project: string; text?: string
+    items?: { title: string; priority: string; description?: string; source?: string }[]
+    defaults?: { priority?: string; assignee?: string; labels?: string[] }
+    skip_duplicates?: boolean; include_archived?: boolean; dry_run?: boolean
+  }) => post('/api/task/batch-create', p) as Promise<BatchCreateResultT>,
+  /** 任务源 M1：导入 .md / .markdown 文档（dry_run=true 只解析预览） */
+  taskMarkdownImport: (p: {
+    project: string
+    files: { name: string; content: string }[]
+    defaults?: { priority?: string; assignee?: string; labels?: string[] }
+    skip_duplicates?: boolean; include_archived?: boolean; dry_run?: boolean
+  }) => post('/api/task/import-markdown', p) as Promise<BatchCreateResultT>,
   commitProject: (p: {
     name: string; message: string; push?: boolean
     /** 旧格式：主仓库排除列表；新格式：{仓库路径: [相对该仓库的路径]} */
@@ -1468,6 +1544,14 @@ export const api = {
       ok: boolean; run_id: string; message: string
       transaction: TaskTransactionRecordT
     }>,
+  /** 人工逐条接受/驳回 AI 审查意见（仅看板登录会话） */
+  reviewDisposition: (p: {
+    project: string; id: string; run_id: string; issue_id: string
+    action: 'accept' | 'reject'; reason?: string
+  }) => post('/api/task/review/disposition', p) as Promise<{
+    ok: boolean; issue: RunReviewIssueT; blocking_remaining: number
+    rejected: number; all_blocking_rejected: boolean
+  }>,
   taskDelete: (project: string, id: string) => post('/api/task/delete', { project, id }),
   taskDeleteBatch: (project: string, ids: string[]) =>
     post('/api/task/delete-batch', { project, ids }) as Promise<{

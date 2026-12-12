@@ -32,7 +32,9 @@ DEFINITIONS = {
                     "旧任务无 created_at 或坏时间戳时不计入样本",
     "manual_revision_minutes": "人工在任务 frontmatter 填写的 manual_revision_minutes 之和 / 样本数；"
                                "系统不自动猜测人工耗时",
-    "review_issues": "审查问题总数 / 已核实 / 未核实 / 改动前已存在；"
+    "review_issues": "审查问题总数 / 已核实 / 未核实 / 改动前已存在 / 人工接受·驳回·撤回；"
+                     "human_rejection_rate 为人工驳回占已裁决问题的比例；"
+                     "evidence_downgraded 为缺少验收标准/证据被降级的条数；"
                      "adoption_rate 为失败轮问题在后续 pass 任务中的占比，"
                      "false_positive_rate 为未核实问题占比（结构性代理，不等同人工判定）",
 }
@@ -250,6 +252,7 @@ def _review_issue_metrics(runs: list[dict]) -> dict:
     误报率 = 未能核实的问题 / 问题总数（结构性误报代理，不等同人工判定）。
     """
     total = verified = unverified = pre_existing = 0
+    accepted = rejected = withdrawn = pending = evidence_downgraded = 0
     by_severity: dict[str, int] = {}
     fail_by_task: dict[str, int] = {}
     passed_tasks: set[str] = set()
@@ -266,6 +269,11 @@ def _review_issue_metrics(runs: list[dict]) -> dict:
         verified += int(stats.get("verified") or 0)
         unverified += int(stats.get("unverified") or 0)
         pre_existing += int(stats.get("pre_existing") or 0)
+        accepted += int(stats.get("accepted") or 0)
+        rejected += int(stats.get("rejected") or 0)
+        withdrawn += int(stats.get("withdrawn") or 0)
+        pending += int(stats.get("pending") or 0)
+        evidence_downgraded += int(stats.get("evidence_downgraded") or 0)
         for sev, n in (stats.get("by_severity") or {}).items():
             by_severity[str(sev)] = by_severity.get(str(sev), 0) + int(n or 0)
         if verdict == "fail":
@@ -278,6 +286,13 @@ def _review_issue_metrics(runs: list[dict]) -> dict:
         "unverified": unverified,
         "pre_existing": pre_existing,
         "by_severity": dict(sorted(by_severity.items())),
+        "accepted": accepted,
+        "rejected": rejected,
+        "withdrawn": withdrawn,
+        "pending": pending,
+        "evidence_downgraded": evidence_downgraded,
+        "human_rejection_rate": (round(rejected / (accepted + rejected), 3)
+                                 if (accepted + rejected) else None),
         "adoption_rate": round(resolved / fail_total, 3) if fail_total else None,
         "false_positive_rate": round(unverified / total, 3) if total else None,
     }

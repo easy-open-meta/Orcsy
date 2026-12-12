@@ -33,7 +33,7 @@
 | `/api/logs` | GET | 轻量日志尾部（最多 60KB，`{ok, log_tail}`）；移动端日志区展开期间的实时刷新用，不带全量状态 |
 | `/api/metrics` | GET | 成本/质量/返工闭环指标：`?project=&days=1~180&compare=1`；含单位合格补丁成本、返工率、取消率、P95、缓存命中、等待时间、人工修订时间与审查问题采纳/误报率；响应含版本与口径定义，可直接导出 |
 | `/api/replan` | GET | ORC-01 计划快照/重规划历史：`?project=&limit=100`；返回任务数、失败数、重规划次数、history 与计划任务清单 |
-| `/api/runs/detail` | GET | 单 run 回放：`?project=&run_id=&offset=&limit=&agent=`；`agent` 按 actor/agent_name/role 过滤消息级事件 |
+| `/api/runs/detail` | GET | 单 run 回放：`?project=&run_id=&offset=&limit=&agent=`；`agent` 按 actor/agent_name/role 过滤消息级事件；响应新增 `review_issues`（含 issue_id/criterion/evidence/repro_command/verified/disposition 等）与 `review_summary`/`review_verdict` |
 | `/api/config` | POST | 分块保存设置（`{llm?, scheduler?, web?, ...}`；键缺失=保持现值）。`web.auth_password` 清空且无 `api_keys` 时，非回环 host 自动收回 `127.0.0.1`（关闭手机远程连接，消息中说明） |
 
 ### 调度与任务
@@ -42,12 +42,15 @@
 | --- | --- | --- |
 | `/api/scan` | POST | 立即触发一轮调度扫描 |
 | `/api/task` | POST | 新建/编辑任务：`{project, id(空=自动), title, priority, status, description, assignee?, depends_on?, requires_human_approval?, base_version?, force_overwrite?}`；`id+base_version` 不符 → `409`。`requires_human_approval` 三态：`true` 必等审批 / `false` 不等 / `null` 或省略 = 清除标注跟随全局开关 |
-| `/api/task/status` | POST | 任务状态变更（不接受 `awaiting_approval`，见下方状态域说明） |
+| `/api/task/batch-create` | POST | 任务源 M1 批量添加：`{project, text?, items?: [{title, priority, description?}], defaults?: {priority, assignee, labels}, skip_duplicates?, include_archived?, dry_run?}`；`text` 每行一个标题（支持 Markdown 列表符与行首 `[P1]`/`P1:`），`items` 为看板逐行输入的 `{title, priority, description?, source?}`；返回 `created/skipped/errors/items` 与逐行 `line/status/reason/body_chars`。`dry_run=true` 只预览不写盘；审计只记行数与开关，不记标题/正文 |
+| `/api/task/import-markdown` | POST | 任务源 M1 文档导入：`{project, files: [{name, content}], defaults?, skip_duplicates?, include_archived?, dry_run?}`；仅接受 `.md`/`.markdown`，单文档 ≤200 KB、单批 ≤50 个且总大小 ≤400 KB；标题优先取 frontmatter `title`，其次首个一级标题（ATX/Setext），否则用文件名；其余内容写入任务正文，frontmatter `priority` 仅合法 `P0`~`P4` 时生效。`dry_run=true` 返回识别出的 `title/priority/description/source/body_chars` 供预览；导入正文会清理保留的 `<!-- orcsy:... -->` 系统节标记；审计只记文档数与开关，不记文件名/标题/正文 |
+| `/api/task/status` | POST | 任务状态变更（不接受 `awaiting_approval`，见下方状态域说明）；`cancelled` / `blocked` / `done` 改回 `open` 即重新入队（清除上一轮 `finished_at`、写 `requeue_seq`，已归档任务回迁 `tasks/`），执行中任务拒绝直接改状态 |
 | `/api/task/delete` / `/api/task/clear` | POST | 删除 / 清空任务（连同其评论） |
 | `/api/task/reorder` | POST | 任务排序 |
 | `/api/task/stop` | POST | 强制停止执行中的任务 |
 | `/api/task/transaction` | GET | 任务最近一次（或 `run_id` 指定）事务摘要：状态/base_commit/isolation/worktree_exists/rollbackable/进程端口计数 |
 | `/api/task/rollback` | POST | 人工回滚任务事务 `{project, id, run_id?}`：恢复 worktree 到事务基线并清理进程/端口；仅看板登录会话，API Key 拒绝；执行中/已回滚/worktree 不存在时 400 |
+| `/api/task/review/disposition` | POST | 人工逐条接受/驳回 AI 审查意见 `{project, id, run_id, issue_id, action: accept\|reject, reason?}`；驳回理由必填；仅看板登录会话，API Key 拒绝；执行中任务 400。写回该 run 的 `review.json`，追加 `review_issue_disposition` 事件与审计 `task.review_disposition`；返回 `{issue, blocking_remaining, rejected, all_blocking_rejected}` |
 | `/api/project` | POST | 新建/编辑项目（含小组、专属模型/审查覆盖、合入前 CI 门禁 `ci` 与确定性质量门 `quality_gate`；`original_name` 供改名） |
 | `/api/project/delete` / `/api/project/discard` / `/api/project/resume` | POST | 移除 / 丢弃 / 熔断恢复 |
 | `/api/project/commit` | POST | 人工把关提交：`{project, message, push?}` |

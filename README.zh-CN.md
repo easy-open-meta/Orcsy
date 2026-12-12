@@ -8,7 +8,7 @@
 
 Orcsy 是一个自托管的 Agent 任务编排系统：把 Markdown 任务，或 GitHub / Gitee / GitLab / Gitea 的 open Issue，变成独立 git worktree 里的真实代码；经过独立审查与真实测试后，最终提交由你人工确认。
 
-![version](https://img.shields.io/badge/version-0.39.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
+![version](https://img.shields.io/badge/version-0.40.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
 
 [下载](https://github.com/easy-open-meta/Orcsy/releases/latest) · [用户指南](docs/用户指南.md) · [Docker Compose](docker-compose.yml)
 

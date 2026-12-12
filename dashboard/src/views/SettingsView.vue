@@ -331,6 +331,8 @@ const reviewDraft = reactive({
   model: '', base_url: '', api_key: '',
   max_turns: 10, max_review_rounds: 2,
   allow_test_commands: true, squash_merge: true, security_enabled: true,
+  security_fail_on: 'major' as 'major' | 'blocker', max_issues: 100,
+  require_evidence: true, require_rework_verification: true, verify_repro: true,
 })
 const reviewKeyMasked = shallowRef('')
 const reviewKeyConfigured = shallowRef(false)
@@ -1582,6 +1584,12 @@ watch(() => store.state, (s) => {
   reviewDraft.allow_test_commands = s.review_cfg?.allow_test_commands ?? true
   reviewDraft.squash_merge = s.review_cfg?.squash_merge ?? true
   reviewDraft.security_enabled = s.review_cfg?.security_enabled ?? true
+  reviewDraft.security_fail_on = s.review_cfg?.security_fail_on ?? 'major'
+  reviewDraft.max_issues = s.review_cfg?.max_issues ?? 100
+  reviewDraft.require_evidence = s.review_cfg?.require_evidence ?? true
+  reviewDraft.require_rework_verification =
+    s.review_cfg?.require_rework_verification ?? true
+  reviewDraft.verify_repro = s.review_cfg?.verify_repro ?? true
   draft.interval = s.scheduler_cfg.interval_seconds
   draft.parallel = s.scheduler_cfg.max_parallel_agents
   draft.port = s.web_cfg.port
@@ -2001,6 +2009,11 @@ async function saveReview(): Promise<void> {
         allow_test_commands: reviewDraft.allow_test_commands,
         squash_merge: reviewDraft.squash_merge,
         security_enabled: reviewDraft.security_enabled,
+        security_fail_on: reviewDraft.security_fail_on,
+        max_issues: reviewDraft.max_issues,
+        require_evidence: reviewDraft.require_evidence,
+        require_rework_verification: reviewDraft.require_rework_verification,
+        verify_repro: reviewDraft.verify_repro,
       },
     })
     if (!hasModel) message()?.(it('已保存：审查未启用（未配置审查模型）'))
@@ -3795,6 +3808,32 @@ const protocolOptions = computed(() => [
           <NSwitch v-model:value="reviewDraft.security_enabled" />
           {{ it('独立安全审查轮') }}
           <span class="hint">{{ it('AI 审查前先做确定性密钥扫描与可选依赖 CVE；默认开启，不额外调用模型。') }}</span>
+        </label>
+        <div class="frow">
+          <div class="f1"><label>{{ it('安全审查阻断阈值') }}</label>
+            <NSelect v-model:value="reviewDraft.security_fail_on" :options="[
+              { label: it('major — 密钥泄露与依赖 CVE 都阻断'), value: 'major' },
+              { label: it('blocker — 仅密钥泄露阻断，CVE 只留提示'), value: 'blocker' },
+            ]" />
+            <div class="hint" style="margin-top:2px">{{ it('独立于项目质量门 fail_on；默认 major 保持「密钥 + CVE」都阻断。') }}</div></div>
+          <div class="f1"><label>{{ it('保留问题条数上限（max_issues）') }}</label>
+            <NInputNumber v-model:value="reviewDraft.max_issues" :min="1" :max="500" />
+            <div class="hint" style="margin-top:2px">{{ it('任务正文与返工输入保留的问题条数（按严重度优先）；完整清单仍在运行台账。') }}</div></div>
+        </div>
+        <label class="checkline stack">
+          <NSwitch v-model:value="reviewDraft.require_evidence" />
+          {{ it('审查意见必须附验收标准与证据') }}
+          <span class="hint">{{ it('blocker/major 缺少 criterion/evidence（或复现命令）时自动降级为提示，防止无依据的挑刺阻断合入。') }}</span>
+        </label>
+        <label class="checkline stack">
+          <NSwitch v-model:value="reviewDraft.require_rework_verification" />
+          {{ it('返工轮必须附测试/构建证据') }}
+          <span class="hint">{{ it('返工任务 completed 前必须运行 test/build/lint/typecheck 并成功；review_no_tests 任务可豁免。') }}</span>
+        </label>
+        <label class="checkline stack">
+          <NSwitch v-model:value="reviewDraft.verify_repro" />
+          {{ it('复跑审查声称失败的测试') }}
+          <span class="hint">{{ it('审查问题提供 repro_command 时由系统复跑；退出码 0（未复现）降级为提示，只允许测试/构建/静态检查类命令。') }}</span>
         </label>
         <label class="checkline stack">
           <NSwitch v-model:value="reviewDraft.allow_test_commands" />

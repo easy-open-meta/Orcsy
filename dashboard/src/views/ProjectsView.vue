@@ -7,7 +7,7 @@ import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { api, type ProjectT, type ReplanHistoryT, type TaskT } from '../api'
 import DagView from '../components/DagView.vue'
 import ProjectChat from '../components/ProjectChat.vue'
-import { openCommitDlg, openGroupChat, openGuide, openProjectEdit, openTaskNew, openTaskView, refresh, store, ui } from '../store'
+import { openCommitDlg, openGroupChat, openGuide, openProjectEdit, openTaskBatch, openTaskNew, openTaskView, refresh, store, ui } from '../store'
 import { PRI_COLOR, ST_NAME, ST_TYPE } from '../theme'
 import { tNow as it, tFmt } from '../lang'
 
@@ -394,9 +394,17 @@ async function openFolder(p: ProjectT): Promise<void> {
   } catch (e: any) { window.$message?.(e.message, 'error') }
 }
 
+// 可重新入队的状态：已取消（手动停止）、受阻、已完成（含已归档回迁）。
+// 执行中必须先「强制停止」；待审批需在详情里同意/拒绝，不能靠改回 open 绕过。
+function canRequeue(t: TaskT): boolean {
+  return t.status === 'cancelled' || t.status === 'blocked' || t.status === 'done'
+}
+
 async function setStatus(p: ProjectT, t: TaskT, st: string): Promise<void> {
-  try { await api.taskStatus(p.name, t.id, st); window.$message?.('已更新') }
-  catch (e: any) { window.$message?.(e.message, 'error') }
+  try {
+    await api.taskStatus(p.name, t.id, st)
+    window.$message?.(st === 'open' ? it('已重新入队') : it('已更新'))
+  } catch (e: any) { window.$message?.(e.message, 'error') }
   void import('../store').then(m => m.refresh(true))
 }
 
@@ -515,6 +523,7 @@ async function quickAdd(p: ProjectT): Promise<void> {
             </NButton>
             <NButton size="tiny" @click="openFolder(p)">{{ it('打开文件夹') }}</NButton>
             <NButton size="tiny" @click="openTaskNew(p.name)">{{ it('新建任务') }}</NButton>
+            <NButton size="tiny" @click="openTaskBatch(p.name)">{{ it('批量添加') }}</NButton>
             <NButton size="tiny" @click="openGuide(p.name)">AGENT.md</NButton>
             <NButton size="tiny" :loading="syncing === p.name" @click="syncIssues(p)">{{ it('拉取 Issues') }}</NButton>
             <NButton size="tiny" @click="openProjectEdit(p.name)">{{ it('设置') }}</NButton>
@@ -638,9 +647,8 @@ async function quickAdd(p: ProjectT): Promise<void> {
               <pre>{{ tk.description }}</pre>
             </details>
             <div class="ops-row">
-              <!-- 待审批的任务不给「重新入队」：改回 open 不等于批准，下一轮会重新挂起；
-                   请在任务详情里同意或拒绝 -->
-              <NButton v-if="tk.status !== 'open' && tk.status !== 'cancelled' && tk.status !== 'awaiting_approval'" size="tiny"
+              <!-- 手动停止/受阻/已完成可重新入队；执行中先强制停止，待审批须在详情同意或拒绝 -->
+              <NButton v-if="canRequeue(tk)" size="tiny"
                        @click="setStatus(p, tk, 'open')">{{ it('重新入队') }}</NButton>
               <NButton v-if="tk.status === 'open' || tk.status === 'in_progress'" size="tiny"
                        @click="setStatus(p, tk, 'done')">{{ it('标记完成') }}</NButton>

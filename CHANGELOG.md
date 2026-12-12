@@ -4,6 +4,23 @@
 **1.0.0 起承诺向后兼容契约**：破坏配置/数据的变更必须升 major。条目按用户可感知
 的维度归类（新增/修复/变更），工程细节见 `docs/` 设计文档与各版本路线图。
 
+## [0.40.0] — 2026-12-12
+
+### 新增
+- **批量添加任务（任务源 M1）**：项目卡片新增「批量添加」，对话框逐行填写任务标题并选择优先级，点「+ 添加一行」继续加行，一次最多创建 200 个任务（单行 ≤200 字，超长逐行报错）。标题归一化后与现有任务及批内重复去重（可勾选包含已归档）；点「批量添加」后逐行返回 `created/skipped/errors`，单行失败不影响其他行。新增 `POST /api/task/batch-create`（`items: [{title, priority, description?}]`，兼容 `text` 每行一个标题/行首 `[P1]` 的脚本导入），审计只记行数与开关、不记标题/正文。
+- **Markdown 文档一键导入（任务源 M1）**：批量添加对话框新增「导入 MD 文档」，一次可选单个或多个 `.md` / `.markdown`；标题优先取 frontmatter `title`，其次首个一级标题（ATX/Setext），否则用文件名，其余内容写入任务正文；frontmatter `priority` 合法时生效，代码围栏内的 `#` 不误判。导入后可在行内预览/修改正文，重复与失败文档单独列出。新增 `POST /api/task/import-markdown`（`dry_run` 只解析预览），单文档 ≤200 KB、单批 ≤50 个且总大小 ≤400 KB；正文清理保留的 `<!-- orcsy:... -->` 系统节标记；审计只记文档数与开关，不记文件名/标题/正文。
+- **安全审查保留量与默认门禁策略调优**：新增 `review.max_issues`（1~500，默认 100）与 `review.security_fail_on`（`major` 默认 / `blocker`），设置页「任务审查」卡片可直接调整。任务正文与返工输入只保留严重度优先的有限问题条数（单条 message 1200 字符、纯文本兜底 4000 字符），超出部分在摘要注明「另有 N 条未列出」，未列出的问题仍计入 verdict 与汇总计数；质量门/安全审查单次最多保留 200 条证据，避免大仓库密钥扫描把证据文件撑爆。`security_fail_on=major`（默认）表示密钥泄露与依赖 CVE 都阻断，`blocker` 表示仅高置信密钥阻断、CVE 只留提示；该阈值独立于项目 `quality_gate.fail_on`，关闭或放宽质量门不会静默放宽安全门。
+- **审查证据契约（防挑刺）**：AI 审查的 blocker/major 必须附 `criterion`（违反的验收标准）与 `evidence`（代码路径/复现命令输出/测试失败），或可选的 `repro_command`；缺失时由系统自动降级为提示（`review.require_evidence` 默认开），不再仅凭模型一句结论阻断合入。任务正文每条审查意见附 `[id:xxxxxxxx]`，`review.json` 完整记录 `verified/verification/criterion/evidence/repro_*/rebuttal/disposition`（修复未核实问题统计恒为 0 的问题）。
+- **执行 Agent 审查申诉 + 审查复核**：返工轮可在 `finish.review_disputes` 中按 issue_id 提交理由/证据/反证命令；executor 写入「## 审查申诉」节并随审查提示词提交复核。审查模型必须撤回申诉成立的问题，或填写 `rebuttal` 说明不成立；只重复原结论、无 rebuttal 的申诉项自动降级。人工已驳回/撤回的问题按 `file+line+severity` 指纹跨轮过滤。
+- **人工逐条接受/驳回审查意见**：看板运行详情新增审查问题列表（证据、复现命令、裁决状态）与「接受/驳回」按钮；`POST /api/task/review/disposition` 写回 `review.json`、追加 `review_issue_disposition` 事件、审计 `task.review_disposition` 与任务进度。驳回理由必填、仅看板登录会话、执行中任务拒绝；全部阻断项驳回后显示「重新入队（应用驳回）」，不自动重跑。指标新增真实 accepted/rejected/withdrawn/pending 与 `human_rejection_rate`。
+- **返工验证与复现门禁**：`review.require_rework_verification`（默认开）要求返工轮 `finish(completed)` 前必须运行 test/build/lint/typecheck 并成功（`review_no_tests` 任务豁免，设置页可关）；`review.verify_repro`（默认开）对审查提供的 `repro_command` 由系统复跑，退出码 0（未复现）降级、非 0 记录复现、超时/被拒绝保留原严重度。只允许命令白名单内的验证类命令。
+
+### 变更
+- **安全审查独立成节**：安全审查结论写入「## 安全审查结果」，不再覆盖「## 审查结果」；该节纳入任务指纹的系统节白名单，重跑/补审不会因系统追加内容触发 `stale_lease`。安全审查通过摘要（含密钥扫描/CVE 状态）作为机器证据传给 AI 审查提示词，AI 审查不再重复报告密钥/CVE 类硬性问题，聚焦认证、授权、注入与数据流等语义风险。
+
+### 修复
+- **手动停止任务可视化重新入队**：任务行与只读任务详情对「已取消 / 受阻 / 已完成」显示「重新入队」，不再需要手改任务文件 `status: open`；执行中任务仍须先「强制停止」，待审批任务仍须在详情同意/拒绝。重新入队时清除上一轮 `finished_at` 并写入 `requeue_seq` 插队戳，避免旧结束时间污染等待/端到端口径。
+
 ## [0.39.0] — 2026-12-12
 
 ### 新增

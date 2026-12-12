@@ -7,6 +7,8 @@ tasks/done/ 目录）。修复后：
 - 手工标 done → 文件归档进 tasks/done/，与 Agent 完成走同一落点；
 - 已归档任务允许「重新入队」→ 文件回迁 tasks/ 根目录、状态 open、
   带 requeue_seq 插队戳；
+- 手动停止（cancelled）留在原地，也可直接改回 open 重新入队，并清除
+  上一轮 finished_at；
 - 归档列表（full_state.archived）立即包含手工完成的任务。
 """
 
@@ -107,6 +109,18 @@ def check_cancelled_stays_and_archive_conflict() -> None:
         assert (tasks_dir / "b-task.md").is_file(), "cancelled 应留在 tasks/ 根目录"
         assert not (tasks_dir / "done" / "b-task.md").exists()
 
+        # 手动停止后可视化重新入队：cancelled → open，带插队戳并清掉上一轮 finished_at
+        b_file = tasks_dir / "b-task.md"
+        b_file.write_text(
+            b_file.read_text(encoding="utf-8").replace(
+                "status: cancelled", "status: cancelled\nfinished_at: 2026-01-01 00:00:00"),
+            encoding="utf-8")
+        state.set_task_status({"project": "proj", "id": "b-task", "status": "open"})
+        reopened = b_file.read_text(encoding="utf-8")
+        assert "status: open" in reopened, reopened[:200]
+        assert "requeue_seq: 1" in reopened, reopened[:200]
+        assert "finished_at:" not in reopened, reopened[:200]
+
         # done/ 同名冲突时归档跳过、不覆盖已归档内容
         (tasks_dir / "done").mkdir(exist_ok=True)
         (tasks_dir / "done" / "b-task.md").write_text(
@@ -115,7 +129,7 @@ def check_cancelled_stays_and_archive_conflict() -> None:
         state.set_task_status({"project": "proj", "id": "b-task", "status": "done"})
         archived = (tasks_dir / "done" / "b-task.md").read_text(encoding="utf-8")
         assert "旧档" in archived, "同名归档不应被覆盖"
-        print("ok: cancelled 留在原地 / done/ 同名冲突不覆盖")
+        print("ok: cancelled 留在原地 / cancelled→open 重新入队 / done/ 同名冲突不覆盖")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

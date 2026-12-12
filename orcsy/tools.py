@@ -188,6 +188,9 @@ class ToolContext:
     run_recorder: object | None = None
     # 完成证据（P1）：验证类命令与截图成功记录；执行器汇总进任务结果与运行台账
     evidence: dict = field(default_factory=lambda: {"verification": [], "screenshots": 0})
+    # 返工轮必须附成功验证证据（review.require_rework_verification）：由执行器
+    # 注入；tool_finish 在 completed 且无成功 test/build/lint/typecheck 时拒绝收尾
+    rework_verification_required: bool = False
     # 预算计量器（orcsy.budget.BudgetTracker）：子代理共享父任务额度
     budget_tracker: object | None = None
     # 任务级事务句柄（orcsy.transaction.TaskTransaction）：记录本任务启动的

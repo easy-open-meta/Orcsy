@@ -41,6 +41,11 @@ DUPLICATE_BLOCK_LINES = 8
 MAX_DUPLICATE_ISSUES = 10
 COMPLEXITY_ABS = 40
 COMPLEXITY_DELTA = 15
+# 证据保留量：单次门禁最多保留的问题条数（按严重度优先）。超出的问题仍计入
+# verdict 与汇总计数，只是不写进 result.issues/工件，避免大仓库密钥扫描或
+# CVE 命中把质量门/安全审查证据撑到不可读。
+MAX_FINDINGS_RETAINED = 200
+_FINDING_ORDER = {"blocker": 0, "major": 1, "minor": 2}
 
 _PY_SUFFIXES = {".py", ".pyi"}
 _JS_SUFFIXES = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue"}
@@ -435,12 +440,29 @@ def _online_cve_findings(deps: list[tuple[str, str, str]]) -> tuple[list[dict], 
     return findings, ""
 
 
+def _retain_findings(issues: list[QualityIssue],
+                     limit: int = MAX_FINDINGS_RETAINED
+                     ) -> tuple[list[QualityIssue], int]:
+    """按严重度优先裁剪保留的问题清单；返回 (保留列表, 未列出条数)。
+
+    同级保持原顺序（已按文件/行号排序），保证证据稳定可复现。
+    """
+    if limit <= 0 or len(issues) <= limit:
+        return issues, 0
+    indexed = list(enumerate(issues))
+    indexed.sort(key=lambda pair: (_FINDING_ORDER.get(pair[1].severity, 3), pair[0]))
+    kept = sorted(indexed[:limit], key=lambda pair: pair[0])
+    return [issue for _idx, issue in kept], len(issues) - limit
+
+
 def run_security_audit(cfg: ProjectQualityConfig | None, *, work_root: Path,
                        changed_files: list[str], repo: Git | None = None,
-                       stop_event=None) -> QualityResult:
+                       stop_event=None, fail_on: str | None = None) -> QualityResult:
     """独立安全审查轮（确定性）：密钥扫描 + 可选依赖 CVE。
 
     不调用模型；默认在 AI 审查前执行。cfg=None 时只做密钥扫描（CVE 关闭）。
+    fail_on 覆盖项目质量门的 fail_on（安全门默认 major：密钥 + CVE 阻断；
+    设为 blocker 时 CVE 只留证据不阻断）。
     """
     cfg = cfg or ProjectQualityConfig(enabled=True, cve_mode="off")
     files = [f for f in (changed_files or [])
@@ -525,14 +547,23 @@ def run_security_audit(cfg: ProjectQualityConfig | None, *, work_root: Path,
             checks["dependency_cve"] = {
                 "status": "not_run", "detail": "未找到锁定版本依赖"}
     blocking = [i for i in issues
-                if i.severity in ({"blocker"} if cfg.fail_on == "blocker"
+                if i.severity in ({"blocker"}
+                                  if (fail_on or cfg.fail_on) == "blocker"
                                   else {"blocker", "major"})]
     verdict = "fail" if blocking else "pass"
     kinds: dict[str, int] = {}
     for issue in blocking:
         kinds[issue.rule] = kinds.get(issue.rule, 0) + 1
-    summary = ("安全审查未通过：" + "、".join(f"{k} {v}" for k, v in sorted(kinds.items()))
-               if blocking else f"安全审查通过（{checked} 个变更文件）")
+    if blocking:
+        summary = ("安全审查未通过："
+                   + "、".join(f"{k} {v}" for k, v in sorted(kinds.items())))
+    else:
+        extra = f"，{len(issues)} 条非阻断提示" if issues else ""
+        summary = f"安全审查通过（{checked} 个变更文件{extra}）"
+    issues, omitted = _retain_findings(issues)
+    if omitted:
+        summary += (f"；证据仅保留前 {len(issues)} 条（按严重度优先），"
+                    f"另有 {omitted} 条未列出")
     return QualityResult(verdict=verdict, issues=issues, summary=summary,
                          checked_files=checked, checks=checks)
 
@@ -750,16 +781,23 @@ def run_quality_gate(cfg: ProjectQualityConfig | None, *, work_root: Path,
     blocking = [i for i in issues
                 if i.severity in ({"blocker"} if cfg.fail_on == "blocker"
                                   else {"blocker", "major"})]
+    issues, omitted = _retain_findings(issues)
+    tail = ""
+    if omitted:
+        tail = (f"；证据仅保留前 {len(issues)} 条（按严重度优先），"
+                f"另有 {omitted} 条未列出")
     if blocking:
         kinds: dict[str, int] = {}
         for issue in blocking:
             kinds[issue.rule] = kinds.get(issue.rule, 0) + 1
         detail = "、".join(f"{k} {v}" for k, v in sorted(kinds.items()))
         return QualityResult(verdict="fail", issues=issues,
-                             summary=f"质量门未通过：{detail}", checked_files=checked,
+                             summary=f"质量门未通过：{detail}{tail}",
+                             checked_files=checked,
                              checks=checks)
     return QualityResult(verdict="pass", issues=issues,
-                         summary=f"质量门通过（{checked} 个变更文件，{len(issues)} 条提示）",
+                         summary=(f"质量门通过（{checked} 个变更文件，"
+                                  f"{len(issues)} 条提示）{tail}"),
                          checked_files=checked, checks=checks)
 
 

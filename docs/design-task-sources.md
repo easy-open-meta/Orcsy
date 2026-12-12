@@ -1,8 +1,8 @@
 # 批量添加与第三方 DevOps 任务面板接入设计
 
-> 状态：**设计稿（待评审）**｜2026-12-09｜尚未开始编码
-> 目标版本：0.39.0+
-> 关联：[`issues.py`](../orcsy/issues.py)（现有仓库 Issues 导入）、
+> 状态：**M1 已实现（2026-12-12）；M2–M6 设计待评审**｜2026-12-09
+> 目标版本：0.40.0+
+> 关联：[`task_batch.py`](../orcsy/task_batch.py)、[`issues.py`](../orcsy/issues.py)（现有仓库 Issues 导入）、
 > [`scheduler.py`](../orcsy/scheduler.py)、[`task_service.py`](../orcsy/task_service.py)、
 > [`secret_store.py`](../orcsy/secret_store.py)、[`egress.py`](../orcsy/egress.py)、
 > [`design-credential-security.md`](design-credential-security.md)、[`design-egress.md`](design-egress.md)
@@ -18,7 +18,7 @@
 
 本设计覆盖：
 
-- **批量添加**：文本框粘贴多行标题，一次创建多个任务（支持 Markdown 列表与行首优先级）；
+- **批量添加**：对话框逐行填写标题、选择优先级，一次创建多个任务（兼容纯文本/API 列表导入）；
 - **外部任务源（Task Source）**：项目可绑定多个第三方面板，按需/定时拉取指定
   面板/列表中的未完成事项，生成标准 `tasks/*.md` 任务文件；
 - 首批适配器：**禅道（REST API v1）**、**Azure DevOps（Cloud / Server）**。
@@ -195,17 +195,32 @@ projects:
 
 ## 6. 批量添加（M1）
 
+> 状态：**已实现（2026-12-12）**。后端 `orcsy/task_batch.py`，API
+> `POST /api/task/batch-create`、`POST /api/task/import-markdown`，看板项目卡片
+> 「批量添加」对话框（逐行输入 / 导入 MD / 行级结果）。
+> 单测 `tests/test_task_batch.py`、`tests/test_task_import.py`，
+> Web 测试 `tests/test_task_batch_web.py`、`tests/test_task_import_web.py`。
+
 - API：`POST /api/task/batch-create`
 
   ```json
-  {"project": "caresy", "text": "...",
+  {"project": "caresy",
+   "items": [{"title": "修复登录超时", "priority": "P1"},
+             {"title": "补充导出说明", "priority": "P2",
+              "description": "导出 CSV 时补充列说明。"}],
    "defaults": {"priority": "P2", "assignee": "", "labels": []},
    "skip_duplicates": true, "include_archived": false, "dry_run": false}
   ```
 
+  兼容入口：`text`（每行一个标题，支持 Markdown 列表符与行首 `[P1]`/`P1:`），
+  供脚本/旧调用方使用；`items` 与 `text` 同时提供时以 `items` 为准。
+
 - 解析规则：
-  - 每行一个任务；自动去掉 Markdown 列表符（`- [ ]`、`*`、`1.`）；
-  - 行首 `[P1]` / `P1:` / `P1 ` 覆盖该行优先级（优先级顺序：行首 > defaults > P2）；
+  - 看板逐行输入 `{title, priority, description?}`；标题为空的行忽略（不报错），
+    行号保持原位置；`description` 原样写入任务正文；
+  - 优先级取每行下拉值（`P0`~`P4`），缺省回落到 `defaults.priority`，再回落 `P2`；
+  - `text` 模式每行一个任务，自动去掉 Markdown 列表符（`- [ ]`、`*`、`1.`），
+    行首 `[P1]` / `P1:` / `P1 ` 覆盖该行优先级；
   - 单行 ≤200 字（超长逐行报错，不静默截断）；一次 ≤200 行；空行忽略。
 - 去重：标题归一化（大小写/连续空格）后与现有任务比较；默认跳过重复，
   可勾选「包含已归档」；同批次内重复标题也按重复跳过；结果逐行返回
@@ -214,14 +229,42 @@ projects:
   前端预览不重复实现解析规则，避免前后端规则漂移。
 - 复用 `create_or_update_task`：ID 生成、团队角色校验、`order` 追加、审计口径不变；
   审计只记行数与开关，不记标题/正文。
-- UI：项目卡片「批量添加」→ 对话框（文本框 + 默认优先级/指派/标签 + 跳过重复 +
-  预览条数与前几条），提交后显示统计并刷新列表；移动端全屏 Sheet + 滚动区。
+- UI：项目卡片「批量添加」→ 对话框默认 3 行（标题输入框 + 优先级下拉），
+  「+ 添加一行」追加、每行 `×` 删除；「跳过重复 / 包含已归档」开关；
+  保存后逐行显示状态（已创建/已存在/批内重复/失败）并刷新列表；移动端全屏 Sheet + 滚动区。
+
+### 6.1 Markdown 文档导入
+
+同一对话框提供「导入 MD 文档」，一次可选择单个或多个 `.md` / `.markdown`；
+每个文档生成一个任务（不在单个文档内按标题拆分）。
+
+- API：`POST /api/task/import-markdown`
+
+  ```json
+  {"project": "caresy",
+   "files": [{"name": "登录超时.md", "content": "# 修复登录超时\n\n正文..."}],
+   "defaults": {"priority": "P2"},
+   "skip_duplicates": true, "include_archived": false, "dry_run": true}
+  ```
+
+- 标题识别顺序：frontmatter `title` > 首个一级标题（`# 标题` 或 Setext `标题\n===`）
+  > 文件名（去扩展名）；代码围栏内的 `#` 不算标题。
+- 正文：去掉 frontmatter 与选作标题的那一行，其余 Markdown 原样保留；
+  没有正文也允许创建。frontmatter `priority` 仅合法 `P0`~`P4` 时生效，否则用默认值。
+- 限制：单文档 ≤200 KB、单批 ≤50 个、总大小 ≤400 KB（与 HTTP JSON 1 MB 上限相匹配）；
+  仅接受 `.md` / `.markdown`；单文档失败只标记该行，不阻断整批。
+- 安全：导入正文先移除保留的 `<!-- orcsy:... -->` 系统节标记，避免伪造审查/进度节；
+  文件名、标题、正文均不写审计。
+- UI：选中文件后先调用 `dry_run` 解析，把可导入项追加为逐行任务（显示「正文 · N 字」、
+  可展开编辑正文）；重复/失败项单独列出；用户确认后与手动行一起提交
+  `POST /api/task/batch-create`。空标题行自动忽略，最终仍按标题去重。
 
 ## 7. API 与前端
 
 | 端点 | 用途 |
 |---|---|
-| `POST /api/task/batch-create` | 批量创建任务（M1） |
+| `POST /api/task/batch-create` | 批量创建任务（M1，支持逐行正文） |
+| `POST /api/task/import-markdown` | 导入 .md/.markdown 文档为任务（M1，支持 dry_run） |
 | `POST /api/project/task-sources/test` | 用草稿配置测试连通性/版本（不保存、不写任务） |
 | `POST /api/project/task-sources/scopes` | 返回可选 board/list/project（草稿凭据） |
 | `POST /api/project/task-sources/sync` | 手动同步；支持 `source_id`、`preview`（只预览不落盘）、`item_ids`（勾选导入） |
@@ -273,7 +316,7 @@ projects:
 
 | 阶段 | 内容 | 人日 |
 |---|---|---|
-| M1 | 批量添加（API + 服务 + UI + 测试） | 2~3 |
+| M1 ✅ 已实现（2026-12-12） | 批量添加 + Markdown 文档导入（API + 服务 + UI + 测试） | 2~3 |
 | M2 | Task Source 抽象、配置/SecretStore/egress/调度改造、导入内核 | 3~4 |
 | M3 | 禅道适配器 + 契约测试 | 2~3 |
 | M4 | Azure DevOps 适配器 + HTML→MD + 契约测试 | 2.5~3 |
@@ -292,6 +335,8 @@ projects:
   - 既有任务 / 批内重复 / 归档（可选）按标题归一化跳过，`created/skipped/errors`
    逐行带行号；部分成功不回滚；
   - `dry_run` 预览不写盘；审计只记行数；
+  - MD 导入：frontmatter title / 首个 H1 / 文件名回退正确，正文去除标题与
+   保留系统节标记；单文件/总数/大小限制生效，重复与失败逐行可见。
   - 项目卡片入口 + 对话框在桌面/移动端可用，三语文案齐全。
 - **M2 Task Source 内核**
   - `task_sources` 配置往返、SecretStore 引用、`/api/state` 零明文；

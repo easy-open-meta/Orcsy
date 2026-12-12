@@ -42,6 +42,18 @@ class FinishSignal(Exception):
 
 def tool_finish(ctx: ToolContext, args: dict) -> str:
     """Agent 主动结束任务并给出结构化结论；由执行器捕获处理。"""
+    action = str(args.get("action") or "").strip().lower()
+    if action == "completed" and getattr(
+            ctx, "rework_verification_required", False):
+        entries = (ctx.evidence or {}).get("verification") or []
+        ok = any(int(v.get("exit_code", -1)) == 0 for v in entries
+                 if isinstance(v, dict))
+        if not ok:
+            return (
+                "错误：这是返工轮，完成前必须运行相关测试/构建并留下成功证据"
+                "（test/build/lint/typecheck，run_command 会自动记录）。"
+                "如果项目确实没有可运行测试，请用 finish(action=\"blocked\") "
+                "说明原因并交人工裁决；不要用 completed 假装验证通过。")
     raise FinishSignal(args)
 
 
@@ -676,10 +688,38 @@ TASK_TOOLS: dict[str, tuple[str, dict, object]] = {
                                          "description": "blocker=阻断验收；major=功能缺陷；minor=次要问题"},
                             "message": {"type": "string",
                                         "description": "问题描述与建议"},
+                            "criterion": {"type": "string",
+                                          "description": "违反的需求/验收标准原文（blocker/major 必填）"},
+                            "evidence": {"type": "string",
+                                         "description": "可核实证据：代码路径、复现命令输出、测试失败（blocker/major 必填）"},
+                            "repro_command": {
+                                "type": "array", "items": {"type": "string"},
+                                "description": "可选：复现问题的 argv 数组（仅测试/构建/静态检查类，系统会复跑核验）"},
+                            "rebuttal": {"type": "string",
+                                         "description": "若该问题属于上轮申诉项：说明申诉为何不成立"},
                         },
                         "required": ["file", "severity", "message"],
                     },
                     "description": "结构化问题清单（审查场景使用；每条含 file/severity/message）",
+                },
+                "review_disputes": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "issue_id": {"type": "string",
+                                         "description": "任务正文审查意见后的 [id:xxxxxxxx]"},
+                            "reason": {"type": "string",
+                                       "description": "为什么该审查意见不成立/不应修改"},
+                            "evidence": {"type": "string",
+                                         "description": "反证：测试结果、需求原文、调用点、既有行为说明"},
+                            "test_command": {
+                                "type": "array", "items": {"type": "string"},
+                                "description": "可选：能证明既有行为正常的 argv 数组"},
+                        },
+                        "required": ["issue_id", "reason"],
+                    },
+                    "description": "执行 Agent 对上一轮审查意见的申诉（返工轮使用，最多 20 条）",
                 },
             },
             "required": ["action", "summary"],

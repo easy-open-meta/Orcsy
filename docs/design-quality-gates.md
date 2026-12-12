@@ -172,3 +172,44 @@ AI 审查的结构化问题在写入任务正文前做确定性核实：
 - **独立安全审查轮**：`review.security_enabled` 默认开启；在 AI 审查前对变更文件做确定性密钥扫描 + 可选 CVE（不额外调用模型）。失败写 `security.json` / `security_verdict` 事件并阻断；关闭后行为回到旧版。
 - **审查裁剪**：质量门通过摘要会列出已覆盖规则，审查提示词明确「不要重复报告质量门已覆盖的同类硬性问题」，只聚焦语义与需求满足度。
 - **回放**：`GET /api/runs/detail` 新增 `agent` 参数，按 actor/agent_name/role 过滤事件，支持查看单个 Agent 的消息级轨迹；RunLog 保留天数/总容量仍由 `runlog.retention_days` / `max_total_mb` 控制。
+
+## 11. v3 调优（2026-12-12）：安全审查保留量与默认门禁策略
+
+### 11.1 保留量（evidence retention）
+
+- **门禁证据上限**：质量门与独立安全审查单次最多保留 `MAX_FINDINGS_RETAINED = 200`
+  条问题（`quality_gate.py`），按严重度优先（blocker → major → minor），同级保持
+  原文件/行号顺序。verdict 与规则计数仍按**完整**问题集计算；超出部分只在
+  `summary` 注明「另有 N 条未列出」，避免大仓库密钥扫描或 CVE 命中把
+  `security.json` / `quality.json` 撑到不可读。
+- **任务正文/返工输入上限**：新增 `review.max_issues`（1~500，默认 100）。AI 审查
+  与各门禁写入任务正文的问题按严重度优先保留；单条 message 截断到 1200 字符，
+  纯文本兜底 `issues_raw` 截断到 4000 字符，均明确标注「已截断」。未列出的问题
+  仍计入 verdict 与规则计数；落盘工件同样受该上限约束，避免证据文件无限膨胀。
+- **独立安全审查节**：`source=security` 的结论写入独立「## 安全审查结果」节，
+  不再复用「## 审查结果」覆盖 AI 审查结论；该节同时加入任务指纹的系统节白名单，
+  重跑/补审不会因系统追加内容触发 `stale_lease`。
+
+### 11.2 默认门禁策略
+
+- `review.security_enabled` 默认开启：AI 审查前先做确定性密钥扫描（blocker）与
+  可选依赖 CVE（major），不额外调用模型。
+- 新增 `review.security_fail_on`（`major` 默认 / `blocker` 可选），**独立于项目
+  `quality_gate.fail_on`**：默认 `major` = 密钥泄露与依赖 CVE 都阻断；设为
+  `blocker` = 仅高置信密钥阻断，CVE 保留为「非阻断提示」。这样关闭或放宽质量门
+  不会静默放宽安全门，反之亦然。
+- 安全审查通过时，其摘要（含 `secret_scan` / `dependency_cve` 状态与非阻断提示
+  数量）作为**机器证据**传给 AI 审查提示词；提示词要求密钥/CVE 类硬性问题不重复
+  报告，AI 审查聚焦认证、授权、注入与数据流等语义风险。
+- 策略评估结论：默认保持「安全门开启 + 密钥阻断 + CVE 阻断」；对误报敏感或处于
+  存量 CVE 清理期的项目，可只在项目级把 `quality_gate.cve_mode` 设为 `off`（或
+  全局 `security_fail_on: blocker`）降级为提示，不关闭整个安全门。
+
+### 11.3 验收
+
+1. 安全审查失败的任务正文出现「## 安全审查结果」，不覆盖同轮/上轮「## 审查结果」。
+2. 250 条密钥命中 → `security.json` 保留 200 条、summary 标注另有 50 条，verdict 仍 fail。
+3. 120 条审查问题 + `max_issues=100` → 任务正文保留 100 条（严重度优先）并标注未列出条数。
+4. 离线 CVE 命中 + `security_fail_on=major` → 阻断；`blocker` → pass 且 summary 含非阻断提示。
+5. 安全审查通过摘要出现在 AI 审查提示词的机器证据节。
+6. 修改「## 安全审查结果」内容不改变任务指纹，修改普通正文仍改变指纹。

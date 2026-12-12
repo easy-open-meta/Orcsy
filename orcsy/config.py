@@ -1326,6 +1326,22 @@ class ReviewConfig:
     # 独立安全审查轮（确定性）：AI 审查前先跑密钥扫描 + 可选依赖 CVE。
     # 默认开启；不额外调用模型，不通过时阻断并保留成果供返工。
     security_enabled: bool = True
+    # 安全审查阻断阈值：major（默认）= 密钥泄露 + 依赖 CVE 都阻断；
+    # blocker = 仅高置信密钥泄露阻断，CVE 只记证据不阻断（项目级 quality_gate
+    # 的 fail_on 不再影响安全门，避免关质量门时静默放宽安全策略）。
+    security_fail_on: str = "major"
+    # 任务正文/返工输入保留的结构化问题条数上限（按严重度优先：blocker →
+    # major → minor，同级保持原顺序）；完整清单仍在运行台账工件中，避免多轮
+    # 返工把任务正文和上下文撑爆。
+    max_issues: int = 100
+    # 审查证据契约：blocker/major 必须附验收标准与证据（或复现命令），缺失
+    # 自动降级为提示，防止无依据的“挑刺”阻断合入。
+    require_evidence: bool = True
+    # 返工轮完成前必须运行相关测试/构建并留下成功证据；review_no_tests 可豁免。
+    require_rework_verification: bool = True
+    # 审查问题提供 repro_command 时，由系统复跑核验“测试确实失败”；退出码 0
+    # 视为未复现并降级。只允许白名单内 test/build/lint/typecheck 类命令。
+    verify_repro: bool = True
 
 
 LOCAL_DEBUG_BROWSERS = ("auto", "chrome", "edge")
@@ -3079,12 +3095,19 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
     try:
         rev_rounds = int(rev_raw.get("max_review_rounds", 2))
         rev_turns = int(rev_raw.get("max_turns", 10))
+        rev_max_issues = int(rev_raw.get("max_issues", 100))
     except (TypeError, ValueError) as e:
         raise ValueError(f"review 数值字段有误：{e}") from e
     if not (rev_rounds == -1 or 1 <= rev_rounds <= 10):
         raise ValueError(f"review.max_review_rounds 应为 -1（不设上限）或 1~10（当前：{rev_rounds}）")
     if not (rev_turns == -1 or 1 <= rev_turns <= 100):
         raise ValueError(f"review.max_turns 应为 -1（不设上限）或 1~100（当前：{rev_turns}）")
+    if not (1 <= rev_max_issues <= 500):
+        raise ValueError(f"review.max_issues 应为 1~500（当前：{rev_max_issues}）")
+    rev_security_fail_on = str(
+        rev_raw.get("security_fail_on", "major")).strip().lower()
+    if rev_security_fail_on not in ("major", "blocker"):
+        raise ValueError("review.security_fail_on 必须是 major 或 blocker")
     review_cfg = ReviewConfig(
         enabled=bool(rev_raw.get("enabled", True)),
         llm=rev_llm,
@@ -3093,6 +3116,12 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
         allow_test_commands=bool(rev_raw.get("allow_test_commands", True)),
         squash_merge=bool(rev_raw.get("squash_merge", True)),
         security_enabled=bool(rev_raw.get("security_enabled", True)),
+        security_fail_on=rev_security_fail_on,
+        max_issues=rev_max_issues,
+        require_evidence=bool(rev_raw.get("require_evidence", True)),
+        require_rework_verification=bool(
+            rev_raw.get("require_rework_verification", True)),
+        verify_repro=bool(rev_raw.get("verify_repro", True)),
     )
 
     # 子代理并发预算：厂商并发上限既不公开也无法查询，只能按 429 反馈自适应。
@@ -3726,6 +3755,11 @@ def save_config(cfg: AppConfig) -> None:
             "allow_test_commands": cfg.review.allow_test_commands,
             "squash_merge": cfg.review.squash_merge,
             "security_enabled": cfg.review.security_enabled,
+            "security_fail_on": cfg.review.security_fail_on,
+            "max_issues": cfg.review.max_issues,
+            "require_evidence": cfg.review.require_evidence,
+            "require_rework_verification": cfg.review.require_rework_verification,
+            "verify_repro": cfg.review.verify_repro,
         },
         # 子代理并发预算（漏写会被看板任意保存静默重置回默认 4/自适应开）
         "subagent": {

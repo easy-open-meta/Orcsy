@@ -189,10 +189,13 @@ from .scheduler import Scheduler
 from .skills import Skill
 from .task_model import (
     Task,
+    append_progress,
     collect_task_statuses,
     evaluate_task_dependencies,
     parse_task_file,
+    remove_task_section,
     scan_tasks,
+    upsert_task_section,
 )
 from .task_service import (
     TaskConflictError,
@@ -266,10 +269,13 @@ SESSION_TTL_REMEMBER = 30 * 24 * 3600
 _POST_AUDIT_ACTIONS = {
     "/api/logout": "auth.logout",
     "/api/task": "task.save",
+    "/api/task/batch-create": "task.batch_create",
+    "/api/task/import-markdown": "task.markdown_import",
     "/api/task/status": "task.status",
     "/api/task/reorder": "task.reorder",
     "/api/task/stop": "task.stop",
     "/api/task/rollback": "task.rollback",
+    "/api/task/review/disposition": "task.review_disposition",
     "/api/task/delete": "task.delete",
     "/api/task/delete-batch": "task.delete_batch",
     "/api/task/clear": "task.clear",
@@ -919,6 +925,103 @@ class AppState:
         return rollback_task(self.agents, project, task_id,
                              run_id=str(data.get("run_id") or ""), actor=actor)
 
+    def review_issue_disposition(self, data: dict, *, actor: str = "") -> dict:
+        """人工逐条接受/驳回 AI 审查意见（仅看板登录会话）。"""
+        from datetime import datetime
+
+        from .runlog import get_run_store
+        from .task_control import get_task_controls
+
+        if str(actor or "").startswith("api_key:"):
+            raise ValueError("审查意见裁决仅允许看板登录会话，API Key 不可代操作")
+        project = str(data.get("project") or "").strip()
+        task_id = str(data.get("id") or "").strip()
+        run_id = str(data.get("run_id") or "").strip()
+        issue_id = str(data.get("issue_id") or "").strip()
+        action = str(data.get("action") or "").strip().lower()
+        reason = str(data.get("reason") or "").strip()
+        if not project or not task_id or not run_id or not issue_id:
+            raise ValueError("project / id / run_id / issue_id 不能为空")
+        if action not in ("accept", "reject"):
+            raise ValueError("action 必须是 accept 或 reject")
+        if action == "reject" and not reason:
+            raise ValueError("驳回审查意见必须填写理由")
+        if get_task_controls().event(project, task_id) is not None:
+            raise ValueError("任务正在执行，不能裁决审查意见")
+
+        store = get_run_store()
+        try:
+            run = store.load_run(project, run_id, limit=1)
+        except (FileNotFoundError, ValueError) as e:
+            raise ValueError(f"运行记录不存在或不可读：{e}") from e
+        meta = run.get("meta") or {}
+        if str(meta.get("task_id") or "") != task_id:
+            raise ValueError("run_id 与任务不匹配")
+        issue = store.update_review_issue(
+            project, run_id, issue_id,
+            disposition=("rejected" if action == "reject" else "accepted"),
+            disposition_reason=(reason[:500] if action == "reject" else ""),
+            disposition_actor=actor or "user",
+            disposition_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        if issue is None:
+            raise ValueError("审查问题不存在或 review.json 不可写")
+        fingerprint = str(issue.get("fingerprint") or
+                          f"{issue.get('file') or ''}|"
+                          f"{int(issue.get('line') or 0)}|"
+                          f"{issue.get('severity') or ''}")
+        store.append_event(
+            project, run_id, "review_issue_disposition",
+            actor=actor or "user", issue_id=issue_id, action=action,
+            fingerprint=fingerprint, reason_chars=len(reason))
+        updated = store.load_run(project, run_id, limit=1)
+
+        found = task_approval_mod.find_task(self.agents, project, task_id)
+        if found is not None:
+            path = found[0]
+            append_progress(
+                path,
+                f"⚖ 人工{'驳回' if action == 'reject' else '接受'}审查意见 "
+                f"{issue_id}（{fingerprint}）"
+                + (f"：{reason[:200]}" if reason else ""))
+            rejected = [
+                i for i in (updated.get("review_issues") or [])
+                if str(i.get("disposition") or "") == "rejected"
+            ]
+            if rejected:
+                lines = ["### 人工已驳回的审查意见", ""]
+                for i in rejected:
+                    loc = str(i.get("file") or "") + (
+                        f":{i.get('line')}" if i.get("line") else "")
+                    lines.append(
+                        f"- [{i.get('severity') or '?'}] {loc or '（无文件）'} — "
+                        f"{str(i.get('message') or '')[:500]}"
+                        + (f"（理由：{str(i.get('disposition_reason') or '')[:300]}）"
+                           if i.get("disposition_reason") else ""))
+                upsert_task_section(path, "## 人工审查裁决", "\n".join(lines))
+            else:
+                remove_task_section(path, "## 人工审查裁决")
+
+        issues = [i for i in (updated.get("review_issues") or [])
+                  if isinstance(i, dict)]
+        blocking = [
+            i for i in issues
+            if str(i.get("severity") or "") in ("blocker", "major")
+            and not i.get("pre_existing")
+            and i.get("verified", True)
+            and str(i.get("disposition") or "") not in ("rejected", "withdrawn")
+        ]
+        rejected_count = sum(
+            1 for i in issues
+            if str(i.get("disposition") or "") == "rejected")
+        return {
+            "ok": True,
+            "issue": issue,
+            "blocking_remaining": len(blocking),
+            "rejected": rejected_count,
+            "all_blocking_rejected": bool(
+                rejected_count and not blocking),
+        }
+
     # ---- 任务评论区（#11）与任务级人类审批门（#12） ----
 
     @staticmethod
@@ -1514,6 +1617,12 @@ class AppState:
                 "allow_test_commands": self.config.review.allow_test_commands,
                 "squash_merge": self.config.review.squash_merge,
                 "security_enabled": self.config.review.security_enabled,
+                "security_fail_on": self.config.review.security_fail_on,
+                "max_issues": self.config.review.max_issues,
+                "require_evidence": self.config.review.require_evidence,
+                "require_rework_verification":
+                    self.config.review.require_rework_verification,
+                "verify_repro": self.config.review.verify_repro,
             },
             "scheduler": self.scheduler.status(),
             "update": self._healed_update_state(),
@@ -2017,6 +2126,16 @@ class AppState:
     def create_or_update_task(self, data: dict) -> dict:
         """创建/更新任务文件（业务实现在 task_service，校验优先级与消息逐字不变）。"""
         return _svc_create_or_update_task(self.agents, data)
+
+    def batch_create_tasks(self, data: dict) -> dict:
+        """批量添加任务（任务源 M1）：逐行解析、去重、可选 dry_run。"""
+        from .task_batch import batch_create
+        return batch_create(self.agents, data)
+
+    def import_markdown_tasks(self, data: dict) -> dict:
+        """导入一个或多个 Markdown 文档为任务（标题/正文自动识别）。"""
+        from .task_batch import import_markdown
+        return import_markdown(self.agents, data)
 
     def _next_task_order(self, project: str) -> int:
         """新建任务的手动序号：项目内已有 order 的最大值 +1（无则 1）。"""
@@ -3535,6 +3654,23 @@ class WebHandler(BaseHTTPRequestHandler):
         detail: dict = {"status": status}
         if path in ("/api/config", "/api/task", "/api/project"):
             detail["keys"] = sorted(str(k) for k in body.keys())
+        elif path == "/api/task/batch-create":
+            # 只记行数与开关，不记标题/正文（审计不落任务内容）
+            detail["dry_run"] = bool(body.get("dry_run"))
+            raw_items = body.get("items")
+            detail["lines"] = (len(raw_items) if isinstance(raw_items, list)
+                               else len(str(body.get("text") or "").splitlines()))
+            detail["skip_duplicates"] = bool(
+                body.get("skip_duplicates", True))
+            detail["include_archived"] = bool(body.get("include_archived"))
+        elif path == "/api/task/import-markdown":
+            # 只记文档数与开关，不记文件名/标题/正文
+            detail["dry_run"] = bool(body.get("dry_run"))
+            raw_files = body.get("files")
+            detail["files"] = len(raw_files) if isinstance(raw_files, list) else 0
+            detail["skip_duplicates"] = bool(
+                body.get("skip_duplicates", True))
+            detail["include_archived"] = bool(body.get("include_archived"))
         elif path == "/api/task/comments":
             # 只记元数据，不记评论正文（同审计日志「不记任务正文」约定）；
             # mentions 是服务端解析结果，请求 body 里没有，不记录假数据
@@ -3548,6 +3684,10 @@ class WebHandler(BaseHTTPRequestHandler):
                                else 1)
         elif path == "/api/task/rollback":
             detail["run_id"] = str(body.get("run_id") or "")[:80]
+        elif path == "/api/task/review/disposition":
+            detail["run_id"] = str(body.get("run_id") or "")[:80]
+            detail["issue_id"] = str(body.get("issue_id") or "")[:40]
+            detail["action"] = str(body.get("action") or "")[:20]
         self._audit(action, target=self._audit_target(body),
                     result=result, detail=detail,
                     actor=getattr(self, "_audit_actor", None))
@@ -3942,6 +4082,10 @@ class WebHandler(BaseHTTPRequestHandler):
                 self._json(self.state.eval_run(body))
             elif path == "/api/task":
                 self._json(self.state.create_or_update_task(body))
+            elif path == "/api/task/batch-create":
+                self._json(self.state.batch_create_tasks(body))
+            elif path == "/api/task/import-markdown":
+                self._json(self.state.import_markdown_tasks(body))
             elif path == "/api/task/status":
                 self._json(self.state.set_task_status(body))
             elif path == "/api/task/reorder":
@@ -3950,6 +4094,9 @@ class WebHandler(BaseHTTPRequestHandler):
                 self._json(self.state.stop_task(body))
             elif path == "/api/task/rollback":
                 self._json(self.state.rollback_task_transaction(
+                    body, actor=getattr(self, "_audit_actor", "")))
+            elif path == "/api/task/review/disposition":
+                self._json(self.state.review_issue_disposition(
                     body, actor=getattr(self, "_audit_actor", "")))
             elif path == "/api/task/delete-batch":
                 self._json(self.state.delete_tasks_batch(body))

@@ -61,6 +61,8 @@ export const ui = reactive({
   projectDlg: null as null | { original: string | null },
   // taskDlg：id=null 新建；readonly=true 只读查看（归档/非待办任务）
   taskDlg: null as null | { project: string; id: string | null; readonly?: boolean },
+  // batchDlg：任务源 M1 批量添加（项目名）
+  batchDlg: null as null | { project: string },
   guideDlg: null as null | { project: string },
   skillDlg: null as null | { original: string | null },
   skillScanDlg: false,
@@ -119,8 +121,8 @@ export function beginRestartWait(target?: string, kind?: 'update' | 'restart'): 
 }
 
 export const anyModal = computed(() =>
-  !!(ui.projectDlg || ui.taskDlg || ui.guideDlg || ui.skillDlg || ui.skillScanDlg
-    || ui.browserDlg))
+  !!(ui.projectDlg || ui.taskDlg || ui.batchDlg || ui.guideDlg || ui.skillDlg
+    || ui.skillScanDlg || ui.browserDlg))
 
 export async function refresh(force = false): Promise<void> {
   if (needLogin()) return  // 未登录：静默跳过（401 已由全局回调处理）
@@ -157,6 +159,9 @@ export function openProjectEdit(name: string): void {
 }
 export function openTaskNew(project: string): void {
   ui.taskDlg = { project, id: null }
+}
+export function openTaskBatch(project: string): void {
+  ui.batchDlg = { project }
 }
 export function openTaskView(project: string, id: string): void {
   ui.taskDlg = { project, id, readonly: true }

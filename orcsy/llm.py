@@ -680,7 +680,8 @@ class AgentResponse:
 
     def __init__(self, action: str, summary: str, files_changed: list[str],
                  commit_message: str, notes: str,
-                 issues: list[dict] | None = None) -> None:
+                 issues: list[dict] | None = None,
+                 review_disputes: list[dict] | None = None) -> None:
         self.action = action              # completed / blocked / cannot_do
         self.summary = summary
         self.files_changed = files_changed
@@ -688,6 +689,8 @@ class AgentResponse:
         self.notes = notes
         # 结构化问题清单（可选，审查场景使用；[{file, line?, severity, message}]）
         self.issues = issues or []
+        # 执行 Agent 对上一轮审查意见的申诉（可选，返工轮使用）
+        self.review_disputes = review_disputes or []
 
     @classmethod
     def fallback(cls, reason: str) -> AgentResponse:
@@ -727,7 +730,54 @@ def _parse_issues(raw: object) -> list[dict]:
             entry["line"] = line
         if item.get("pre_existing") is True:
             entry["pre_existing"] = True
+        criterion = str(item.get("criterion") or "").strip()
+        if criterion:
+            entry["criterion"] = criterion[:500]
+        evidence = str(item.get("evidence") or "").strip()
+        if evidence:
+            entry["evidence"] = evidence[:2000]
+        repro = item.get("repro_command")
+        if isinstance(repro, list):
+            argv = [str(x).strip()[:300] for x in repro
+                    if str(x).strip() and not isinstance(x, bool)]
+            if argv:
+                entry["repro_command"] = argv[:20]
+        rebuttal = str(item.get("rebuttal") or "").strip()
+        if rebuttal:
+            entry["rebuttal"] = rebuttal[:2000]
         out.append(entry)
+    return out
+
+
+def _parse_disputes(raw: object) -> list[dict]:
+    """宽松解析 finish.review_disputes（执行 Agent 对审查意见的申诉）。
+
+    issue_id/reason 必填；evidence/test_command 可选。非法条目静默跳过，
+    最多 20 条，避免模型用大量申诉撑爆任务正文与上下文。
+    """
+    if not isinstance(raw, list):
+        return []
+    out: list[dict] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        issue_id = str(item.get("issue_id") or "").strip()
+        reason = str(item.get("reason") or "").strip()
+        if not issue_id or not reason:
+            continue
+        entry: dict = {"issue_id": issue_id[:40], "reason": reason[:1000]}
+        evidence = str(item.get("evidence") or "").strip()
+        if evidence:
+            entry["evidence"] = evidence[:2000]
+        cmd = item.get("test_command")
+        if isinstance(cmd, list):
+            argv = [str(x).strip()[:300] for x in cmd
+                    if str(x).strip() and not isinstance(x, bool)]
+            if argv:
+                entry["test_command"] = argv[:20]
+        out.append(entry)
+        if len(out) >= 20:
+            break
     return out
 
 
@@ -745,6 +795,7 @@ def finish_response(payload: dict) -> AgentResponse:
         commit_message=str(payload.get("commit_message", "")).strip(),
         notes=str(payload.get("notes", "")).strip(),
         issues=_parse_issues(payload.get("issues")),
+        review_disputes=_parse_disputes(payload.get("review_disputes")),
     )
 
 

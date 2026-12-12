@@ -1,7 +1,7 @@
 # Orcsy 未来开发路线图（Development Roadmap）
 
 > 状态：**规划与演进蓝图**
-> 初始制定版本：**v0.21.0**　|　当前版本：**v0.39.0**
+> 初始制定版本：**v0.21.0**　|　当前版本：**v0.40.0**
 > 核心演进主线：**从「单兵执行」到「多角色项目小队协同」，再到「具备自愈、长期团队记忆与智能演进的工业级无人研发组织」**。
 >
 > **当前优先级（2026-11-28 重估）**：V1 R1~R6、Phase 1/2 的角色扩展、冲突自愈与 DAG，
@@ -45,9 +45,9 @@
 > SEC-05 Runner 健康状态/LSP 空闲回收均已实现并部署验证；剩余 Windows 本地沙箱
 > （P1）与 LSP 运行时下载（P2）不在本轮范围。
 > **2026-12-09 新增需求（2026-12-10 定 P2）**：新增
-> [`design-task-sources.md`](design-task-sources.md)（设计稿待评审）：批量添加 +
-> 禅道（REST API v1）/ Azure DevOps 任务源，**排 P2**，目标 0.39.0+；M1 批量添加
-> 无外部依赖可先行，M2~M6 合计 14~18 人日，不阻塞 1.0，详见 §8.7。0.38.0 已交付的
+> [`design-task-sources.md`](design-task-sources.md)：批量添加（M1 已于 2026-12-12 实现）+
+> 禅道（REST API v1）/ Azure DevOps 任务源，**排 P2**，目标 0.40.0+；M1 批量添加
+> 已交付，M2~M6 合计 14~18 人日，不阻塞 1.0，详见 §8.7。0.38.0 已交付的
 > 外部告警、分层循环护栏、任务看门狗与配置热重载补登记到 §8.2。
 > **1.0 门槛剩余 S4 生产金丝雀与 S5 发布工程**，
 > S1~S3 的已交付不等于所有退出标准都已实证通过（见 §7）。
@@ -372,14 +372,19 @@ S4 覆盖最后一段日历时间，进入正式 1.0 金丝雀后仅接受经评
 **2026-12-11 重排（1.0 暂不发布）**：1.0 不再作为近期目标，**S1–S5 与发布出口证据
 （S1–S3 核验、S4 金丝雀、S5 支持窗口、发布完整性与回退演练、阶段③默认强制）
 统一移到最后（P3 后置）**，只在准备冻结 1.0 时再启动，周期与退出标准不变（见 §7）。
-当前主线按「非 1.0 的未完成能力」排序：**0.39.0 发版 → Harness M3 收尾（Linux +
+当时主线按「非 1.0 的未完成能力」排序：**0.40.0 发版 → Harness M3 收尾（Linux +
 异常/停止验收）→ SEC-01 剩余（进程/端口事务、强隔离、人工回滚）→ 安全审查保留量
 与默认门禁策略 → SEC-06 Windows 无 Docker 沙箱（条件启动）→ P2 任务源（M1 批量
 添加可随时插入）**。1.0 之前不再把 S 系进度计入日常排期。
 **2026-12-12 进展**：Harness M3 收尾已完成（Windows + Ubuntu 24.04 双端真实 CLI，
 停止/异常退出/未登录/断网场景系统验收；见 [`design-generic-harness.md`](design-generic-harness.md) §8）；
 SEC-01 收尾也已完成（进程/端口台账、自动清理、人工回滚入口；见 §8 P1 行与
-[`design-transaction-sandbox.md`](design-transaction-sandbox.md)）。下一项为 0.39.0 发版。
+[`design-transaction-sandbox.md`](design-transaction-sandbox.md)）。安全审查保留量与
+默认门禁策略调优也已完成（`review.max_issues` / `security_fail_on`、独立安全审查节、
+门禁证据上限；见 §8 P1 安全审查行与 [`design-quality-gates.md`](design-quality-gates.md) §11）。
+审查可靠性三档（证据契约、申诉复核、人工逐条裁决、返工验证门禁）也已完成，见
+§8 P1 审查可靠性行与 [`design-review-agent.md`](design-review-agent.md) §11。
+**2026-12-12 发版**：0.40.0 已发布（审查证据/申诉复核/人工裁决/返工门禁、任务源 M1 批量添加与 MD 导入、手动停止任务可视化重新入队）。下一项为 **SEC-06（Windows 无 Docker 沙箱，条件启动）** 或 P2 任务源 M2（Task Source 抽象）。
 
 **2026-12-04 重排**：按「先可信、再效能、后体验」重排。P0 收敛为三项可信工作：
 确定性质量门（VAL-01，与阶段② CI 门禁合并）、写操作/命令风险分级（SEC-02）、
@@ -416,8 +421,9 @@ ECO-01/02 为 P1；CTX-03、VAL-02、ORC-02、OBS-02 为 P2。逐项分析见 §
 | P1 · 评测 ✅ 已实现 | 盲测评测资产（ECO-01） | **已实现**（2026-12-05）：`eval.yaml` 冻结任务/基线/验收/评分与 blind/heldout 划分；`orcsy eval` 执行验收命令并生成成功率、分组、人工修订/等待时间与口径报告；heldout 标注 `tuning_used` 拒绝加载。见 [`design-evaluation.md`](design-evaluation.md) |
 | P1 · 评测 ✅ 已实现 | 评测工件可导出（ECO-02） | **已实现**（2026-12-05）：`--export` 导出报告/清单/工具 schema/策略快照/提示词模板/运行轨迹（脱敏）/复现说明/SHA-256 校验和；看板「评测」页支持清单预览、后台生成报告、结果查看、下载报告 JSON 与导出工件包（验收命令受项目命令白名单约束）。见 [`design-evaluation.md`](design-evaluation.md) |
 | P1 · 发布 ✅ 已实现 | latest/stable 更新通道（阶段④） | **已实现**（2026-12-05）：`update.channel`（默认 latest）——latest 取最高版本 Release，stable 取说明标注「发布通道：stable」的最新 Release，无标记明确报错；在线检查改拉 Release 列表，附件/架构/SHA256 流程不变；手动导入仍可升降级；设置页可切换；`build/release.py --channel stable / --promote` 只改说明不重构建。见 [`design-update-channel.md`](design-update-channel.md) |
-| P1 · 安全审查 🚧 部分实现 | 安全审查与完成证据、日志回放（阶段①②） | **部分实现**：离线密钥扫描、CVE 显式状态、完成证据、独立确定性安全审查轮（默认开启）与按 Agent 消息级回放（`/api/runs/detail?agent=`）已落地；剩余保留量调优与默认门禁策略评估。 |
-| P1 · Harness ✅ M3 已通过 | 通用 Harness M0→M3 + Claude Code / Codex 双端验收 | **M0/M1 已实现（2026-12-05）**：`orcsy/harness.py` 提供绝对路径/argv、`shell=False`、最小环境、JSONL 单终结事件、超时/停止杀进程树、输出上限、脱敏与 fail-closed 预检；顶层 `harnesses` 注册表 + 项目/成员 `runner`/`harness`；`TaskExecutor` external 分支把 CLI 结果映射回既有审查/提交/落地链路，改动真值由 Orcsy 重算，claims 指纹含 Harness 摘要；假 CLI 端到端测试通过。**M2 已完成（2026-12-10）**：项目设置可选执行器/Harness、设置页可视化编辑 `harnesses` 注册表（可切换 JSON，含本机 CLI 一键检测预设，安装版同样支持）、中英文说明；项目小组成员可单独覆盖执行器/Harness（留空继承项目），生效摘要回显最终执行器；项目非 Git、含嵌套仓库、未启用每任务 worktree、未注册 Harness 或非代码角色时前端禁用 external 并说明原因。**M3 首验（2026-12-11）**：Windows 真机 Claude Code 2.1.341 与 Codex CLI 0.166.0 经 `orcsy/harness_adapters/` 协议桥完成真实编码任务，均可自行执行单测；Orcsy 重算 diff 后安全合入。**M3 收尾（2026-12-12）**：Ubuntu 24.04.5 真机 Claude Code 2.1.220 / Codex 0.166.0 通过完整 TaskExecutor 任务（146.7s / 25.4s），停止 8s 内 cancelled 且无残留进程，异常退出 0.8~7.3s error，未登录 2.7s/14.2s error，断网由 150s 超时兜底且无假完成；新增 `--claude-home` 隔离凭据目录、stderr 错误行回填摘要、`tests/test_harness_adapters.py` 与可复跑 `tools/harness/m3_acceptance.py`。**剩余**：Gemini/OpenCode 与远程 Harness/强隔离（P3 轨道），不阻塞 0.39.0 |
+| P1 · 安全审查 ✅ 已实现 | 安全审查与完成证据、日志回放（阶段①②） | **已实现**：离线密钥扫描、CVE 显式状态、完成证据、独立确定性安全审查轮（默认开启）与按 Agent 消息级回放（`/api/runs/detail?agent=`）已落地。**2026-12-12 调优**：新增 `review.max_issues`（默认 100，严重度优先保留，任务正文/返工输入不再无限增长）与单次门禁 200 条证据上限（verdict 仍按完整问题集计算，summary 注明未列出条数）；新增 `review.security_fail_on`（默认 `major` = 密钥 + CVE 阻断，`blocker` = 仅密钥阻断、CVE 提示），独立于项目 `quality_gate.fail_on`；安全审查结论写入独立「## 安全审查结果」节并纳入指纹系统节（修复覆盖「## 审查结果」的 bug）；安全审查通过摘要作为机器证据进入 AI 审查提示词，避免重复报告。见 [`design-quality-gates.md`](design-quality-gates.md) §11 |
+| P1 · 审查可靠性 ✅ 已实现 | 审查证据契约、申诉复核与返工回归门禁 | **2026-12-12 实现**：blocker/major 必须附 `criterion`+`evidence`（或 `repro_command`），缺失自动降级（`review.require_evidence`）；执行 Agent 可通过 `finish.review_disputes` 申诉，审查模型复核，无 `rebuttal` 的重复申诉项降级；人工可在看板运行详情逐条接受/驳回（`POST /api/task/review/disposition`，写回 `review.json`、审计/事件/进度，全部驳回后一键重新入队）；返工轮强制成功 test/build/lint/typecheck 证据（`review.require_rework_verification`，`review_no_tests` 豁免），审查提供复现命令时系统复跑核验（`review.verify_repro`）。见 [`design-review-agent.md`](design-review-agent.md) §11 |
+| P1 · Harness ✅ M3 已通过 | 通用 Harness M0→M3 + Claude Code / Codex 双端验收 | **M0/M1 已实现（2026-12-05）**：`orcsy/harness.py` 提供绝对路径/argv、`shell=False`、最小环境、JSONL 单终结事件、超时/停止杀进程树、输出上限、脱敏与 fail-closed 预检；顶层 `harnesses` 注册表 + 项目/成员 `runner`/`harness`；`TaskExecutor` external 分支把 CLI 结果映射回既有审查/提交/落地链路，改动真值由 Orcsy 重算，claims 指纹含 Harness 摘要；假 CLI 端到端测试通过。**M2 已完成（2026-12-10）**：项目设置可选执行器/Harness、设置页可视化编辑 `harnesses` 注册表（可切换 JSON，含本机 CLI 一键检测预设，安装版同样支持）、中英文说明；项目小组成员可单独覆盖执行器/Harness（留空继承项目），生效摘要回显最终执行器；项目非 Git、含嵌套仓库、未启用每任务 worktree、未注册 Harness 或非代码角色时前端禁用 external 并说明原因。**M3 首验（2026-12-11）**：Windows 真机 Claude Code 2.1.341 与 Codex CLI 0.166.0 经 `orcsy/harness_adapters/` 协议桥完成真实编码任务，均可自行执行单测；Orcsy 重算 diff 后安全合入。**M3 收尾（2026-12-12）**：Ubuntu 24.04.5 真机 Claude Code 2.1.220 / Codex 0.166.0 通过完整 TaskExecutor 任务（146.7s / 25.4s），停止 8s 内 cancelled 且无残留进程，异常退出 0.8~7.3s error，未登录 2.7s/14.2s error，断网由 150s 超时兜底且无假完成；新增 `--claude-home` 隔离凭据目录、stderr 错误行回填摘要、`tests/test_harness_adapters.py` 与可复跑 `tools/harness/m3_acceptance.py`。**剩余**：Gemini/OpenCode 与远程 Harness/强隔离（P3 轨道），不阻塞 0.40.0 |
 | P2 | 进度状态外化（CTX-03） | 进度写入独立文件或结构化存储，Agent 按需读取摘要而非全量对话历史；状态更新带版本与时间，支持断点续跑；需定义状态文件格式与并发写入策略 |
 | P2 · 审查发现验证 ✅ 已实现 | LLM 审查定位调整与审查发现验证（VAL-02） | **已实现（首版+统计）**（2026-12-06）：文件/行号核实、未核实展示、审查裁剪；OBS-01 `review_issues` 聚合采纳率/误报率（结构性代理）；结果随 `review.json` 留档 |
 | P2 | 智能并行、写入单线程（ORC-02） | 并行 Agent 只生成候选补丁或独立分支结果；共享分支写入由单一协调器串行完成；合并前检查冲突与候选来源，记录并行任务与合并决策。可复用现有 worktree 隔离与合并锁，新增候选补丁管理 |
@@ -426,7 +432,7 @@ ECO-01/02 为 P1；CTX-03、VAL-02、ORC-02、OBS-02 为 P2。逐项分析见 §
 | P2 | QA 测试资产、外部知识引用、历史召回与运行异常转任务 | 分别依赖可运行测试门禁、出网控制/格式冻结、部署监控；完整 RAG 与资产沉淀排在 1.0 后，轻量引用注入可独立评估 |
 | P2 | 文本协议 think 区兜底解析、功能开关/一键版本回滚 | 先防排练性调用误执行；开关须兼容配置迁移，版本回滚须先验证包与配置可降级边界 |
 | P2 · 开发者体验 🚧 未实现 | LSP 运行时按需下载管理器 | Windows 原生模式优先检测系统 Node/Go/Rust/JDK/.NET；缺失时用户显式选择下载固定版本便携运行时，SHA256/签名校验、License 展示、离线导入/卸载/回滚；Docker 模式不下载 Windows 运行时 |
-| P2 · 任务源 🚧 设计稿待评审 | 批量添加 + 禅道 / Azure DevOps 任务源接入 | **设计稿**（2026-12-09，未开始编码，目标 0.39.0+）：M1 批量添加（2~3 人日，无外部依赖可先行）；M2 Task Source 抽象 + SecretStore/egress/调度改造 → M3 禅道 REST v1 → M4 Azure DevOps → M5 前端来源管理 → M6 文档/回归，合计 14~18 人日（M7 插件化可选）。单向导入，不写回外部面板、不做附件/评论同步、不支持禅道 18.x 以下；外部内容按不可信输入处理，可选强制人工审批。§11 尚有 6 项待确认决策。见 [`design-task-sources.md`](design-task-sources.md) |
+| P2 · 任务源 🚧 M1 已实现 | 批量添加 + 禅道 / Azure DevOps 任务源接入 | **M1 已实现（2026-12-12）**：`POST /api/task/batch-create` + `POST /api/task/import-markdown` + 项目卡片「批量添加」对话框；逐行标题 + 优先级下拉、「+ 添加一行」、MD 文档导入（frontmatter title/首个 H1 识别标题、其余写入正文）、单行 ≤200 字、单次 ≤200 行、标题归一化去重（现有/批内/可选归档）、`dry_run` 预览、部分成功不回滚；兼容纯文本列表/行首 `[P1]` 导入；审计只记行数/文档数与开关。**剩余 M2–M6**：Task Source 抽象 + SecretStore/egress/调度改造 → 禅道 REST v1 → Azure DevOps → 前端来源管理 → 文档/回归，合计 14~18 人日（M7 插件化可选）。单向导入，不写回外部面板、不做附件/评论同步、不支持禅道 18.x 以下；外部内容按不可信输入处理，可选强制人工审批。§11 尚有 6 项待确认决策。见 [`design-task-sources.md`](design-task-sources.md) |
 | P3 | Codex 及后续具名 adapter、远程 Harness/OS 强隔离 | Claude Code 证实契约后用 Codex 检验抽象；Gemini/OpenCode、强隔离和远程接入分别估算，不宣称任意 CLI 零配置 |
 | P3 | OneDrive/SharePoint、模型档位 UI、只读聚合契约 | Graph provider 与现有 S3 协议不同；`extra_body` 已可传模型参数；`GET /api/state/export` 按需启动 |
 | **P3 · 最后（1.0 出口，1.0 暂不发布）** | S1–S3 退出证据核验 + S4 金丝雀 | 真实旧配置迁移/升级恢复/API 契约核对；正式 4–8 周真实任务观察，发现缺陷优先修复而非继续叠功能；**排在所有非 1.0 工作之后**，退出标准不变 |
@@ -694,13 +700,12 @@ Windows 无 Docker 是否正式支持；LSP 下载源与签名策略；是否引
 ### 8.7 新增需求（2026-12-09，P2）：批量添加与第三方 DevOps 任务源
 
 > 设计稿：[`design-task-sources.md`](design-task-sources.md)（状态：**待评审**，
-> 尚未开始编码，目标 0.39.0+）。本节只登记范围、优先级与边界；未决项取值以设计
+> 尚未开始编码，目标 0.40.0+）。本节只登记范围、优先级与边界；未决项取值以设计
 > 文档 §11 的确认结果为准。
 
 **背景与目标**：现有任务来源只有手写任务文件与单个仓库 Issues 导入。新增两类：
 
-1. **批量添加（M1）**：文本框粘贴多行标题（支持 Markdown 列表与行首 `[P1]`/`P1:`
-   优先级）一次创建多个任务，逐行返回 created/skipped/errors，部分成功不回滚；
+1. **批量添加（M1）**：对话框逐行填写标题 + 选择优先级（「+ 添加一行」追加），也可一次导入单个/多个 `.md` 文档（自动识别 frontmatter title 或首个一级标题为任务标题、其余为正文），一次创建多个任务，逐行返回 created/skipped/errors，部分成功不回滚；API 同时兼容纯文本列表/行首 `[P1]` 导入；
 2. **外部任务源（Task Source）**：项目绑定多个第三方面板，按需/定时拉取指定面板或
    列表的未完成事项，生成标准 `tasks/*.md`。首批适配**禅道（REST API v1，仅 18.x+）**
    与 **Azure DevOps（Cloud / Server）**；Trello 因纯云无自托管已移出首批。

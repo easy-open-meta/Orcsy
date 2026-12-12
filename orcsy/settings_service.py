@@ -710,6 +710,14 @@ def save_settings(state: AppState, data: dict) -> dict:
                                  state.config.review.max_review_rounds))
         if not (rev_rounds == -1 or 1 <= rev_rounds <= 10):
             raise ValueError(f"review.max_review_rounds 应为 -1（不设上限）或 1~10（当前：{rev_rounds}）")
+        rev_max_issues = int(rev.get("max_issues", state.config.review.max_issues))
+        if not (1 <= rev_max_issues <= 500):
+            raise ValueError(f"review.max_issues 应为 1~500（当前：{rev_max_issues}）")
+        rev_security_fail_on = str(
+            rev.get("security_fail_on", state.config.review.security_fail_on)
+        ).strip().lower()
+        if rev_security_fail_on not in ("major", "blocker"):
+            raise ValueError("review.security_fail_on 必须是 major 或 blocker")
         new_review = ReviewConfig(
             enabled=bool(rev.get("enabled", state.config.review.enabled)),
             llm=rev_llm,
@@ -720,6 +728,15 @@ def save_settings(state: AppState, data: dict) -> dict:
             squash_merge=bool(rev.get("squash_merge", state.config.review.squash_merge)),
             security_enabled=bool(rev.get(
                 "security_enabled", state.config.review.security_enabled)),
+            security_fail_on=rev_security_fail_on,
+            max_issues=rev_max_issues,
+            require_evidence=bool(rev.get(
+                "require_evidence", state.config.review.require_evidence)),
+            require_rework_verification=bool(rev.get(
+                "require_rework_verification",
+                state.config.review.require_rework_verification)),
+            verify_repro=bool(rev.get(
+                "verify_repro", state.config.review.verify_repro)),
         )
         # 全项目互斥复检：审查模型与任一启用审查项目的生效任务模型撞名即拒绝
         for p in state.config.projects:

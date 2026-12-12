@@ -112,6 +112,9 @@ review:
   max_review_rounds: 3
   allow_test_commands: false
   squash_merge: false
+  require_evidence: false
+  require_rework_verification: false
+  verify_repro: false
 projects:
   - name: a
     path: .
@@ -130,6 +133,9 @@ projects:
         assert cfg.review.max_review_rounds == 3
         assert cfg.review.allow_test_commands is False
         assert cfg.review.squash_merge is False
+        assert cfg.review.require_evidence is False
+        assert cfg.review.require_rework_verification is False
+        assert cfg.review.verify_repro is False
 
         pa, pb = cfg.projects
         assert pa.review_enabled is None and pa.review_llm is None

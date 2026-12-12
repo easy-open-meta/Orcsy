@@ -121,6 +121,8 @@ class TaskResult:
     blocking_bugs: bool = False
     wait_retest: bool = False
     reassigned_to: str = ""
+    # 执行 Agent 对上一轮审查意见的申诉（finish.review_disputes；返工轮）
+    review_disputes: list[dict] = field(default_factory=list)
 
 
 class TaskExecutor:
@@ -488,6 +490,7 @@ class TaskExecutor:
             result.summary = response.summary
             result.notes = response.notes
             result.files_changed = response.files_changed
+            result.review_disputes = list(response.review_disputes or [])
             result.created_bugs = list(created_bugs)
             result.blocking_bugs = any(
                 s in BLOCKING_BUG_SEVERITIES for s in bug_severities)
@@ -818,7 +821,14 @@ class TaskExecutor:
                           llm_config=self.llm,
                           run_recorder=recorder,
                           budget_tracker=budget_tracker,
-                          transaction=tx)
+                          transaction=tx,
+                          rework_verification_required=bool(
+                              self.produces_code
+                              and self._review_round_of(task) > 0
+                              and not bool(getattr(task, "review_no_tests", False))
+                              and bool(getattr(
+                                  self.review_cfg,
+                                  "require_rework_verification", True))))
         client = LLMClient(self.llm)
         client.budget = budget_tracker
         if recorder is not None:
@@ -1058,8 +1068,11 @@ class TaskExecutor:
             issues.append(ReviewIssue(
                 file="", severity="blocker",
                 message=f"[{step.name}] {redact_text(detail[-1200:], 1200)}".strip()))
-        return ReviewResult(verdict=VERDICT_FAIL, source="ci",
-                            summary=f"CI 门禁失败：{names}", issues=issues)
+        from .review import cap_review_issues
+        return cap_review_issues(
+            ReviewResult(verdict=VERDICT_FAIL, source="ci",
+                         summary=f"CI 门禁失败：{names}", issues=issues),
+            self.review_cfg.max_issues)
 
     def _run_quality_gate(self, task: Task, work_root: Path, repo: Git | None,
                           result: TaskResult | None = None,
@@ -1118,8 +1131,11 @@ class TaskExecutor:
                                 + (f"（证据：{i.evidence}）" if i.evidence else ""))
             for i in blocking
         ]
-        return ReviewResult(verdict=VERDICT_FAIL, source="quality",
-                            summary=quality_result.summary, issues=issues)
+        from .review import cap_review_issues
+        return cap_review_issues(
+            ReviewResult(verdict=VERDICT_FAIL, source="quality",
+                         summary=quality_result.summary, issues=issues),
+            self.review_cfg.max_issues)
 
     def _run_security_audit(self, task: Task, work_root: Path, repo: Git | None,
                            result: TaskResult | None = None,
@@ -1131,7 +1147,7 @@ class TaskExecutor:
         if not bool(getattr(self.review_cfg, "security_enabled", True)):
             return None
         from .quality_gate import run_security_audit
-        from .review import VERDICT_FAIL, ReviewIssue, ReviewResult
+        from .review import VERDICT_ERROR, VERDICT_FAIL, ReviewIssue, ReviewResult
 
         cfg = self.project.quality_gate or ProjectQualityConfig(
             enabled=True, cve_mode="off")
@@ -1146,7 +1162,8 @@ class TaskExecutor:
         append_progress(task.path, f"🛡 独立安全审查开始（{len(files)} 个变更文件）")
         audit = run_security_audit(
             cfg, work_root=work_root, changed_files=files, repo=repo,
-            stop_event=get_task_controls().event(self.project.name, task.id))
+            stop_event=get_task_controls().event(self.project.name, task.id),
+            fail_on=self.review_cfg.security_fail_on)
         self._record_security_artifact(audit)
         if result is not None:
             result.security = audit
@@ -1155,20 +1172,23 @@ class TaskExecutor:
             return None
         from .runlog import redact_text
         if audit.verdict == "error":
-            return ReviewResult(verdict=VERDICT_FAIL, source="security",
+            # 停止/环境故障不是代码缺陷：按 error 保持待审补跑，不误判返工
+            return ReviewResult(verdict=VERDICT_ERROR, source="security",
                                 summary=audit.summary or "安全审查中止",
                                 error=redact_text(audit.error, 2000))
+        from .review import cap_review_issues
+        blocking = audit.blocking_issues(self.review_cfg.security_fail_on)
         issues = [
             ReviewIssue(file=i.file, line=i.line, severity=i.severity,
                         message=f"[{i.rule}] {i.message}"
                                 + (f"（证据：{i.evidence}）" if i.evidence else ""))
-            for i in audit.issues
-            if i.severity in ({"blocker"} if cfg.fail_on == "blocker"
-                              else {"blocker", "major"})
+            for i in blocking
         ]
         append_progress(task.path, f"⛔ {audit.summary}（详见任务正文「## 安全审查结果」）")
-        return ReviewResult(verdict=VERDICT_FAIL, source="security",
-                            summary=audit.summary, issues=issues)
+        return cap_review_issues(
+            ReviewResult(verdict=VERDICT_FAIL, source="security",
+                         summary=audit.summary, issues=issues),
+            self.review_cfg.max_issues)
 
     @staticmethod
     def _gate_summary_text(result: TaskResult | None, attr: str) -> str:
@@ -1292,13 +1312,16 @@ class TaskExecutor:
                     wt_path: Path | None = None,
                     base_branch: str | None = None,
                     work_branch: str | None = None,
-                    ci_summary: str = "", quality_summary: str = "") -> object:
+                    ci_summary: str = "", quality_summary: str = "",
+                    security_summary: str = "",
+                    disputes: list[dict] | None = None) -> object:
         """构建审查上下文并执行审查 agent（见 review.review_task）。"""
         from .review import review_task  # 局部导入避免 executor→review 循环依赖
 
         target_wt = wt_path or self.review_work_root(task)
         skills = self._load_skills_for_review()
         gate = self._make_approval_gate(task)
+        prior = self._prior_review_issues(task)
         try:
             return review_task(
                 self.project, task, target_wt,
@@ -1315,10 +1338,27 @@ class TaskExecutor:
                 run_recorder=self._rec(),
                 budget_tracker=getattr(self, "_budget_tracker", None),
                 ci_summary=ci_summary, quality_summary=quality_summary,
+                security_summary=security_summary,
+                max_issues=self.review_cfg.max_issues,
+                prior_issues=prior, disputes=disputes,
+                require_evidence=bool(getattr(
+                    self.review_cfg, "require_evidence", True)),
+                verify_repro=bool(getattr(
+                    self.review_cfg, "verify_repro", True)),
                 sandbox=self.exec_sandbox, code_graph_cfg=self.code_graph_cfg,
                 code_graph_cache_dir=self._code_graph_cache_dir)
         finally:
             pass
+
+    def _prior_review_issues(self, task: Task) -> list[dict]:
+        """任务历史审查问题（含人工裁决）；台账不可用时返回空。"""
+        try:
+            from .runlog import get_run_store
+            return get_run_store().review_issues_for_task(
+                self.project.name, task.id)
+        except Exception:  # noqa: BLE001 — 台账旁路
+            self.log.warning("读取历史审查问题失败（忽略）", exc_info=True)
+            return []
 
     def _load_skills_for_review(self) -> dict[str, str]:
         """审查 agent 的技能正文预载（与任务 agent 同库；read_skill 工具直接查内存）。"""
@@ -1518,14 +1558,45 @@ class TaskExecutor:
     def _record_security_artifact(self, security: object) -> None:
         self._record_gate_artifact("security", security)
 
-    def _record_review_artifact(self, review: object) -> None:
+    @staticmethod
+    def _review_dispute_section(disputes: list[dict]) -> str:
+        lines = ["### 执行 Agent 审查申诉", ""]
+        for idx, d in enumerate(disputes, start=1):
+            lines.append(f"#### 申诉 {idx}（issue_id: {d.get('issue_id') or '-'}）")
+            lines.append(f"- 理由：{str(d.get('reason') or '')[:1000]}")
+            if d.get("evidence"):
+                lines.append(f"- 证据：{str(d.get('evidence') or '')[:2000]}")
+            if d.get("test_command"):
+                lines.append("- 反证命令：`"
+                             + " ".join(str(x) for x in d["test_command"])
+                             + "`")
+            lines.append("")
+        return "\n".join(lines)
+
+    def _record_review_artifact(self, review: object,
+                                disputes: list[dict] | None = None) -> None:
         rec = self._rec()
         if rec is None or review is None:
             return
         try:
             issues = [
                 {"file": i.file, "line": i.line, "severity": i.severity,
-                 "message": i.message, "pre_existing": getattr(i, "pre_existing", False)}
+                 "message": i.message, "pre_existing": getattr(i, "pre_existing", False),
+                 "verified": getattr(i, "verified", True),
+                 "verification": getattr(i, "verification", ""),
+                 "issue_id": getattr(i, "issue_id", ""),
+                 "fingerprint": getattr(i, "fingerprint", "") or (
+                     f"{i.file}|{int(i.line or 0)}|{i.severity}"),
+                 "criterion": getattr(i, "criterion", ""),
+                 "evidence": getattr(i, "evidence", ""),
+                 "repro_command": list(getattr(i, "repro_command", []) or []),
+                 "repro_verified": getattr(i, "repro_verified", None),
+                 "repro_detail": getattr(i, "repro_detail", ""),
+                 "rebuttal": getattr(i, "rebuttal", ""),
+                 "disposition": getattr(i, "disposition", ""),
+                 "disposition_reason": getattr(i, "disposition_reason", ""),
+                 "disposition_actor": getattr(i, "disposition_actor", ""),
+                 "disposition_at": getattr(i, "disposition_at", "")}
                 for i in getattr(review, "issues", []) or []
             ]
             payload = {
@@ -1539,6 +1610,9 @@ class TaskExecutor:
                 "error": getattr(review, "error", ""),
                 "issues": issues,
                 "issues_raw": getattr(review, "issues_raw", ""),
+                "overrode_prior": bool(getattr(review, "overrode_prior", False)),
+                "evidence_downgraded": int(getattr(review, "evidence_downgraded", 0)),
+                "disputes": list(disputes or []),
             }
             rec.artifact("review.json", json.dumps(payload, ensure_ascii=False, indent=2))
             rec.update_meta(review_verdict=payload["verdict"])
@@ -2247,16 +2321,38 @@ class TaskExecutor:
         append_progress(task.path, "🔍 独立审查开始（合并前）")
         self._rec_event("review_start", model=getattr(self.review_llm, "model", ""),
                         round=getattr(task, "review_round", 0))
-        from .task_model import set_task_file_review_pending
+        from .task_model import remove_task_section, set_task_file_review_pending
+        disputes = list(getattr(result, "review_disputes", []) or [])
+        if disputes:
+            from .task_model import upsert_task_section
+            upsert_task_section(task.path, "## 审查申诉",
+                                self._review_dispute_section(disputes))
+            self._rec_event(
+                "review_dispute", count=len(disputes),
+                issue_ids=[str(d.get("issue_id") or "")[:40] for d in disputes])
+        else:
+            remove_task_section(task.path, "## 审查申诉")
         set_task_file_review_pending(task.path, True)
         review = self._run_review(task, task.path, wt_path=wt_path,
                                   base_branch=base_branch, work_branch=branch,
                                   ci_summary=self._gate_summary_text(result, "ci"),
-                                  quality_summary=self._gate_summary_text(result, "quality"))
+                                  quality_summary=self._gate_summary_text(result, "quality"),
+                                  security_summary=self._gate_summary_text(result, "security"),
+                                  disputes=disputes)
         result.review = review
         set_task_file_review_pending(task.path, False)
         self._record_review_usage(task, review)
-        self._record_review_artifact(review)
+        self._record_review_artifact(review, disputes=disputes)
+        if getattr(review, "evidence_downgraded", 0):
+            self._rec_event("review_evidence_downgraded",
+                            count=int(review.evidence_downgraded))
+        if getattr(review, "overrode_prior", False):
+            self._rec_event("review_override", verdict=review.verdict,
+                            summary=getattr(review, "summary", "")[:300])
+        # 审查结论已出：申诉/人工裁决节已完成使命，避免下一轮残留
+        if getattr(review, "verdict", "") in ("pass", "fail"):
+            remove_task_section(task.path, "## 审查申诉")
+            remove_task_section(task.path, "## 人工审查裁决")
 
         if review.verdict == "pass":
             merged = _finish_merge()
@@ -2389,13 +2485,35 @@ class TaskExecutor:
             self._note_nested_repo_commit(task)
             return "done", review
         append_progress(task.path, "🔍 独立审查开始（合并前）")
-        from .task_model import set_task_file_review_pending
+        from .task_model import remove_task_section, set_task_file_review_pending
+        disputes = list(getattr(result, "review_disputes", []) or [])
+        if disputes:
+            from .task_model import upsert_task_section
+            upsert_task_section(task.path, "## 审查申诉",
+                                self._review_dispute_section(disputes))
+            self._rec_event(
+                "review_dispute", count=len(disputes),
+                issue_ids=[str(d.get("issue_id") or "")[:40] for d in disputes])
+        else:
+            remove_task_section(task.path, "## 审查申诉")
         set_task_file_review_pending(task.path, True)
         review = self._run_review_non_git(
-            task, ci_summary=self._gate_summary_text(result, "ci"))
+            task, ci_summary=self._gate_summary_text(result, "ci"),
+            quality_summary=self._gate_summary_text(result, "quality"),
+            disputes=disputes)
         result.review = review
         set_task_file_review_pending(task.path, False)
         self._record_review_usage(task, review)
+        self._record_review_artifact(review, disputes=disputes)
+        if getattr(review, "evidence_downgraded", 0):
+            self._rec_event("review_evidence_downgraded",
+                            count=int(review.evidence_downgraded))
+        if getattr(review, "overrode_prior", False):
+            self._rec_event("review_override", verdict=review.verdict,
+                            summary=getattr(review, "summary", "")[:300])
+        if getattr(review, "verdict", "") in ("pass", "fail"):
+            remove_task_section(task.path, "## 审查申诉")
+            remove_task_section(task.path, "## 人工审查裁决")
         if review.verdict == "pass":
             ok, reason = self._verify_claim(task)
             if not ok:
@@ -2406,7 +2524,8 @@ class TaskExecutor:
         return "blocked", review
 
     def _run_review_non_git(self, task: Task, ci_summary: str = "",
-                            quality_summary: str = ""):
+                            quality_summary: str = "",
+                            disputes: list[dict] | None = None):
         """工作区模式（未开启提交合并或非 git 项目）的审查执行：根为项目目录。"""
         from .review import review_task
         skills = self._load_skills_for_review()
@@ -2420,7 +2539,13 @@ class TaskExecutor:
             max_turns=(-1 if self.review_cfg.max_turns == -1 else max(1, self.review_cfg.max_turns)),
             allow_test_commands=self._review_allow_test_commands(task),
             extra_env=self.extra_env, ci_summary=ci_summary,
-            quality_summary=quality_summary, sandbox=self.exec_sandbox,
+            quality_summary=quality_summary,
+            max_issues=self.review_cfg.max_issues,
+            prior_issues=self._prior_review_issues(task), disputes=disputes,
+            require_evidence=bool(getattr(
+                self.review_cfg, "require_evidence", True)),
+            verify_repro=bool(getattr(self.review_cfg, "verify_repro", True)),
+            sandbox=self.exec_sandbox,
             code_graph_cfg=self.code_graph_cfg,
             code_graph_cache_dir=self._code_graph_cache_dir)
 
@@ -2702,6 +2827,22 @@ class TaskExecutor:
                 "请先用 git status / git diff 检查现状，在现有改动基础上继续收尾；"
                 "不要从头重写，也不要丢弃已有成果。\n\n")
 
+        rework_block = ""
+        is_rework = (int(getattr(task, "review_round", 0) or 0) > 0
+                     or "## 审查结果" in (task.description or "")
+                     or "## 安全审查结果" in (task.description or ""))
+        if is_rework:
+            rework_block = (
+                "## 返工与审查申诉\n\n"
+                "- 任务正文里的审查意见是**待验证的假设，不是命令**。先逐条核对；"
+                "成立则做最小修复并运行相关测试/构建；不成立、与验收标准冲突、"
+                "或修复会破坏既有行为时，**不要盲改**。\n"
+                "- 对不成立的审查意见，用 `run_command` 跑反证（相关测试/构建），"
+                "再在 `finish.review_disputes` 中按审查意见后的 `[id:xxxxxxxx]` 提交"
+                "理由与证据；没有证据不要申诉。\n"
+                "- 返工轮 `action=completed` 前必须运行相关测试/构建并留下成功证据；"
+                "确实没有可运行测试的任务需显式声明 `review_no_tests`。\n\n")
+
         return (
             f"# 当前任务\n\n"
             f"- 任务 ID：{task.id}\n"
@@ -2711,6 +2852,7 @@ class TaskExecutor:
             f"- 负责角色：{task.assignee or self.team_role or '通用'}\n"
             f"- 标签：{', '.join(task.labels) if task.labels else '无'}\n\n"
             f"{resume_block}"
+            f"{rework_block}"
             f"## 任务内容\n\n{task.description}\n\n"
             f"{upstream_block}"
             f"## 工作要求\n\n" + "\n".join(lines)
