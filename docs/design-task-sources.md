@@ -1,7 +1,7 @@
 # 批量添加与第三方 DevOps 任务面板接入设计
 
 > 状态：**M1 已实现（2026-12-12）；M2–M6 设计待评审**｜2026-12-09
-> 目标版本：0.40.1+
+> 目标版本：0.41.0+
 > 关联：[`task_batch.py`](../orcsy/task_batch.py)、[`issues.py`](../orcsy/issues.py)（现有仓库 Issues 导入）、
 > [`scheduler.py`](../orcsy/scheduler.py)、[`task_service.py`](../orcsy/task_service.py)、
 > [`secret_store.py`](../orcsy/secret_store.py)、[`egress.py`](../orcsy/egress.py)、
