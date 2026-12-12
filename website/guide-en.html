@@ -980,9 +980,12 @@ global by default; leave it alone unless needed.</li>
 <li><strong>Bind remote repository Issues</strong>: optional. Turn on if
 you want GitHub/Gitee/GitLab/Gitea Issues to become tasks
 automatically.</li>
-<li><strong>Stack / Run / Test</strong>: Orcsy auto-detects these after
-you enter the path. You can edit them. They are written into
-<code>AGENT.md</code> to save the AI time.</li>
+<li><strong>Stack / Run / Test</strong>: after you enter the path,
+Orcsy scans the root and nested subdirectories (e.g.
+<code>frontend/</code>, <code>backend/</code>,
+<code>packages/*</code>) and pre-fills these. Multi-project results
+are prefixed with the directory name. You can edit them; they are
+written into <code>AGENT.md</code> to save the AI time.</li>
 <li><strong>Enable this project</strong>: keep it on.</li>
 </ol>
 <p>Click <strong>Save</strong>. You will see:</p>
