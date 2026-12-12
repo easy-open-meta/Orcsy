@@ -269,6 +269,7 @@ _POST_AUDIT_ACTIONS = {
     "/api/task/status": "task.status",
     "/api/task/reorder": "task.reorder",
     "/api/task/stop": "task.stop",
+    "/api/task/rollback": "task.rollback",
     "/api/task/delete": "task.delete",
     "/api/task/delete-batch": "task.delete_batch",
     "/api/task/clear": "task.clear",
@@ -893,6 +894,30 @@ class AppState:
         log.info("Web 强制停止任务 %s/%s", project, task_id)
         return {"ok": True,
                 "message": "已发送停止信号，任务将在当前工具调用边界中止并标记为已取消"}
+
+    def task_transaction(self, params: dict) -> dict:
+        """任务最近一次事务摘要（人工回滚按钮态与预览）。"""
+        from .task_transaction import transaction_info
+
+        project = str(params.get("project") or "").strip()
+        task_id = str(params.get("id") or "").strip()
+        if not project or not task_id:
+            raise ValueError("project 与 id 不能为空")
+        return transaction_info(self.agents, project, task_id,
+                                str(params.get("run_id") or ""))
+
+    def rollback_task_transaction(self, data: dict, *, actor: str = "") -> dict:
+        """人工回滚任务事务（仅看板登录会话；API Key 不可代操作）。"""
+        from .task_transaction import rollback_task
+
+        if str(actor or "").startswith("api_key:"):
+            raise ValueError("人工回滚仅允许看板登录会话，API Key 不可代操作")
+        project = str(data.get("project") or "").strip()
+        task_id = str(data.get("id") or "").strip()
+        if not project or not task_id:
+            raise ValueError("project 与 id 不能为空")
+        return rollback_task(self.agents, project, task_id,
+                             run_id=str(data.get("run_id") or ""), actor=actor)
 
     # ---- 任务评论区（#11）与任务级人类审批门（#12） ----
 
@@ -3521,6 +3546,8 @@ class WebHandler(BaseHTTPRequestHandler):
             detail["decision"] = "approved" if body.get("approved") else "rejected"
             detail["count"] = (len(body["ids"]) if isinstance(body.get("ids"), list)
                                else 1)
+        elif path == "/api/task/rollback":
+            detail["run_id"] = str(body.get("run_id") or "")[:80]
         self._audit(action, target=self._audit_target(body),
                     result=result, detail=detail,
                     actor=getattr(self, "_audit_actor", None))
@@ -3713,6 +3740,11 @@ class WebHandler(BaseHTTPRequestHandler):
         elif path == "/api/task":
             try:
                 self._json(self.state.get_task(self._query_params()))
+            except (ValueError, OSError) as e:
+                self._json({"ok": False, "message": str(e)}, 400)
+        elif path == "/api/task/transaction":
+            try:
+                self._json(self.state.task_transaction(self._query_params()))
             except (ValueError, OSError) as e:
                 self._json({"ok": False, "message": str(e)}, 400)
         elif path == "/api/task/comments":
@@ -3916,6 +3948,9 @@ class WebHandler(BaseHTTPRequestHandler):
                 self._json(self.state.reorder_tasks(body))
             elif path == "/api/task/stop":
                 self._json(self.state.stop_task(body))
+            elif path == "/api/task/rollback":
+                self._json(self.state.rollback_task_transaction(
+                    body, actor=getattr(self, "_audit_actor", "")))
             elif path == "/api/task/delete-batch":
                 self._json(self.state.delete_tasks_batch(body))
             elif path == "/api/task/clear":

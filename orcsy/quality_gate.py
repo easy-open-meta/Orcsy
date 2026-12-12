@@ -590,14 +590,14 @@ def run_quality_gate(cfg: ProjectQualityConfig | None, *, work_root: Path,
                 "detail": f"离线 CVE 快照不存在：{cfg.cve_snapshot}",
             }
     elif cfg.cve_mode in ("auto", "online"):
-        deps = _collect_dependencies(work_root)
-        if not deps:
+        locked_deps = _collect_dependencies(work_root)
+        if not locked_deps:
             checks["dependency_cve"] = {
                 "status": "not_run",
                 "detail": "未找到锁定版本依赖（需要 == 精确版本）",
             }
         else:
-            cve_findings, err = _online_cve_findings(deps)
+            cve_findings, err = _online_cve_findings(locked_deps)
             if err:
                 checks["dependency_cve"] = {
                     "status": "not_run",

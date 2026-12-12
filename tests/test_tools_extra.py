@@ -380,8 +380,9 @@ def check_terminal_output_guard() -> None:
 
 
 def main() -> int:
-    if hasattr(sys.stdout, "reconfigure"):  # GBK 控制台打不出 ✅ 等字符
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)  # GBK 控制台打不出 ✅ 等字符
+    if callable(_stdout_reconfigure):
+        _stdout_reconfigure(encoding="utf-8", errors="replace")
     check_delete()
     check_move()
     check_multi_edit()

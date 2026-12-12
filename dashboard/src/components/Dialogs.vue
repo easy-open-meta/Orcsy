@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { NButton, NCheckbox, NInput, NInputNumber, NModal, NSelect, NSpin, NSwitch, NTag, useDialog, useMessage } from 'naive-ui'
 import { computed, nextTick, onMounted, reactive, ref, shallowRef, watch } from 'vue'
-import { api, ConflictError, type DirListing, type ModelInfo, type PermissionMode, type RunDetailT, type RunSummaryT, type TaskApprovalT, type TaskDepT, type TeamMemberT } from '../api'
+import { api, ConflictError, type DirListing, type ModelInfo, type PermissionMode, type RunDetailT, type RunSummaryT, type TaskApprovalT, type TaskDepT, type TaskTransactionInfoT, type TeamMemberT } from '../api'
 import { PRI_COLOR } from '../theme'
 import { isMobile, viewportHeight } from '../mobile'
 import { miIcon } from '../mi'
@@ -1140,6 +1140,10 @@ const runDetailLoading = ref(false)
 const runArtifact = ref('')
 const runArtifactName = ref('')
 const runError = ref('')
+// SEC-01：当前展开 run 的事务记录（人工回滚入口）
+const txInfo = ref<TaskTransactionInfoT | null>(null)
+const txLoading = ref(false)
+const txRollbacking = ref(false)
 // 目录迁移期间锁定回放（迁移线程可能正移动当前 run 的目录）
 const runlogBusy = computed(() => store.state?.runlog_migration?.state === 'running')
 
@@ -1161,15 +1165,19 @@ async function toggleRun(r: RunSummaryT): Promise<void> {
   if (runlogBusy.value) return
   if (runOpen.value === r.run_id) {
     runOpen.value = ''; runDetail.value = null; runArtifact.value = ''
+    txInfo.value = null
     return
   }
   runOpen.value = r.run_id
   runArtifact.value = ''; runArtifactName.value = ''
   runDetail.value = null
+  txInfo.value = null
   runError.value = ''
   runDetailLoading.value = true
   try {
     runDetail.value = await api.runDetail(r.project || ui.taskDlg?.project || '', r.run_id)
+    const hasTx = (runDetail.value.artifacts || []).some(a => a.name === 'transaction.json')
+    if (hasTx) await loadTransaction(r.run_id)
   } catch (e: any) {
     runError.value = String(e?.message || e)
   } finally {
@@ -1185,6 +1193,53 @@ async function viewRunArtifact(r: RunSummaryT, name: string): Promise<void> {
   } catch (e: any) {
     runArtifact.value = `读取失败：${e?.message || e}`
   }
+}
+
+async function loadTransaction(runId: string): Promise<void> {
+  const dlg = ui.taskDlg
+  if (!dlg?.id) { txInfo.value = null; return }
+  txLoading.value = true
+  try {
+    txInfo.value = await api.taskTransaction({ project: dlg.project, id: dlg.id, run_id: runId })
+  } catch {
+    txInfo.value = null
+  } finally {
+    txLoading.value = false
+  }
+}
+
+function txIsolationLabel(value?: string): string {
+  if (value === 'runner') return t('Runner 容器')
+  if (value === 'command_prefix') return t('命令前缀沙箱')
+  return t('仅 worktree（无 OS 隔离）')
+}
+
+function rollbackRunTx(r: RunSummaryT): void {
+  const dlg = ui.taskDlg
+  if (!dlg?.id || txRollbacking.value) return
+  const base = String(txInfo.value?.transaction?.base_commit || '').slice(0, 8)
+  window.$dialog?.warning({
+    title: t('回滚任务事务'),
+    content: tFmt('将把任务 worktree 恢复到事务基线 {p0}，并删除未跟踪文件；同时终止该事务记录的进程、释放端口。已合入主工作区的改动不受影响，操作不可撤销。保留 tasks/ 与 AGENT.md。',
+      { p0: base || '-' }),
+    positiveText: t('确认回滚'),
+    negativeText: t('取消'),
+    async onPositiveClick() {
+      if (!dlg?.id) return
+      txRollbacking.value = true
+      try {
+        const res = await api.taskRollback({ project: dlg.project, id: dlg.id, run_id: r.run_id })
+        message(res.message || t('已回滚'), 'success')
+        await loadRuns()
+        await loadTransaction(r.run_id)
+        void import('../store').then(m => m.refresh(true))
+      } catch (e: any) {
+        message(String(e?.message || e), 'error')
+      } finally {
+        txRollbacking.value = false
+      }
+    },
+  })
 }
 
 function runEventLine(e: { type: string; data: Record<string, any> }): string {
@@ -1402,6 +1457,7 @@ watch(() => ui.taskDlg, async (dlg) => {
   // 运行记录：重开对话框时清空，避免看到上一个任务的 run
   runList.value = []; runOpen.value = ''; runDetail.value = null
   runArtifact.value = ''; runArtifactName.value = ''; runError.value = ''
+  txInfo.value = null; txLoading.value = false; txRollbacking.value = false
   // 打开即暂停草稿落盘（watch 填值期间不当作用户输入），填完再恢复
   draftPaused = true
   draftAvailable.value = false
@@ -2509,6 +2565,28 @@ async function newFolder(): Promise<void> {
                        :type="runArtifactName === a.name ? 'primary' : 'default'"
                        @click="viewRunArtifact(r, a.name)">{{ a.name }}</NButton>
             </div>
+            <div v-if="txLoading" class="hint">{{ t('加载事务记录…') }}</div>
+            <div v-else-if="txInfo?.exists && txInfo.run_id === r.run_id" class="tx-row">
+              <div class="tx-head">
+                <i class="ms sm">history</i>
+                <span>{{ t('事务') }} <b>{{ txInfo.status }}</b></span>
+                <span class="hint" style="margin:0">
+                  base {{ (txInfo.transaction?.base_commit || '').slice(0, 8) || '-' }} ·
+                  {{ txIsolationLabel(txInfo.transaction?.isolation) }}
+                  <template v-if="txInfo.transaction?.processes_killed !== undefined">
+                    · {{ t('进程') }} {{ txInfo.transaction?.processes_killed || 0 }}
+                  </template>
+                  <template v-if="txInfo.transaction?.ports_released !== undefined">
+                    · {{ t('端口') }} {{ txInfo.transaction?.ports_released || 0 }}
+                  </template>
+                </span>
+              </div>
+              <div v-if="!txInfo.rollbackable" class="hint">{{ txInfo.reason || t('当前不可回滚') }}</div>
+              <NButton v-else size="tiny" type="warning" :loading="txRollbacking"
+                       :disabled="runlogBusy" @click="rollbackRunTx(r)">
+                {{ t('回滚到此事务基线') }}
+              </NButton>
+            </div>
             <pre v-if="runArtifact" class="run-artifact">{{ runArtifact }}</pre>
             <div v-if="runDetail.event_total > runDetail.events.length" class="hint">
               {{ t('仅显示前') }} {{ runDetail.events.length }} / {{ runDetail.event_total }} {{ t('条事件（可在 meta.json 查看完整计数）') }}
@@ -3032,6 +3110,10 @@ label, .checkline { font-size: 12.5px; color: var(--dim); display: flex; gap: 8p
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .run-detail { padding: 8px 10px; border-top: 1px dashed var(--line); }
 .run-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.tx-row { border: 1px solid color-mix(in srgb, var(--acc, #5b8cff) 28%, transparent);
+  border-radius: 8px; padding: 8px 10px; margin: 6px 0 8px; display: flex;
+  flex-direction: column; gap: 6px; }
+.tx-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--text); }
 .run-artifact { max-height: 240px; overflow: auto; background: rgba(0, 0, 0, 0.22);
   border-radius: 6px; padding: 8px; font: 11.5px/1.5 Consolas, monospace;
   white-space: pre-wrap; word-break: break-all; margin: 0 0 8px; }

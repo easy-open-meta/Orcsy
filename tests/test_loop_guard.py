@@ -447,8 +447,9 @@ def test_click_snapshot_loop_still_stops() -> None:
 
 
 def main() -> int:
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(_stdout_reconfigure):
+        _stdout_reconfigure(encoding="utf-8", errors="replace")
     test_same_result_with_changing_args()
     test_identical_args_hard_stop()
     test_identical_args_and_result_old_bug()

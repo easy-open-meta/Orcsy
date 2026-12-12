@@ -33,7 +33,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ._common import clean_agent_text
+from ._common import clean_agent_text, stderr_tail
 
 
 def _emit(payload: dict) -> None:
@@ -63,6 +63,35 @@ def _read_prompt() -> str:
     return sys.stdin.read()
 
 
+def interpret_result(result: dict, exit_code: int | None) -> tuple[str, str, dict]:
+    """把 Claude Code 的 result 事件映射为 (status, summary, usage)。"""
+    usage_raw = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+    prompt_tokens = (int(usage_raw.get("input_tokens") or 0)
+                     + int(usage_raw.get("cache_read_input_tokens") or 0)
+                     + int(usage_raw.get("cache_creation_input_tokens") or 0))
+    completion_tokens = int(usage_raw.get("output_tokens") or 0)
+
+    subtype = str(result.get("subtype") or "")
+    is_error = bool(result.get("is_error"))
+    if exit_code not in (0, None):
+        status = "error"
+    elif is_error:
+        status = "error"
+    elif subtype == "success":
+        status = "completed"
+    elif subtype == "error_max_turns":
+        status = "blocked"
+    else:
+        status = "error"
+    summary = clean_agent_text(str(result.get("result") or subtype or "Claude Code 无结果摘要"))
+    if status != "completed" and subtype:
+        summary = f"{summary}（subtype={subtype}）"
+    return status, summary[:4000], {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Claude Code → Orcsy harness adapter")
     parser.add_argument("--claude", required=True,
@@ -72,6 +101,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="Claude Code 权限模式（默认 acceptEdits）")
     parser.add_argument("--allowed-tools", action="append", default=[],
                         help="可选：放行的工具规则（可重复，如 Bash(python:*)）")
+    parser.add_argument("--claude-home", default="",
+                        help="可选：覆盖子进程 CLAUDE_CONFIG_DIR（隔离凭据目录）")
     parser.add_argument("--claude-arg", action="append", default=[],
                         help="可选：追加给 claude 的参数（可重复；值以 -- 开头时用 --claude-arg=值）")
     args = parser.parse_args(argv)
@@ -92,10 +123,13 @@ def main(argv: list[str] | None = None) -> int:
     cmd.extend(args.claude_arg)
 
     try:
+        env = dict(os.environ)
+        if args.claude_home:
+            env["CLAUDE_CONFIG_DIR"] = args.claude_home
         proc = subprocess.run(
             cmd, input=prompt, text=True, encoding="utf-8", errors="replace",
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            cwd=os.getcwd(), check=False,
+            cwd=os.getcwd(), env=env, check=False,
         )
     except OSError as e:
         return _fail(f"启动 Claude Code 失败：{e}")
@@ -122,37 +156,17 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(data, dict) and data.get("type") == "result":
             result = data
     if result is None:
+        tail = stderr_tail(proc.stderr or "")
         return _fail("Claude Code 未返回 result 事件"
-                     + (f"（退出码 {proc.returncode}）" if proc.returncode else ""))
+                     + (f"（退出码 {proc.returncode}）" if proc.returncode else "")
+                     + (f"：{tail}" if tail else ""))
 
-    usage_raw = result.get("usage") if isinstance(result.get("usage"), dict) else {}
-    prompt_tokens = (int(usage_raw.get("input_tokens") or 0)
-                     + int(usage_raw.get("cache_read_input_tokens") or 0)
-                     + int(usage_raw.get("cache_creation_input_tokens") or 0))
-    completion_tokens = int(usage_raw.get("output_tokens") or 0)
-
-    subtype = str(result.get("subtype") or "")
-    is_error = bool(result.get("is_error"))
-    if proc.returncode not in (0, None):
-        status = "error"
-    elif is_error:
-        status = "error"
-    elif subtype == "success":
-        status = "completed"
-    elif subtype == "error_max_turns":
-        status = "blocked"
-    else:
-        status = "error"
-    summary = clean_agent_text(str(result.get("result") or subtype or "Claude Code 无结果摘要"))
-    if status != "completed" and subtype:
-        summary = f"{summary}（subtype={subtype}）"
-
+    status, summary, usage = interpret_result(result, proc.returncode)
     _emit({
         "type": "result",
         "status": status,
-        "summary": summary[:4000],
-        "usage": {"prompt_tokens": prompt_tokens,
-                  "completion_tokens": completion_tokens},
+        "summary": summary,
+        "usage": usage,
     })
     return 0
 

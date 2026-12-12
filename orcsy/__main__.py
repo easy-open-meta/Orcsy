@@ -495,7 +495,8 @@ projects: []
 #    #   chain_within_cycle: true      #   同周期内依赖解锁后是否链式推进下游任务（默认开）
 #    #   max_qa_rounds: 3              #   QA 发现 Bug 后的最大回归测试轮数（-1 = 不设上限）
 #    #   fallback_role: backend        #   无 PM 时的未指派任务兜底认领角色
-#    #   members:                      #   小组成员列表：
+#    #   members:                      #   小组成员列表（成员可用 runner: builtin|external
+#    #                                 #   覆盖项目执行器；external 须同时配置 harness 并引用顶层 harnesses）
 #    #     - id: pm
 #    #       profile: pm_default       #   引用全局预设
 #    #     - id: backend

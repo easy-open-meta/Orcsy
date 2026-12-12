@@ -194,8 +194,9 @@ def check_strip_notices() -> None:
 
 
 def main() -> int:
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(_stdout_reconfigure):
+        _stdout_reconfigure(encoding="utf-8", errors="replace")
     check_scanner()
     check_taint_and_dispatch()
     check_soft_hits_do_not_lock()

@@ -4,13 +4,21 @@
 **1.0.0 起承诺向后兼容契约**：破坏配置/数据的变更必须升 major。条目按用户可感知
 的维度归类（新增/修复/变更），工程细节见 `docs/` 设计文档与各版本路线图。
 
-## [Unreleased]
+## [0.39.0] — 2026-12-12
+
+### 新增
+- **任务事务的进程/端口清理与人工回滚（SEC-01 收尾）**：事务启用时记录任务启动的 `run_command` 进程组、`dev_server_*` 服务、浏览器、外部 Harness 与 Runner 内命令；任务成功收口或自动回滚时终止这些进程并校验端口释放（POSIX 进程组 `killpg`，Windows `taskkill /T`，后者 best effort）。`transaction.json` 新增 work_root/branch/isolation/run_id/进程/端口/计数等字段，并在任务开始时写 `running` 初稿，进程崩溃后仍可定位。看板任务弹窗的「运行记录」新增事务状态、基线、隔离级别与「回滚到此事务基线」按钮；新增 `GET /api/task/transaction` 预览与 `POST /api/task/rollback`（仅看板登录会话，API Key 拒绝；执行中/已回滚/worktree 已清理时明确拒绝），人工回滚写审计与 `transaction_manual_rollback` 事件。修复回滚失败仍删除 worktree/分支的 bug，并新增 `transaction_skipped` 跳过原因留痕。强隔离仍复用 Runner 容器 / `command_prefix`，本轮不新增每任务容器/命名空间。
 
 ### 变更
+- **Harness M3 收尾（Linux 真机 + 异常路径）**：Ubuntu 24.04.5 上 Claude Code 2.1.220 与 Codex CLI 0.166.0 通过完整 `TaskExecutor` 任务（真实改码 + 单测，146.7s / 25.4s），由 Orcsy 重算 diff 后合入。系统验收四类边界：停止 8s 内 `cancelled` 且无残留进程；异常退出 0.8~7.3s `error`（Claude 换不存在模型、Codex 用非法参数）；未登录 2.7s / 14.2s `error`；断网由 Harness 150s 超时终止、无假完成。Claude adapter 新增 `--claude-home`（与 Codex `--codex-home` 对称，隔离凭据目录）；两个 adapter 在 CLI 无结构化结果时把 stderr 关键错误行回填摘要，未登录/网络/参数原因可直接显示。新增 `tests/test_harness_adapters.py`、`tools/harness/m3_acceptance.py`（`--cli` / `--only` 可复跑），`tests/test_harness.py` 增加敏感环境变量不继承与停止后孙进程回收断言。
 - **成员级外部 Harness 选择（Harness M2 收口）**：项目小组成员可在看板「项目小组」名册中单独选择编码执行器与已注册 Harness（留空继承项目，显式空串清除覆盖）；`/api/state` 回显成员级配置与最终生效执行器，保存项目时未携带这些键的旧调用方保持原值。项目不是 Git 仓库、含嵌套仓库（gitlink）、未启用每任务 worktree 隔离、未注册 Harness 或角色不产出代码时，看板禁用 external 并显示原因；后端预检仍 fail closed。
 - **Harness 注册表可视化编辑**：设置页「外部 Harness 注册表」新增可视化表单（名称、可执行文件绝对路径、每行一个 argv、输入/输出方式、超时、模型身份、用量上报），支持添加/删除与前置校验；保留「JSON 编辑」高级模式，两者可互相切换，保存后立即生效。「检测本机 CLI」可自动探测 Claude Code / Codex（npm 包装/原生 exe、版本、默认模型）并填入模块化 adapter 预设；检测到多个 CLI 时弹出多选（默认全选）。每条 Harness 默认折叠，点击标题展开编辑（手动新增时自动展开），避免多行表单拉高页面。
-- **Harness M3 首验（Claude Code / Windows）**：新增 `tools/harness/claude_code_adapter.py` 协议桥（实现位于 `orcsy/harness_adapters/claude_code.py`），把 Claude Code `-p --output-format json` 映射为 Orcsy 终结事件（含 usage），并支持 `--allowed-tools` 放行命令执行。Windows 真机完成真实工作树任务（除零修复 + 单测），Claude 自行执行 `python -m unittest -q` 并回报 3 项通过；Orcsy 重算 diff 并安全合入。安装版通过 `orcsy-web.exe harness-adapter claude-code` 内部子命令运行协议桥（不依赖外部 Python），并修复 frozen 子进程 stdout 代码页导致的中文摘要乱码。产品化具名 adapter 与 Linux 验收仍待排期。
+- **Harness M3 首验（Claude Code / Windows）**：新增 `tools/harness/claude_code_adapter.py` 协议桥（实现位于 `orcsy/harness_adapters/claude_code.py`），把 Claude Code `-p --output-format json` 映射为 Orcsy 终结事件（含 usage），并支持 `--allowed-tools` 放行命令执行。Windows 真机完成真实工作树任务（除零修复 + 单测），Claude 自行执行 `python -m unittest -q` 并回报 3 项通过；Orcsy 重算 diff 并安全合入。安装版通过 `orcsy-web.exe harness-adapter claude-code` 内部子命令运行协议桥（不依赖外部 Python），并修复 frozen 子进程 stdout 代码页导致的中文摘要乱码。Linux 验收已于 2026-12-12 完成（见上条）。
 - **Codex CLI 具名 adapter（M3）**：新增 `orcsy/harness_adapters/codex.py`，把 `codex exec --json` 的 thread/turn/item 事件映射为 Orcsy 终结事件（含 usage），默认 `--approve-for-me`（workspace-write + 自动审批，Windows 可用）；检测本机 CLI 现在同时识别 Codex。Windows 真机完成真实工作树任务（除零修复 + 单测，Codex 自行执行 `python -m unittest -q` 3 项通过），源码编排 115.2s、安装版 176.5s；安装版通过 `orcsy-web.exe harness-adapter codex` 运行。
+
+### 修复
+- **Python 严格语法门禁**：`pyrightconfig.json` 覆盖 `orcsy/`、`tests/`、`tools/`，把「可能未绑定变量 / 未定义变量 / self·cls 参数」提升为 error；修复 40 处 `sys.stdout.reconfigure` 的 `TextIO` 类型访问、`resp`/`persisted`/`gl` 等 27 处可能未绑定，以及 `AppConfig` 未导入、`_Ctx` 内部方法签名等问题。`npx pyright@1.1.390` 现为 0 errors；`.vscode/settings.json` 同步启用相同诊断，`CONTRIBUTING.md` 增加检查命令。
+- **示例配置与内置模板不同步**：`config.example.yaml` 的成员级执行器说明已更新，但 `orcsy init` 内置的 `CONFIG_EXAMPLE` 仍是旧注释，导致 `test_config_example` 回归失败；两处已同步。
 
 ## [0.38.0] — 2026-12-10
 

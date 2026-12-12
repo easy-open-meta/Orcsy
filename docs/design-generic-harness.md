@@ -1,10 +1,11 @@
 # 通用 Harness 编码执行器接入方案（评估稿）
 
-> 状态：**M0–M2 已实现；M3 Claude Code + Codex 首验 Windows 通过，Linux 待验**（2026-12-11）：
+> 状态：**M0–M3 已实现；Windows + Linux 双端真实 CLI 验收通过**（2026-12-12）：
 > `orcsy/harness.py` 契约与假 CLI 测试；`TaskExecutor` 已可按项目/成员配置走 external；
 > `claims` 指纹含 Harness 摘要；顶层 `harnesses` 注册表、项目设置「编码执行器」与
-> 成员级看板选择已接线；M3 用 `orcsy/harness_adapters/` 的协议桥在 Windows 完成
-> Claude Code 与 Codex CLI 的真实工作树任务（见 §8）｜2026-11-22
+> 成员级看板选择已接线；M3 用 `orcsy/harness_adapters/` 的协议桥在 Windows 与
+> Ubuntu 24.04 完成 Claude Code 与 Codex CLI 的真实工作树任务，并系统验收停止、
+> 异常退出、未登录与断网场景（见 §8）｜2026-11-22
 > 目标：Orcsy 负责任务调度、隔离、验收和落地；外部 Harness 负责探索、编码和测试。
 > 关联：[`plan-v1-trusted-pipeline.md` §4.10](plan-v1-trusted-pipeline.md)、[`design-project-team.md`](design-project-team.md)、[`design-review-agent.md`](design-review-agent.md)。
 
@@ -97,7 +98,7 @@ projects:
 | M0 契约与安全基线 ✅ 已实现 | 定稿 schema、能力矩阵、JSONL 结果协议、运行前检查；假 CLI fixture | 明确预算/隔离/审查无法保障时拒绝运行；不破坏旧配置。**已实现**：`HarnessSpec` / `HarnessResult` / `validate_harness_spec` / `preflight_harness` / `run_harness`；绝对路径、`shell=False`、最小环境、JSONL 单终结事件、超时/停止杀进程树、单行/总量/事件上限、诊断脱敏；`tests/test_harness.py` 全部通过 |
 | M1 后端旁路 ✅ 已实现 | `orcsy/harness.py` 负责进程与事件；`executor.py` 只选择编码策略；`agent.py` 传生效 runner；`claims.py` 指纹增量 | **已实现**：项目/成员 `runner`+`harness` 解析，只读角色强制 builtin；`TaskExecutor` external 分支做预检→启动→事件收敛→映射 AgentResponse；改动的真值仍由 Orcsy 重新计算；指纹含 `external:<name>:<spec sha256>`，builtin 指纹保持不变。假 CLI 端到端（写文件→提交/落地→完成证据）见 `tests/test_harness_executor.py`；无改动/协议错误/超时/停止/非零退出在 M0 测试覆盖。重启恢复与真实 CLI 未验收 |
 | M2 配置与产品入口 ✅ 已实现 | 配置加载/保存、Web 状态/保存、看板选择与预检、双语使用说明 | **已实现**：`harnesses` 顶层注册表 + 项目/成员 runner/harness 的加载、校验、保存与 `/api/state` 回显；项目设置可选择 builtin/external 与已注册 Harness；旧配置默认 builtin 不变；中英文使用说明已补；Harness 注册表可在设置页直接编辑 JSON。**2026-12-10 收口**：项目小组成员可单独覆盖 runner/harness（留空继承项目，显式空串清除），生效摘要回显最终执行器；项目非 Git 仓库、含嵌套仓库（gitlink）、未启用每任务 worktree、未注册 Harness 或成员角色不产出代码时，看板禁用 external 并显示原因；保存时未携带成员执行器键的旧调用方保持原值；注册表支持可视化添加/编辑（名称/绝对路径/argv/输入输出/超时/模型身份/用量上报），JSON 编辑保留为高级模式；支持「检测本机 CLI」一键探测 Claude Code / Codex（npm shim → 原生 exe、版本、默认模型）并填入模块化 adapter 预设（Claude 含 `Bash(python:*)` 放行），确认后保存；检测到多个 CLI 时弹窗多选（默认全选） |
-| M3 真实 CLI 验证 🚧 Windows 首验通过 | 按 §7 顺序接入 Claude Code、Codex 两个具名 adapter，分别做版本能力探测 | **2026-12-11 Windows 首验**：Claude Code 2.1.341 与 Codex CLI 0.166.0 经 `orcsy/harness_adapters/` 协议桥，在任务 worktree 内完成真实编码（除零修复 + 单测），Orcsy 重算 diff 后安全合入；Claude 24.9s、Codex 115.2s（源码）/176.5s（安装版），均自行执行单测并通过（见 §8）。**剩余**：Linux 真机、停止/异常退出/凭据网络提示的系统化验收 |
+| M3 真实 CLI 验证 ✅ Windows + Linux 通过 | 按 §7 顺序接入 Claude Code、Codex 两个具名 adapter，分别做版本能力探测 | **2026-12-11 Windows 首验**：Claude Code 2.1.341 与 Codex CLI 0.166.0 经 `orcsy/harness_adapters/` 协议桥，在任务 worktree 内完成真实编码（除零修复 + 单测），Orcsy 重算 diff 后安全合入；Claude 24.9s、Codex 115.2s（源码）/176.5s（安装版），均自行执行单测并通过（见 §8）。**2026-12-12 Linux 收尾**：Ubuntu 24.04.5 上 Claude Code 2.1.220 与 Codex 0.166.0 通过完整 `TaskExecutor` 任务（25.4s / 146.7s），并系统验收停止（8s 内 cancelled、无残留进程）、异常退出（0.8~7.3s error）、未登录（2.7s / 14.2s error）与断网（150s 超时兜底、无假完成）；`tests/test_harness_adapters.py` 覆盖事件映射与失败原因回填，`tools/harness/m3_acceptance.py` 可复跑五场景 |
 
 测试建议新增 `tests/test_harness.py`（fixture CLI、进程树、协议、输出上限、预算闸、密钥脱敏）；扩展 `tests/test_team_config.py`、`tests/test_team_web_api.py`、`tests/test_task_dependencies.py`、`tests/test_task_stop.py`、`tests/test_review_config.py`、`tests/test_config_roundtrip.py`。验证 `python tests/run_all.py`、看板构建，并人工走单兵与小组并行 worktree、审查通过/拒绝、手动 requeue、服务重启四条链路。
 
@@ -165,4 +166,42 @@ projects:
 - 已知限制：默认 `acceptEdits` 不放行 Bash；需要 CLI 自行跑测试/命令时，用 adapter 的
   `--allowed-tools`（可重复，本次用 `Bash(python:*)`）或显式
   `--permission-mode bypassPermissions`（高风险，仅限可信本机 CLI）。协议桥是 M3
-  验证件，不是最终产品 adapter；Linux 真机与 Codex 尚未验收。
+  验证件，不是最终产品 adapter。
+
+### M3 收尾验收：Linux + 停止/异常/凭据/网络（2026-12-12）
+
+- **环境**：Ubuntu 24.04.5 LTS x86_64（远程服务器，内核级 Linux 真机，非 WSL/容器）；
+  Python 3.12.3；Claude Code 2.1.220（`/usr/lib/node_modules/.../bin/claude.exe`，
+  Linux ELF 单文件）；Codex CLI 0.166.0（npm 局部安装的
+  `x86_64-unknown-linux-musl` 原生二进制）。两个 CLI 的模型流量经临时 SSH 反向隧道
+  指向开发机本机网关（Claude 用 Anthropic 协议，Codex 用 Responses 协议），凭据只存在
+  该次验收的临时配置目录，未写入 Orcsy `config.yaml`，验收后删除。
+- **成功任务（完整 TaskExecutor 链路）**：临时 Git 项目（`divide` 除零修复 + 单测），
+  项目 `runner=external`；真实 CLI 在任务 worktree 内改代码并自行跑
+  `python -m unittest`，Orcsy 重算 diff、安全扫描通过后合入工作区：
+  - Claude Code：`done`，86.0s / 146.7s（两次），`test_exit=0`；
+  - Codex：`done`，25.4s / 27.2s（两次），`test_exit=0`。
+- **停止**：长任务运行 8s 后触发 `stop_event`；两者均 `cancelled`，扫描 `/proc`
+  argv[0] 无 CLI 残留进程；`run_harness` 的进程组/进程树终止在 Linux 生效。
+- **异常退出**：
+  - Claude Code 指定不存在模型 → 7.3s `error`，摘要为 CLI 原始提示（建议换模型）；
+  - Codex 对未知模型会静默回退到配置模型并正常完成（**不是**异常用例），改用非法
+    参数 `--definitely-not-a-flag` → 0.8s `error`，摘要取 stderr 首个错误行
+    `error: unexpected argument ...`，而不是 usage/help 尾行。
+- **凭据缺失**：空配置目录。
+  - Claude Code → 2.7s `error`：`Not logged in · Please run /login`；
+  - Codex → 14.2s `error`：走默认 OpenAI 端点返回
+    `403 Country, region, or territory not supported`（服务器所在网络出口所致）。
+- **断网**：配置改成不可达端点 `127.0.0.1:1`。两者都不会假完成；CLI 自身重试时间
+  较长，最终由 Harness `timeout_seconds` 在 150s 终止进程树并返回 `timeout`
+  （Claude 的 `API_TIMEOUT_MS` 为 3,000,000ms，属于厂商行为）。产品侧应把
+  `timeout_seconds` 配成可接受上限，不能依赖 CLI 快速失败。
+- **回归覆盖**：`tests/test_harness_adapters.py` 新增事件映射、stderr 错误行提取与
+  fake CLI 端到端（`--claude-home` / `--codex-home`）；`tests/test_harness.py` 新增
+  敏感环境变量不继承与停止后孙进程回收；`tools/harness/m3_acceptance.py` 支持
+  `--cli claude|codex`、`--only` 单场景复跑，输出 JSON 报告。
+- **产品化改动**：Claude adapter 新增 `--claude-home`（与 Codex `--codex-home` 对称，
+  隔离凭据目录）；两个 adapter 在 CLI 无结构化结果时把 stderr 关键错误行回填到
+  `summary`，让看板/任务备注能直接看到「未登录/网络不可达/参数错误」原因。
+- **未纳入**：Gemini/OpenCode adapter、远程 Harness、OS 级强隔离仍为后续轨道；
+  本记录不表示这些能力已交付。

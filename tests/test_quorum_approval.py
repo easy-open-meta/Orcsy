@@ -291,6 +291,7 @@ def check_callback_provider_scoping() -> None:
         p_gh = next(x for x in mgr.pending() if x["task_id"] == "t-gh")
         # provider.create 在 request() 内异步写回 external_id，等两家都就绪
         deadline = time.time() + 5
+        gl = gh = None
         while time.time() < deadline:
             gl = mgr.get(p_gl["id"])
             gh = mgr.get(p_gh["id"])

@@ -32,7 +32,8 @@ class DebugSession:
                  effective_hosts: list[str] | None = None,
                  extra_env: dict[str, str] | None = None,
                  stop_event: object | None = None,
-                 artifacts_dir: Path | None = None) -> None:
+                 artifacts_dir: Path | None = None,
+                 transaction: object | None = None) -> None:
         self.root = root.resolve()
         self.allowed_commands = allowed_commands
         self.cfg = local_debug or LocalDebugConfig()
@@ -40,6 +41,7 @@ class DebugSession:
         self.extra_env = extra_env
         self.stop_event = stop_event
         self.artifacts_dir = artifacts_dir
+        self.transaction = transaction
 
         # 后台服务管理器
         self.services = DevServerManager(
@@ -47,6 +49,7 @@ class DebugSession:
             allowed_commands=self.allowed_commands,
             max_services=self.cfg.max_services,
             extra_env=self.extra_env,
+            transaction=transaction,
         )
 
         # 会话级 HTTP 客户端（携带 cookie jar，禁用自动跟随以保证逐跳白名单核验）
@@ -95,6 +98,15 @@ class DebugSession:
             self._browser_port = port
             self._browser_ws_url = ws_debugger_url
             self._browser_profile_dir = profile_dir
+            if self.transaction is not None:
+                try:
+                    import os
+
+                    pgid = os.getpgid(proc.pid) if os.name == "posix" else proc.pid
+                    self.transaction.note_process(proc.pid, pgid=pgid, kind="browser")
+                    self.transaction.note_ports([port])
+                except Exception:  # noqa: BLE001 — 事务台账旁路
+                    log.debug("登记浏览器进程失败（忽略）", exc_info=True)
 
             # 查询 Page 类型的 Target
             page_ws_url = None

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -15,8 +16,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-if hasattr(sys.stdout, "reconfigure"):  # GBK 控制台打不出 ✅ 等字符
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+_stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)  # GBK 控制台打不出 ✅ 等字符
+if callable(_stdout_reconfigure):
+    _stdout_reconfigure(encoding="utf-8", errors="replace")
 
 from orcsy.config import load_config, resolve_project_team_members, save_config
 from orcsy.harness import (
@@ -67,6 +69,17 @@ elif mode == "huge":
 elif mode == "prompt_file":
     emit({"type": "result", "status": "completed",
           "summary": "prompt:" + str(len(prompt))})
+elif mode == "env":
+    names = [k for k in ("ORCSY_M3_SECRET_KEY", "OPENAI_API_KEY",
+                          "CLAUDE_CONFIG_DIR") if k in os.environ]
+    emit({"type": "result", "status": "completed",
+          "summary": "env:" + ",".join(names)})
+elif mode == "tree":
+    import subprocess
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    open("grandchild.pid", "w", encoding="utf-8").write(str(child.pid))
+    emit({"type": "progress", "message": "spawned"})
+    time.sleep(30)
 '''
 
 
@@ -255,12 +268,76 @@ def check_secret_redaction_and_prompt_file() -> None:
     print("⑤ 凭据脱敏 + prompt_file 输入 ✅")
 
 
+def _pid_alive(pid: int) -> bool:
+    if os.name == "nt":
+        out = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", check=False).stdout
+        return str(pid) in out
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def check_env_strip_and_process_tree() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        work, script = _setup(tmp)
+        names = ("ORCSY_M3_SECRET_KEY", "OPENAI_API_KEY", "CLAUDE_CONFIG_DIR")
+        saved = {name: os.environ.get(name) for name in names}
+        os.environ["ORCSY_M3_SECRET_KEY"] = "should-not-leak"
+        os.environ["OPENAI_API_KEY"] = "sk-should-not-leak"
+        os.environ["CLAUDE_CONFIG_DIR"] = str(tmp / "cfg")
+        try:
+            plain = run_harness(_spec(script, "env"), work_root=work, prompt="x")
+            assert plain.summary == "env:", plain.summary
+            allowed = run_harness(_spec(script, "env"), work_root=work, prompt="x",
+                                  extra_env_allow=["CLAUDE_CONFIG_DIR"])
+            assert allowed.summary == "env:CLAUDE_CONFIG_DIR", allowed.summary
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+        stop = threading.Event()
+        box: dict = {}
+
+        def _run() -> None:
+            box["result"] = run_harness(_spec(script, "tree"), work_root=work,
+                                        prompt="x", stop_event=stop)
+
+        thread = threading.Thread(target=_run, daemon=True)
+        thread.start()
+        pid_file = work / "grandchild.pid"
+        deadline = time.monotonic() + 10
+        while not pid_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert pid_file.exists(), "假 CLI 未启动孙进程"
+        grandchild = int(pid_file.read_text(encoding="utf-8"))
+        stop.set()
+        thread.join(timeout=20)
+        assert box.get("result") and box["result"].status == "cancelled"
+        deadline = time.monotonic() + 10
+        while _pid_alive(grandchild) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert not _pid_alive(grandchild), f"停止后孙进程仍存活：{grandchild}"
+    print("⑥ 敏感环境变量不继承 + 停止终止整个进程树 ✅")
+
+
 def main() -> int:
     check_validation()
     check_config_wiring()
     check_success_and_protocol()
     check_stop_and_timeout()
     check_secret_redaction_and_prompt_file()
+    check_env_strip_and_process_tree()
     print("\n通用 Harness M0 契约自检全部通过 ✅")
     return 0
 

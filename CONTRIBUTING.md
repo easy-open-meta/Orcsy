@@ -24,6 +24,10 @@ uv run python tests/run_all.py --unit-only
 
 # Full suite (slower; some e2e tests need a browser/desktop)
 uv run python tests/run_all.py
+
+# Strict syntax gate: unbound/undefined variables and bad self/cls parameters
+# (uses pyrightconfig.json; type-inference noise is disabled intentionally)
+npx --yes pyright@1.1.390
 ```
 
 The demo script creates a tiny project and a matching config without touching your real data:

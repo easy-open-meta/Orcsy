@@ -1,6 +1,12 @@
 {
   "python.defaultInterpreterPath": "${workspaceFolder}/.venv/Scripts/python.exe",
   "python.terminal.activateEnvironment": true,
+  "python.analysis.typeCheckingMode": "basic",
+  "python.analysis.diagnosticSeverityOverrides": {
+    "reportPossiblyUnboundVariable": "error",
+    "reportUndefinedVariable": "error",
+    "reportSelfClsParameterName": "error"
+  },
   "typescript.tsdk": "dashboard/node_modules/typescript/lib",
   "typescript.enablePromptUseWorkspaceTsdk": true
 }

@@ -46,6 +46,8 @@
 | `/api/task/delete` / `/api/task/clear` | POST | 删除 / 清空任务（连同其评论） |
 | `/api/task/reorder` | POST | 任务排序 |
 | `/api/task/stop` | POST | 强制停止执行中的任务 |
+| `/api/task/transaction` | GET | 任务最近一次（或 `run_id` 指定）事务摘要：状态/base_commit/isolation/worktree_exists/rollbackable/进程端口计数 |
+| `/api/task/rollback` | POST | 人工回滚任务事务 `{project, id, run_id?}`：恢复 worktree 到事务基线并清理进程/端口；仅看板登录会话，API Key 拒绝；执行中/已回滚/worktree 不存在时 400 |
 | `/api/project` | POST | 新建/编辑项目（含小组、专属模型/审查覆盖、合入前 CI 门禁 `ci` 与确定性质量门 `quality_gate`；`original_name` 供改名） |
 | `/api/project/delete` / `/api/project/discard` / `/api/project/resume` | POST | 移除 / 丢弃 / 熔断恢复 |
 | `/api/project/commit` | POST | 人工把关提交：`{project, message, push?}` |

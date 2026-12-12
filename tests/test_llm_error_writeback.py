@@ -67,7 +67,10 @@ def check_timeout_message() -> None:
     from orcsy.llm import LLMClient
 
     cfg = LLMConfig(api_key="k", base_url="http://localhost:9", model="m",
-                    timeout_seconds=300)
+                    timeout_seconds=300,
+                    # 本用例只验证错误文案，不验证重试；默认 5 次指数退避
+                    # 会累计超过批测 120s 上限。
+                    retry_count=0)
     client = LLMClient(cfg)
     orig = httpx.post
 

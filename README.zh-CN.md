@@ -8,7 +8,7 @@
 
 Orcsy 是一个自托管的 Agent 任务编排系统：把 Markdown 任务，或 GitHub / Gitee / GitLab / Gitea 的 open Issue，变成独立 git worktree 里的真实代码；经过独立审查与真实测试后，最终提交由你人工确认。
 
-![version](https://img.shields.io/badge/version-0.38.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
+![version](https://img.shields.io/badge/version-0.39.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
 
 [下载](https://github.com/easy-open-meta/Orcsy/releases/latest) · [用户指南](docs/用户指南.md) · [Docker Compose](docker-compose.yml)
 
@@ -115,8 +115,8 @@ sudo bash deploy/linux/install.sh
 ## ✨ 特性
 
 - **多模型 Agent 项目小组** —— PM / 后端 / 前端 / QA 自由编排：PM 只读摸底并拆解 DAG 子任务或直接转派；开发在任务隔离 worktree 中编码，上游接口契约自动注入；QA 拉起本地服务与浏览器端到端联调、提 Bug 并自动回归——单个需求一个周期闭环。
-- **可信无人值守流水线** —— 独立审查模型做合并前把关（不通过自动返工）、幂等派发 + TTL 租约与 stale-lease 校验、崩溃后续跑不重复提交、人工把关提交页、高风险合入前风险审批（单人或 GitLab/GitHub/飞书/钉钉多人会签，看板可视化配置 Provider 并提供权限提示）、token/成本硬闸、熔断停机与写操作审计；合入前 CI 步骤与确定性质量门（幻觉依赖 / 未处理异步 / 明文密钥泄露）在 AI 审查前拦截坏改动，审查发现会核对真实文件与行号，每轮运行留下完成证据，任务级事务可在取消/异常时回滚 worktree 文件。
-- **🧭 自适应执行** —— 计划快照 + 动态重规划：假设失效、同类型连续失败或耗时超预估时暂停下游而不是级联失败；外部编码 CLI 通过 Harness 注册表接入，按 JSONL 终结事件回报。
+- **可信无人值守流水线** —— 独立审查模型做合并前把关（不通过自动返工）、幂等派发 + TTL 租约与 stale-lease 校验、崩溃后续跑不重复提交、人工把关提交页、高风险合入前风险审批（单人或 GitLab/GitHub/飞书/钉钉多人会签，看板可视化配置 Provider 并提供权限提示）、token/成本硬闸、熔断停机与写操作审计；合入前 CI 步骤与确定性质量门（幻觉依赖 / 未处理异步 / 明文密钥泄露）在 AI 审查前拦截坏改动，审查发现会核对真实文件与行号，每轮运行留下完成证据，任务级事务可在取消/异常时回滚 worktree 文件并清理本次任务启动的进程/端口，看板运行记录支持一键人工回滚。
+- **🧭 自适应执行** —— 计划快照 + 动态重规划：假设失效、同类型连续失败或耗时超预估时暂停下游而不是级联失败；外部编码 CLI 通过 Harness 注册表接入，按 JSONL 终结事件回报，Claude Code / Codex 已提供具名适配并在 Windows + Linux 真机验收。
 - **🧠 项目记忆与上下文** —— `ARCHITECTURE.md` 架构黑板报 + `PROJECT_NOTES.md` 经验记忆（每任务注入，满额归档到 `LONG_TERM_MEMORY.md`）、批次共享剪贴板传递临时端口/凭证、摘要式上下文裁剪让早期事实不丢、只读 `delegate_explore` 并发子代理、代码图谱（`code_map`）与提示词缓存记账，让大仓库和重复运行更省上下文/成本。
 - **任意大模型，Markdown 与 Issues 皆任务** —— OpenAI 兼容与 Anthropic 协议均原生 function calling（DeepSeek / GLM / Kimi / 通义 / Ollama / vLLM…）；每任务一个 `.md`、每项目一份 `AGENT.md`，支持项目级专属模型；也可绑定远程仓库把 open Issue 单向导入任务队列（标签映射优先级、定时拉取、含归档去重）。
 - **🛠️ 工具沙箱与三级审批** —— 文件工具禁锢在项目内、90+ 命令白名单（9 大生态）、三档权限 + 看板审批队列，缺工具链时按内置技能静默安装（国内自动切镜像直下）；操作级六档风险（只读/测试/本地写入/提交/合并/部署 → 允许/询问/拒绝，deny 优先）、`run_command` 环境净化与可选 bwrap/firejail 前缀；跨平台命令引导会注入当前系统 / shell / 路径分隔符，强制 argv 语义、拦截 shell 运算符，并在失败时提示用 `where`/`which` 确认而不是盲试多个 shell。
@@ -399,8 +399,8 @@ orcsy web --host 0.0.0.0       # 允许局域网访问（注意设置登录密�
 | `exec_sandbox` | `run_command` 环境净化（KEY/TOKEN/SECRET/PASSWORD 等敏感变量）+ 保留白名单 + 可选命令前缀（bwrap/firejail）；默认关闭 |
 | `code_graph` | 代码图谱索引（文件/符号/导入，Python + JS/TS），限制文件数与单文件大小；默认关闭 |
 | `replan` | 动态重规划：计划快照、计划失效/连续同类型失败/耗时超预估三类触发、`max_replans` 与 `time_multiplier`；默认关闭 |
-| `transactional_sandbox` | 任务级事务：取消/执行异常/安全违规时回滚 worktree 文件；默认关闭 |
-| `harnesses` | 外部编码执行器注册表：绝对路径可执行文件、参数、stdin/prompt_file、JSONL 终结事件；审查/预算预检需要 `model_identity` / `reports_usage` |
+| `transactional_sandbox` | 任务级事务：取消/执行异常/安全违规时回滚 worktree 文件，并清理任务启动的进程/端口（POSIX 进程组 / Windows 进程树）；默认关闭；看板运行记录支持人工回滚 |
+| `harnesses` | 外部编码执行器注册表：绝对路径可执行文件、参数、stdin/prompt_file、JSONL 终结事件；审查/预算预检需要 `model_identity` / `reports_usage`；内置 Claude Code / Codex 具名适配预设 |
 | `projects[].ci` / `quality_gate` | 合入前 CI 步骤（argv/超时/是否必需）与确定性质量门（幻觉依赖/未处理异步/密钥泄露；`fail_on`、`exclude`） |
 | `projects[].runner` / `harness` | 编码执行器 `builtin` 或 `external` + 已注册 Harness 名称；external 仅用于 Git worktree 代码任务 |
 | `masking.*` | 数据脱敏：`enabled`（默认开）/ `enhanced_rules` 键值对增强规则（默认关）/ `custom_patterns` 自定义正则，详见「看板登录鉴权」章节的数据脱敏小节 |

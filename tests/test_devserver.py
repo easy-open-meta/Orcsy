@@ -24,6 +24,34 @@ def test_free_port() -> None:
     print("find_free_port 正常分配端口 ✅")
 
 
+def test_devserver_transaction_notes() -> None:
+    """SEC-01：dev_server 启动/端口必须登记进任务事务台账。"""
+    class _Tx:
+        def __init__(self) -> None:
+            self.pids: list[int] = []
+            self.ports: list[int] = []
+
+        def note_process(self, pid, **_kw) -> None:
+            self.pids.append(int(pid))
+
+        def note_ports(self, ports) -> None:
+            self.ports.extend(int(p) for p in ports)
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="orcsy-test-devserver-tx-")).resolve()
+    tx = _Tx()
+    mgr = DevServerManager(root=tmp_dir, allowed_commands=["python*"],
+                           transaction=tx)
+    try:
+        res = mgr.start("web", [sys.executable, "-m", "http.server", "{PORT}"])
+        assert res["pid"] in tx.pids, (res, tx.pids)
+        assert res["port"] in tx.ports, (res, tx.ports)
+        print("dev_server 启动登记事务进程/端口 ✅")
+    finally:
+        mgr.close()
+        import shutil
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def test_devserver_lifecycle() -> None:
     tmp_dir = Path(tempfile.mkdtemp(prefix="orcsy-test-devserver-")).resolve()
     mgr = DevServerManager(root=tmp_dir, allowed_commands=["python*"], max_services=2)
@@ -121,6 +149,7 @@ def test_devserver_security_and_limits() -> None:
 def main() -> None:
     test_free_port()
     test_devserver_lifecycle()
+    test_devserver_transaction_notes()
     test_devserver_security_and_limits()
     print("\nAll DevServerManager tests passed! ✨")
 

@@ -88,21 +88,23 @@ class ResilienceStore:
         os.replace(tmp, self.path)
 
     def _mutate(self):
-        class _Ctx:
-            def __enter__(inner):
-                self._tlock.acquire()
-                inner._file = _file_lock(self.lock_path)
-                inner._file.__enter__()
-                inner.data = self._load_unlocked()
-                return inner.data
+        outer = self
 
-            def __exit__(inner, exc_type, exc, tb):
+        class _Ctx:
+            def __enter__(self):
+                outer._tlock.acquire()
+                self._file = _file_lock(outer.lock_path)
+                self._file.__enter__()
+                self.data = outer._load_unlocked()
+                return self.data
+
+            def __exit__(self, exc_type, exc, tb):
                 try:
                     if exc_type is None:
-                        self._save_unlocked(inner.data)
+                        outer._save_unlocked(self.data)
                 finally:
-                    inner._file.__exit__(exc_type, exc, tb)
-                    self._tlock.release()
+                    self._file.__exit__(exc_type, exc, tb)
+                    outer._tlock.release()
             # 保持 with 语法可用
 
         return _Ctx()

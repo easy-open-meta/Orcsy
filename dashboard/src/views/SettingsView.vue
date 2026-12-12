@@ -4211,7 +4211,7 @@ const protocolOptions = computed(() => [
                     <NSwitch v-model:value="txSandboxDraft.enabled" />
                     <span style="font-weight: 600; font-size: 13px; color: var(--text);">{{ it('任务级事务沙盒') }}</span>
                   </div>
-                  <span class="hint" style="margin-top: 6px;">{{ it('仅对启用每任务 Git worktree 的代码任务生效：任务取消或执行异常时回滚 worktree 文件，并停止本次启动的临时服务。审查/CI/质量门失败默认保留成果供返工。数据库、外部 API 与系统其他目录的副作用不在回滚范围。') }}</span>
+                  <span class="hint" style="margin-top: 6px;">{{ it('仅对启用每任务 Git worktree 的代码任务生效：任务取消或执行异常时回滚 worktree 文件，并终止本次任务登记的进程、释放端口；审查/CI/质量门失败默认保留成果供返工。强隔离仍由 Runner 容器或命令前缀提供（配置了才生效），本功能只做清理，不是 OS 沙箱；数据库、外部 API 与系统其他目录的副作用不在回滚范围。') }}</span>
                 </label>
                 <div v-if="txSandboxDraft.enabled" style="margin-top: 8px;">
                   <label>{{ it('回滚触发条件') }}</label>

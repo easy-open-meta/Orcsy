@@ -190,6 +190,9 @@ class ToolContext:
     evidence: dict = field(default_factory=lambda: {"verification": [], "screenshots": 0})
     # 预算计量器（orcsy.budget.BudgetTracker）：子代理共享父任务额度
     budget_tracker: object | None = None
+    # 任务级事务句柄（orcsy.transaction.TaskTransaction）：记录本任务启动的
+    # 进程/端口，供回滚或收口时清理；None = 事务未启用/未在 worktree
+    transaction: object | None = None
     # 外部内容污染标记：本任务已读过网页/接口/浏览器/日志/其它 Agent 数据。
     # 后续高影响工具会追加安全提示并写 security_event，便于审计。
     external_content_seen: bool = False

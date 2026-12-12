@@ -54,6 +54,7 @@ EVENT_TYPES = frozenset({
     "code_search", "prompt_cache", "replan_trigger", "completion_evidence",
     "harness_start", "harness_event", "harness_result",
     "transaction_start", "transaction_commit", "transaction_rollback",
+    "transaction_skipped", "transaction_manual_rollback",
 })
 
 # 全过程日志（S 后续/④ 回放增强）字段上限：保证单事件净负荷 < MAX_EVENT_DATA_BYTES
@@ -839,11 +840,11 @@ class RunStore:
         return out[:max(1, min(int(limit or 50), 500))]
 
     def append_event(self, project: str, run_id: str, kind: str,
-                     **data: Any) -> bool:
+                     actor: str = "agent", **data: Any) -> bool:
         """向已结束的 run 追加事件（如 agent 收尾后的 replan_trigger）。
 
-        RunRecorder 在 run 结束时已 close；重规划是任务生命周期之外的旁路，
-        必须仍能留痕。只更新 events.jsonl 与 meta.event_count，失败静默。
+        RunRecorder 在 run 结束时已 close；重规划/人工回滚是任务生命周期之外的
+        旁路，必须仍能留痕。只更新 events.jsonl 与 meta.event_count，失败静默。
         """
         if not self.enabled or kind not in EVENT_TYPES:
             return False
@@ -858,7 +859,7 @@ class RunStore:
                 "seq": seq + 1,
                 "ts": _now_iso(),
                 "type": kind,
-                "actor": "agent",
+                "actor": str(actor or "agent")[:80],
                 "data": _json_safe(data),
             }
             with open(rdir / "events.jsonl", "a", encoding="utf-8") as f:
@@ -956,6 +957,28 @@ class RunStore:
         mime = "application/json" if name.endswith(".json") else \
                ("text/x-diff" if name.endswith(".patch") else "text/plain")
         return p.read_bytes(), mime
+
+    def write_artifact(self, project: str, run_id: str, name: str,
+                       content: str | bytes) -> bool:
+        """向已结束的 run 覆写工件（人工回滚后更新 transaction.json 等）。
+
+        只允许非 meta/events 的白名单工件；失败静默返回 False，调用方不阻断。
+        """
+        if name not in ARTIFACTS or name in ("meta.json", "events.jsonl"):
+            return False
+        data = content.encode("utf-8") if isinstance(content, str) else bytes(content)
+        if len(data) > MAX_ARTIFACT_BYTES:
+            data = data[:MAX_ARTIFACT_BYTES]
+        try:
+            path = self.run_dir(project, run_id) / name
+            if not path.parent.is_dir():
+                return False
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, path)
+            return True
+        except (OSError, ValueError):
+            return False
 
     # ---- 保留期清理 ----
 

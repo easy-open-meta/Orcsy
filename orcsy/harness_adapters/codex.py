@@ -26,7 +26,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ._common import clean_agent_text
+from ._common import clean_agent_text, stderr_tail as _stderr_tail
 
 _MODE_FLAGS = {
     "approve-for-me": ["--approve-for-me"],
@@ -71,8 +71,13 @@ def _error_text(value) -> str:
     return ""
 
 
-def interpret_events(events: list[dict], exit_code: int | None) -> tuple[str, str, dict, list[str]]:
-    """把 Codex v2 事件流收敛为 (status, summary, usage, diagnostics)。"""
+def interpret_events(events: list[dict], exit_code: int | None,
+                     stderr_tail: str = "") -> tuple[str, str, dict, list[str]]:
+    """把 Codex v2 事件流收敛为 (status, summary, usage, diagnostics)。
+
+    `stderr_tail` 用于 CLI 只往 stderr 报错、没有结构化事件时回填可读原因
+    （例如登录过期、网络不可达），避免摘要只剩一个退出码。
+    """
     agent_messages: list[str] = []
     diagnostics: list[str] = []
     turn_completed = False
@@ -110,15 +115,17 @@ def interpret_events(events: list[dict], exit_code: int | None) -> tuple[str, st
             if msg:
                 diagnostics.append(msg)
 
+    tail = clean_agent_text(_stderr_tail(stderr_tail))
     summary = agent_messages[-1] if agent_messages else ""
     if turn_failed:
-        return "error", (failure or summary or "Codex 执行失败")[:4000], usage, diagnostics
+        return "error", (failure or summary or tail or "Codex 执行失败")[:4000], usage, diagnostics
     if turn_completed and exit_code in (0, None):
         return "completed", (summary or "Codex 已完成（无最终消息）")[:4000], usage, diagnostics
     if exit_code not in (0, None):
-        reason = summary or (diagnostics[-1] if diagnostics else "")
+        reason = summary or (diagnostics[-1] if diagnostics else "") or tail
         return "error", (f"Codex 退出码 {exit_code}" + (f"：{reason}" if reason else ""))[:4000], usage, diagnostics
-    return "error", (summary or (diagnostics[-1] if diagnostics else "Codex 未返回 turn.completed"))[:4000], usage, diagnostics
+    reason = summary or (diagnostics[-1] if diagnostics else "") or tail
+    return "error", (reason or "Codex 未返回 turn.completed")[:4000], usage, diagnostics
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -182,7 +189,8 @@ def main(argv: list[str] | None = None) -> int:
             continue
         if isinstance(data, dict):
             events.append(data)
-    status, summary, usage, diagnostics = interpret_events(events, proc.returncode)
+    status, summary, usage, diagnostics = interpret_events(
+        events, proc.returncode, stderr_tail=(proc.stderr or ""))
     _emit({"type": "result", "status": status, "summary": summary, "usage": usage})
     return 0
 

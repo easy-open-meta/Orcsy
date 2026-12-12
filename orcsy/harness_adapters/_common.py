@@ -4,6 +4,25 @@ from __future__ import annotations
 
 import json
 
+_ERROR_HINTS = (
+    "error", "failed", "failure", "invalid", "login", "log in", "unauthorized",
+    "forbidden", "denied", "refused", "not found", "timed out", "timeout",
+)
+
+
+def stderr_tail(text: str, limit: int = 300) -> str:
+    """从 CLI stderr 提取一行可读原因，用于终结事件摘要。
+
+    优先返回包含错误关键词的行（登录/网络/参数错误），而不是 usage、help 之类的
+    尾部提示；没有关键词时退回最后一行。
+    """
+    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    for line in lines:
+        lowered = line.lower()
+        if any(hint in lowered for hint in _ERROR_HINTS):
+            return line[:limit]
+    return lines[-1][:limit] if lines else ""
+
 
 def clean_agent_text(text: str) -> str:
     """提取人类可读摘要。
@@ -31,4 +50,4 @@ def clean_agent_text(text: str) -> str:
     return stripped
 
 
-__all__ = ["clean_agent_text"]
+__all__ = ["clean_agent_text", "stderr_tail"]

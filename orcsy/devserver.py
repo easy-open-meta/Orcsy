@@ -66,11 +66,13 @@ class DevServerManager:
     """单个任务生命周期内的后台服务管理器。"""
 
     def __init__(self, root: Path, allowed_commands: list[str] | None = None,
-                 max_services: int = 3, extra_env: dict[str, str] | None = None) -> None:
+                 max_services: int = 3, extra_env: dict[str, str] | None = None,
+                 transaction: object | None = None) -> None:
         self.root = root.resolve()
         self.allowed_commands = allowed_commands
         self.max_services = max(1, min(int(max_services or 3), 10))
         self.extra_env = extra_env
+        self.transaction = transaction
         self._services: dict[str, ServiceInstance] = {}
         self._lock = threading.Lock()
 
@@ -164,11 +166,20 @@ class DevServerManager:
                 env=sub_env,
                 startupinfo=_windows_startupinfo(),
                 creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | _NO_WINDOW,
+                start_new_session=(os.name == "posix"),
             )
         except FileNotFoundError:
             raise ValueError(f"命令不存在或不在 PATH：{final_cmd[0]}") from None
 
         register_child_proc(proc)
+        if self.transaction is not None:
+            try:
+                pgid = os.getpgid(proc.pid) if os.name == "posix" else proc.pid
+                self.transaction.note_process(proc.pid, pgid=pgid, kind="service",
+                                              cmd0=Path(final_cmd[0]).name)
+                self.transaction.note_ports([port])
+            except Exception:  # noqa: BLE001 — 事务台账旁路
+                log.debug("登记 dev_server 进程失败（忽略）", exc_info=True)
 
         instance = ServiceInstance(
             name=name,

@@ -21,8 +21,9 @@ os.environ.setdefault('NO_PROXY', '127.0.0.1,localhost')  # 本机回环不走�
 import urllib.request
 from pathlib import Path
 
-if hasattr(sys.stdout, "reconfigure"):  # GBK 控制台打不出 ✅ 等字符
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+_stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)  # GBK 控制台打不出 ✅ 等字符
+if callable(_stdout_reconfigure):
+    _stdout_reconfigure(encoding="utf-8", errors="replace")
 
 from orcsy.config import load_config
 from orcsy.prompts import build_system_prompt

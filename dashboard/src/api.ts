@@ -1222,6 +1222,37 @@ export interface RunDetailT {
   artifacts: { name: string; size: number }[]
 }
 
+/** SEC-01 任务事务：进程/端口台账与人工回滚 */
+export interface TaskTransactionRecordT {
+  transaction_id: string
+  status: string
+  reason?: string
+  base_commit: string
+  head_after?: string
+  restored_files?: number
+  removed_files?: number
+  processes_killed?: number
+  ports_released?: number
+  isolation?: string
+  started_at?: string
+  finished_at?: string
+  error?: string
+  processes?: Record<string, any>[]
+  ports?: number[]
+}
+
+export interface TaskTransactionInfoT {
+  ok: boolean
+  exists: boolean
+  run_id?: string
+  transaction?: TaskTransactionRecordT
+  status?: string
+  rollbackable?: boolean
+  worktree_exists?: boolean
+  running?: boolean
+  reason?: string
+}
+
 /** 运行台账目录迁移（V1-R1）：后台线程状态与进度 */
 export interface RunLogMigrationT {
   state: 'idle' | 'running' | 'done' | 'failed'
@@ -1425,6 +1456,18 @@ export const api = {
   /** 强制停止执行中的任务（工具边界收尾为 cancelled，可重新入队） */
   taskStop: (project: string, id: string) =>
     post('/api/task/stop', { project, id }) as Promise<{ ok: boolean; message: string }>,
+  /** SEC-01 任务事务预览（最近一次或指定 run） */
+  taskTransaction: (p: { project: string; id: string; run_id?: string }) => {
+    const q = new URLSearchParams({ project: p.project, id: p.id })
+    if (p.run_id) q.set('run_id', p.run_id)
+    return get(`/api/task/transaction?${q.toString()}`) as Promise<TaskTransactionInfoT>
+  },
+  /** SEC-01 人工回滚到事务基线（仅看板登录会话） */
+  taskRollback: (p: { project: string; id: string; run_id?: string }) =>
+    post('/api/task/rollback', p) as Promise<{
+      ok: boolean; run_id: string; message: string
+      transaction: TaskTransactionRecordT
+    }>,
   taskDelete: (project: string, id: string) => post('/api/task/delete', { project, id }),
   taskDeleteBatch: (project: string, ids: string[]) =>
     post('/api/task/delete-batch', { project, ids }) as Promise<{
