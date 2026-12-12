@@ -2,6 +2,8 @@
 
 Thanks for helping. Issues and pull requests are welcome in **Chinese or English**.
 
+By participating, you agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## Ways to help
 
 - Report bugs and request features with the issue templates.
