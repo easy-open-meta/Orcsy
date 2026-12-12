@@ -973,7 +973,8 @@ def save_settings(state: AppState, data: dict) -> dict:
         log_path = (Path(state.log_path) if state.log_path
                     else Path(state.config.logging.file))
         try:
-            msg = rotate_and_cleanup(log_path, rd,
+            msg = rotate_and_cleanup(log_path,
+                                     state.config.logging.retention_days,
                                      state.config.logging.max_total_mb)
             if msg:
                 log.info("日志维护：%s", msg)

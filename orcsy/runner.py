@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from .logging_setup import get_logger
+from .process_guard import cleanup_records, listening_ports, make_record, record_alive
 
 log = get_logger("runner")
 
@@ -54,6 +55,9 @@ class RunnerResult:
     cancelled: bool = False
     error: str = ""
     duration_ms: int = 0
+    pid: int = 0
+    pgid: int = 0
+    ports: list[int] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "RunnerResult":
@@ -65,6 +69,9 @@ class RunnerResult:
             cancelled=bool(data.get("cancelled")),
             error=str(data.get("error") or ""),
             duration_ms=int(data.get("duration_ms") or 0),
+            pid=int(data.get("pid") or 0),
+            pgid=int(data.get("pgid") or 0),
+            ports=[int(p) for p in (data.get("ports") or []) if str(p).isdigit()],
         )
 
 
@@ -129,6 +136,14 @@ class _Handler(socketserver.StreamRequestHandler):
             elif action == "cancel":
                 job_id = str(req.get("id") or "")
                 self._send({"ok": True, "cancelled": runner.cancel(job_id)})
+            elif action == "tx_cleanup":
+                self._send({"ok": True,
+                            "result": runner.cleanup_transaction(
+                                str(req.get("tx") or ""))})
+            elif action == "tx_snapshot":
+                self._send({"ok": True,
+                            "result": runner.snapshot_transaction(
+                                str(req.get("tx") or ""))})
             elif action == "run":
                 self._send({"ok": True,
                             "result": runner.run_request(req)})
@@ -157,6 +172,8 @@ class RunnerServer:
         self.root = Path(root).resolve()
         self.jobs: dict[str, _Job] = {}
         self._jobs_lock = threading.Lock()
+        # 任务事务 → Runner 内命令进程记录（跨多次 run_command 累积）
+        self._tx_records: dict[str, list[dict]] = {}
         # LSP servers are long-lived per (project root, language) and live only
         # inside the Runner container; App talks to them over the same socket.
         self._lsp_sessions: dict[str, Any] = {}
@@ -201,6 +218,45 @@ class RunnerServer:
         _kill_process(job.proc)
         return True
 
+    def _note_tx_process(self, tx: str, record: dict | None) -> None:
+        if not tx or not isinstance(record, dict):
+            return
+        with self._jobs_lock:
+            records = self._tx_records.setdefault(tx, [])
+            key = (int(record.get("pid") or 0), str(record.get("start_id") or ""))
+            if all((int(r.get("pid") or 0), str(r.get("start_id") or "")) != key
+                   for r in records):
+                records.append(record)
+            # 已退出记录及时裁剪，避免事务长期持有
+            self._tx_records[tx] = [r for r in records
+                                    if int(r.get("pid") or 0) and record_alive(r)][:100]
+
+    def _prune_tx(self, tx: str) -> None:
+        if not tx:
+            return
+        with self._jobs_lock:
+            records = self._tx_records.get(tx)
+            if records is not None:
+                self._tx_records[tx] = [r for r in records if record_alive(r)]
+
+    def snapshot_transaction(self, tx: str) -> dict:
+        with self._jobs_lock:
+            records = [dict(r) for r in self._tx_records.get(tx, [])]
+        return {"processes": records,
+                "ports": sorted(listening_ports(records))}
+
+    def cleanup_transaction(self, tx: str) -> dict:
+        with self._jobs_lock:
+            records = self._tx_records.pop(tx, [])
+        return cleanup_records(records, [])
+
+    def cleanup_all_transactions(self) -> int:
+        """Runner 关闭时回收所有任务遗留进程，返回终止数量。"""
+        with self._jobs_lock:
+            records = [r for items in self._tx_records.values() for r in items]
+            self._tx_records.clear()
+        return int(cleanup_records(records, []).get("killed") or 0)
+
     def run_request(self, req: dict) -> dict:
         from .tools_cmd import check_command_allowed
 
@@ -241,6 +297,7 @@ class RunnerServer:
             extra_env[key] = value
 
         job_id = str(req.get("id") or uuid.uuid4().hex)
+        tx = str(req.get("tx") or "").strip()
         with self._jobs_lock:
             if job_id in self.jobs:
                 raise RunnerError(f"job 已存在：{job_id}")
@@ -259,9 +316,17 @@ class RunnerServer:
                                 error=f"命令 {command[0]} 不存在（Runner 环境未安装或不在 PATH）").__dict__
         except OSError as e:
             return RunnerResult(code=-1, error=str(e)).__dict__
+        try:
+            pgid = os.getpgid(proc.pid) if os.name == "posix" else proc.pid
+        except OSError:
+            pgid = proc.pid
         job = _Job(proc=proc)
         with self._jobs_lock:
             self.jobs[job_id] = job
+        if tx:
+            self._note_tx_process(tx, make_record(
+                proc.pid, kind="command", pgid=pgid,
+                cmd0=Path(command[0]).name))
         timed_out = False
         try:
             deadline = started + timeout
@@ -273,6 +338,8 @@ class RunnerServer:
                         code=-1, stdout=_decode(stdout), stderr=_decode(stderr),
                         cancelled=True,
                         duration_ms=int((time.monotonic() - started) * 1000),
+                        pid=proc.pid,
+                        pgid=pgid,
                     ).__dict__
                 try:
                     stdout, stderr = proc.communicate(timeout=0.2)
@@ -291,8 +358,11 @@ class RunnerServer:
                 timed_out=timed_out and not cancelled,
                 cancelled=cancelled,
                 duration_ms=int((time.monotonic() - started) * 1000),
+                pid=proc.pid,
+                pgid=pgid,
             ).__dict__
         finally:
+            self._prune_tx(tx)
             with self._jobs_lock:
                 self.jobs.pop(job_id, None)
 
@@ -392,6 +462,12 @@ class RunnerServer:
 
     def shutdown(self) -> None:
         self.close_lsp_sessions()
+        with self._jobs_lock:
+            jobs = list(self.jobs.values())
+        for job in jobs:
+            job.cancelled = True
+            _kill_process(job.proc)
+        self.cleanup_all_transactions()
         self._server.shutdown()
 
 
@@ -464,7 +540,8 @@ class RunnerClient:
     def run(self, command: list[str], *, cwd: str | Path, timeout: int,
             env: dict[str, str] | None = None,
             allowed_commands: list[str] | None = None,
-            stop_event: object | None = None) -> RunnerResult:
+            stop_event: object | None = None,
+            transaction_id: str = "") -> RunnerResult:
         job_id = uuid.uuid4().hex
         payload = {
             "action": "run",
@@ -474,6 +551,7 @@ class RunnerClient:
             "timeout_seconds": int(timeout),
             "env": dict(env or {}),
             "allowed_commands": allowed_commands,
+            "tx": str(transaction_id or ""),
         }
         if stop_event is not None and getattr(stop_event, "is_set", lambda: False)():
             return RunnerResult(cancelled=True)
@@ -488,6 +566,32 @@ class RunnerClient:
             if watcher is not None:
                 watcher.join(timeout=0.2)
         return RunnerResult.from_dict(resp.get("result") or {})
+
+    def cleanup_transaction(self, transaction_id: str) -> dict:
+        """清理 Runner 内某任务事务登记的后台进程；Runner 不可用时返回空结果。"""
+        tx = str(transaction_id or "")
+        if not tx:
+            return {"killed": 0, "ports_released": 0, "ports": []}
+        try:
+            resp = self._call({"action": "tx_cleanup", "tx": tx},
+                              timeout=self.timeout)
+        except RunnerError:
+            return {"killed": 0, "ports_released": 0, "ports": []}
+        result = resp.get("result")
+        return result if isinstance(result, dict) else {
+            "killed": 0, "ports_released": 0, "ports": []}
+
+    def snapshot_transaction(self, transaction_id: str) -> dict:
+        tx = str(transaction_id or "")
+        if not tx:
+            return {"processes": [], "ports": []}
+        try:
+            resp = self._call({"action": "tx_snapshot", "tx": tx},
+                              timeout=self.timeout)
+        except RunnerError:
+            return {"processes": [], "ports": []}
+        result = resp.get("result")
+        return result if isinstance(result, dict) else {"processes": [], "ports": []}
 
     def lsp(self, *, root: str | Path, method: str,
             path: str = "", line: int = 1, column: int = 1,

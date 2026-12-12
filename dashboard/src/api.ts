@@ -33,6 +33,25 @@ export interface AgentProfileT {
   extra_prompt?: string
 }
 
+/** 本机外部 CLI 探测结果：可直接填入 Harness 可视化注册表 */
+export interface HarnessPresetT {
+  name: string
+  label: string
+  version: string
+  /** 探测到的 CLI 可执行文件（供展示/排错；实际启动用 spec.executable） */
+  executable: string
+  notes?: string
+  spec: {
+    executable: string
+    args: string[]
+    input: 'stdin' | 'prompt_file'
+    output: 'jsonl' | 'text'
+    timeout_seconds: number
+    model_identity: string
+    reports_usage: boolean
+  }
+}
+
 export interface TeamMemberT {
   id: string
   profile: string
@@ -49,6 +68,9 @@ export interface TeamMemberT {
   produces_code?: boolean | null
   allow_test_scripts?: boolean | null
   extra_prompt?: string
+  /** 成员级执行器覆盖：'' = 继承项目；external 时引用顶层 harnesses 名称 */
+  runner?: '' | 'builtin' | 'external'
+  harness?: string
 }
 
 export interface ProjectTeamT {
@@ -1200,6 +1222,37 @@ export interface RunDetailT {
   artifacts: { name: string; size: number }[]
 }
 
+/** SEC-01 任务事务：进程/端口台账与人工回滚 */
+export interface TaskTransactionRecordT {
+  transaction_id: string
+  status: string
+  reason?: string
+  base_commit: string
+  head_after?: string
+  restored_files?: number
+  removed_files?: number
+  processes_killed?: number
+  ports_released?: number
+  isolation?: string
+  started_at?: string
+  finished_at?: string
+  error?: string
+  processes?: Record<string, any>[]
+  ports?: number[]
+}
+
+export interface TaskTransactionInfoT {
+  ok: boolean
+  exists: boolean
+  run_id?: string
+  transaction?: TaskTransactionRecordT
+  status?: string
+  rollbackable?: boolean
+  worktree_exists?: boolean
+  running?: boolean
+  reason?: string
+}
+
 /** 运行台账目录迁移（V1-R1）：后台线程状态与进度 */
 export interface RunLogMigrationT {
   state: 'idle' | 'running' | 'done' | 'failed'
@@ -1245,6 +1298,10 @@ export const api = {
     get(summary ? '/api/state?summary=true' : '/api/state'),
   /** 轻量日志尾部（移动端日志区展开期间的实时刷新用，只回 60KB 日志） */
   logs: (): Promise<{ ok: boolean; log_tail: string }> => get('/api/logs'),
+  /** 本机外部 CLI 预设（只读探测；用于可视化注册表一键填入） */
+  harnessPresets: () => get('/api/harness/presets') as Promise<{
+    ok: boolean; presets: HarnessPresetT[]; message?: string
+  }>,
   /** 鉴权状态：enabled=是否配置了登录密码；authed=当前会话是否有效 */
   authStatus: () => get('/api/auth') as Promise<{
     ok: boolean; enabled: boolean; authed: boolean
@@ -1399,6 +1456,18 @@ export const api = {
   /** 强制停止执行中的任务（工具边界收尾为 cancelled，可重新入队） */
   taskStop: (project: string, id: string) =>
     post('/api/task/stop', { project, id }) as Promise<{ ok: boolean; message: string }>,
+  /** SEC-01 任务事务预览（最近一次或指定 run） */
+  taskTransaction: (p: { project: string; id: string; run_id?: string }) => {
+    const q = new URLSearchParams({ project: p.project, id: p.id })
+    if (p.run_id) q.set('run_id', p.run_id)
+    return get(`/api/task/transaction?${q.toString()}`) as Promise<TaskTransactionInfoT>
+  },
+  /** SEC-01 人工回滚到事务基线（仅看板登录会话） */
+  taskRollback: (p: { project: string; id: string; run_id?: string }) =>
+    post('/api/task/rollback', p) as Promise<{
+      ok: boolean; run_id: string; message: string
+      transaction: TaskTransactionRecordT
+    }>,
   taskDelete: (project: string, id: string) => post('/api/task/delete', { project, id }),
   taskDeleteBatch: (project: string, ids: string[]) =>
     post('/api/task/delete-batch', { project, ids }) as Promise<{

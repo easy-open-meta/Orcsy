@@ -20,7 +20,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "."))
 
-from orcsy.config import CONFIG_VERSION, load_config, migrate_config_raw, save_config
+from orcsy.config import AppConfig, CONFIG_VERSION, load_config, migrate_config_raw, save_config
 
 SAMPLES = sorted((Path(__file__).parent / "config_samples").glob("config-*.yaml"))
 

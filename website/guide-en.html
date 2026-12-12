@@ -202,7 +202,7 @@ footer{border-top:1px solid var(--line);padding:36px 0 44px;color:var(--faint);f
 <p>For first-time, non-technical users: install Orcsy, connect a
 project, create tasks, and understand every part of the dashboard —
 without needing to write code.</p>
-<p>Version: <strong>0.38.0</strong>　|　Default dashboard: <strong><a
+<p>Version: <strong>0.39.0</strong>　|　Default dashboard: <strong><a
 href="http://127.0.0.1:5116">http://127.0.0.1:5116</a></strong></p>
 <p><strong>In one line: let an AI dev team clear your backlog — you approve every commit.</strong></p>
 </blockquote>
@@ -467,8 +467,8 @@ required, but then you lose automatic commit/merge).</li>
 <h4 id="steps">Steps</h4>
 <ol type="1">
 <li>Download the installer for your architecture:
-<code>orcsy-setup-0.38.0-windows-amd64.exe</code>, or the native
-<code>orcsy-setup-0.38.0-windows-arm64.exe</code> on ARM64 machines (the
+<code>orcsy-setup-0.39.0-windows-amd64.exe</code>, or the native
+<code>orcsy-setup-0.39.0-windows-arm64.exe</code> on ARM64 machines (the
 amd64 build also installs and runs on ARM64 Windows 11 via emulation).
 <ul>
 <li>Gitee: <a
@@ -2340,8 +2340,15 @@ class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb14-1"><a href=
 <span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">reports_usage</span><span class="kw">:</span><span class="at"> </span><span class="ch">false</span><span class="at">               # required for a hard budget</span></span></code></pre></div>
 <p>The dashboard can edit the same registry directly: Settings → Tools
 &amp; Network → Agent tools &amp; access → Permissions &amp; environment
-→ <strong>External harness registry</strong> (JSON, applied immediately;
-<code>{}</code> means all built-in).</p>
+→ <strong>External harness registry</strong> (visual editor for name,
+executable, argv, input/output, timeout, model identity and usage
+reporting, with an optional JSON mode; applied immediately;
+<code>{}</code> means all built-in). The <strong>Detect local CLI</strong>
+button auto-detects Claude Code / Codex CLI and fills presets (Claude
+Code with a <code>Bash(python:*)</code> allowlist; Codex with
+<code>--approve-for-me</code> and the <code>~/.codex</code> config). When
+multiple CLIs are found, a multi-select dialog appears; review and save
+(works in the installed build as well).</p>
 <p>Then choose <strong>external</strong> and the harness under the
 project's <strong>Coding runner</strong> setting. External harnesses
 apply only to <strong>code tasks with a Git worktree</strong>; PM/QA and
@@ -2352,9 +2359,18 @@ JSONL line
 <code>{"type":"result","status":"completed|blocked|error","summary":"..."}</code>;
 progress events are optional. If review is enabled without
 <code>model_identity</code>, or a hard budget is enabled without
-trustworthy usage, preflight refuses to start (fail closed). Real Claude
-Code integration and cross-platform acceptance are still pending
-(M3).</p>
+trustworthy usage, preflight refuses to start (fail closed). Named
+adapters for Claude Code and Codex CLI are complete and validated on
+Windows and Linux (M3): they complete real code changes and tests, and
+Orcsy recomputes the diff before landing. Stop, abnormal exit, missing
+login and network failure all fail closed; key CLI stderr errors are
+surfaced in task notes.</p>
+<p>Team members can override the runner and harness individually in the
+project's <strong>Project Team</strong> roster (leave empty to inherit
+the project). The dashboard disables the external option and shows the
+reason when the project is not a Git repository, contains nested
+repositories (gitlinks), has per-task worktree isolation disabled, has no
+registered harness, or the member's role does not produce code.</p>
 <hr />
 <h3 id="10123-task-level-transaction-sandbox-optional">10.12.3
 Task-level transaction sandbox (optional)</h3>
@@ -2365,16 +2381,24 @@ Task-level transaction sandbox (optional)</h3>
 commit captured at task start and removes untracked code files;</li>
 <li>Keeps <code>tasks/</code> and <code>AGENT.md</code> so the task
 queue and project guide are not deleted;</li>
-<li>Records <code>dev_server_*</code> services started by the run
-(stopped by the existing cleanup path);</li>
+<li>Records and cleans up <code>run_command</code> process groups,
+<code>dev_server_*</code> services, browser and external Harness processes
+started by the run; verifies port release after rollback (POSIX process
+groups / Windows process tree, the latter best-effort);</li>
 <li>Review / CI / quality failures <strong>do not roll back</strong> by
 default; results are kept for rework;</li>
-<li>A failed rollback keeps the worktree and marks
-<code>transaction_rollback_failed</code> for manual handling.</li>
+<li>A failed rollback keeps the worktree/branch and marks
+<code>transaction_rollback_failed</code> for manual handling;</li>
+<li>In the task dialog, expand a run under <strong>Run history</strong> to see
+transaction status/baseline/isolation/process-port counts. While the worktree
+is retained, <strong>Roll back to this transaction baseline</strong> is
+available (dashboard login session only, confirmation required, audited).</li>
 </ul>
-<p>Database writes, external APIs, host-wide temp files and side effects
-in other system directories are <strong>out of scope</strong>; this is
-not a full OS sandbox. Configure under
+<p>Strong isolation is still provided by the <strong>Runner container</strong>
+(<code>run_command</code>/LSP) or the command-prefix sandbox; the transaction
+only cleans up and is not an OS sandbox. Database writes, external APIs,
+host-wide temp files and side effects in other system directories are
+<strong>out of scope</strong>. Configure under
 <code>transactional_sandbox</code> in <code>config.yaml</code>; the
 dashboard offers an enable switch and rollback triggers under
 <strong>Advanced execution</strong>.</p>
@@ -3093,7 +3117,10 @@ truncation).</li>
 </ul>
 <p>Open task details → "Run records" → click a run_id to expand the
 event stream. Events are sanitized (API keys and sensitive values never
-leave local).</p>
+leave local). If the run has a transaction record, the expanded view also
+shows its status, baseline, isolation level and a
+<strong>Roll back to this transaction baseline</strong> button (available
+while the worktree is retained).</p>
 <h3 id="1027-task-comments-and--mentioning-members-for-an-opinion">10.27
 Task comments and @-mentioning members for an opinion</h3>
 <p>Every task has a comment thread. Open the task details and scroll

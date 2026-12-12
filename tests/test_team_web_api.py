@@ -410,9 +410,85 @@ def check_discard_changes() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def check_member_runner_roundtrip() -> None:
+    """成员级执行器（Harness M2）：回显、缺键保持、显式清除与非代码角色回落。"""
+    tmp, state = _make_env()
+    try:
+        assert state.save_settings({"harnesses": {
+            "fake": {
+                "executable": sys.executable,
+                "args": ["-c", "pass"],
+                "input": "stdin",
+                "output": "jsonl",
+            }
+        }})["ok"]
+        base = {
+            "original_name": "my_project",
+            "name": "my_project",
+            "path": state.config.projects[0].path.as_posix(),
+            "runner": "external",
+            "harness": "fake",
+            "team": {
+                "enabled": True,
+                "execution_mode": "parallel_worktree",
+                "max_qa_rounds": 3,
+                "max_split_depth": 1,
+                "chain_within_cycle": True,
+                "fallback_role": "backend",
+                "members": [
+                    {"id": "pm", "role": "pm"},
+                    {"id": "backend", "role": "backend",
+                     "runner": "external", "harness": "fake"},
+                    {"id": "qa", "role": "qa", "runner": "external", "harness": "fake"},
+                ],
+            },
+        }
+        assert state.save_project(dict(base))["ok"]
+        p0 = state.full_state()["projects"][0]
+        members = {m["id"]: m for m in p0["team"]["members"]}
+        assert members["backend"]["runner"] == "external"
+        assert members["backend"]["harness"] == "fake"
+        assert members["pm"]["runner"] == "" and members["pm"]["harness"] == ""
+        eff = {m["id"]: m for m in p0["team_members_effective"]}
+        assert eff["backend"]["runner"] == "external"
+        assert eff["backend"]["harness"] == "fake"
+        assert eff["pm"]["runner"] == "builtin", "PM 不产出代码，继承 external 也必须回落 builtin"
+        assert eff["qa"]["runner"] == "builtin", "QA 显式 external 也被强制 builtin"
+
+        # 缺键保持：模拟旧前端/旧调用方不携带成员级执行器字段，不得清空已配置值
+        legacy = dict(base)
+        legacy["team"] = dict(base["team"])
+        legacy["team"]["members"] = [
+            {"id": "pm", "role": "pm"},
+            {"id": "backend", "role": "backend"},
+            {"id": "qa", "role": "qa"},
+        ]
+        assert state.save_project(legacy)["ok"]
+        assert state.config.projects[0].team.members[1].runner == "external"
+        assert state.config.projects[0].team.members[1].harness == "fake"
+        reloaded = load_config(state.config.source_path, require_api_key=False)
+        rb = {m.id: m for m in reloaded.projects[0].team.members}
+        assert rb["backend"].runner == "external" and rb["backend"].harness == "fake"
+
+        # 显式空串 = 清除成员覆盖并继承项目
+        cleared = dict(base)
+        cleared["team"] = dict(base["team"])
+        cleared["team"]["members"] = [
+            {"id": "pm", "role": "pm", "runner": "", "harness": ""},
+            {"id": "backend", "role": "backend", "runner": "", "harness": ""},
+            {"id": "qa", "role": "qa", "runner": "", "harness": ""},
+        ]
+        assert state.save_project(cleared)["ok"]
+        assert state.config.projects[0].team.members[1].runner == ""
+        print("ok: 成员级 runner/harness 回显 / 缺键保持 / 显式清除 / 非代码角色强制 builtin")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main() -> int:
     check_full_state_and_profiles_saving()
     check_project_team_save_and_task_crud()
+    check_member_runner_roundtrip()
     check_manual_commit_and_git_init()
     check_manual_commit_exclude()
     check_discard_changes()

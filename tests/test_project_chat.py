@@ -14,8 +14,9 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-if hasattr(sys.stdout, "reconfigure"):  # GBK 控制台打不出 ✅ 等字符
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+_stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)  # GBK 控制台打不出 ✅ 等字符
+if callable(_stdout_reconfigure):
+    _stdout_reconfigure(encoding="utf-8", errors="replace")
 
 from orcsy import project_chat as pc
 from orcsy import task_comments as tc

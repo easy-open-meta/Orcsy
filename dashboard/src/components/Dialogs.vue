@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { NButton, NCheckbox, NInput, NInputNumber, NModal, NSelect, NSpin, NSwitch, NTag, useDialog, useMessage } from 'naive-ui'
 import { computed, nextTick, onMounted, reactive, ref, shallowRef, watch } from 'vue'
-import { api, ConflictError, type DirListing, type ModelInfo, type PermissionMode, type RunDetailT, type RunSummaryT, type TaskApprovalT, type TaskDepT, type TeamMemberT } from '../api'
+import { api, ConflictError, type DirListing, type ModelInfo, type PermissionMode, type RunDetailT, type RunSummaryT, type TaskApprovalT, type TaskDepT, type TaskTransactionInfoT, type TeamMemberT } from '../api'
 import { PRI_COLOR } from '../theme'
 import { isMobile, viewportHeight } from '../mobile'
 import { miIcon } from '../mi'
@@ -37,6 +37,10 @@ interface TeamMemberDraft {
   ll_key_masked: string
   allow_test_scripts: boolean
   extra_prompt: string
+  produces_code: boolean | null
+  // 成员级执行器覆盖：'' = 继承项目；external 时必须引用已注册 Harness
+  runner: '' | 'builtin' | 'external'
+  harness: string
 }
 
 const pDraft = reactive({
@@ -98,6 +102,14 @@ const pDraft = reactive({
 const teamMemberKeyTouched = reactive<Record<string, boolean>>({})
 const gitIniting = shallowRef(false)
 
+// 项目 Git 状态（/api/state）：外部 Harness 依赖每任务 worktree 隔离，
+// 无 Git / 嵌套仓库（gitlink）/ 未启用 worktree 时前端直接禁用并说明原因。
+const pGit = reactive({
+  isGit: true,
+  nested: [] as string[],
+  worktreeIsolation: true,
+})
+
 // 选项标签随语言切换更新：tNow 为一次性取值，须包 computed 才响应 lang 变化
 const roleSelectOptions = computed(() => [
   { label: t('项目经理 (PM)'), value: 'pm' },
@@ -111,10 +123,49 @@ const roleSelectOptions = computed(() => [
 ])
 const runnerOptions = computed(() => [
   { label: t('内置 Agent（builtin）'), value: 'builtin' },
-  { label: t('外部 Harness（external）'), value: 'external' },
+  { label: t('外部 Harness（external）'), value: 'external', disabled: !!externalHarnessBlockReason.value },
 ])
 const harnessOptions = computed(() =>
   Object.keys(store.state?.harnesses || {}).map(name => ({ label: name, value: name })))
+
+// 外部 Harness 预检与后端 fail closed 同源：项目须为 Git 仓库并启用每任务 worktree；
+// 嵌套仓库（gitlink）会回退主工作区串行，不能提供隔离；注册表为空无法选择。
+const externalHarnessBlockReason = computed(() => {
+  if (!pGit.isGit) return t('项目不是 Git 仓库，外部 Harness 需要 Git worktree 隔离')
+  if (pGit.nested.length) {
+    return tFmt('项目包含嵌套仓库（{p0}），任务在主工作区串行执行，无法提供 Git worktree 隔离', {
+      p0: pGit.nested.join(', '),
+    })
+  }
+  if (!pGit.worktreeIsolation) return t('项目未启用每任务 worktree 隔离，外部 Harness 无法启动')
+  if (harnessOptions.value.length === 0) return t('尚未在 config.yaml 注册任何 Harness，请先在设置页注册')
+  return ''
+})
+
+function memberProducesCode(m: TeamMemberDraft): boolean {
+  if (m.produces_code !== null) return m.produces_code
+  const roleMeta = m.role ? store.state?.built_in_roles?.[m.role] : undefined
+  if (roleMeta) return !!roleMeta.produces_code
+  const prof = m.profile ? store.state?.agent_profiles?.[m.profile] : undefined
+  if (prof?.produces_code !== undefined && prof?.produces_code !== null) return !!prof.produces_code
+  return true
+}
+
+function memberExternalBlockReason(m: TeamMemberDraft): string {
+  if (externalHarnessBlockReason.value) return externalHarnessBlockReason.value
+  if (!memberProducesCode(m)) return t('该角色不产出代码（规划/测试/审查类），运行期强制 builtin')
+  return ''
+}
+
+function memberRunnerOptions(m: TeamMemberDraft) {
+  const projectLabel = pDraft.runner === 'external'
+    ? t('外部 Harness（external）') : t('内置 Agent（builtin）')
+  return [
+    { label: tFmt('继承项目设置（{p0}）', { p0: projectLabel }), value: '' },
+    { label: t('内置 Agent（builtin）'), value: 'builtin' },
+    { label: t('外部 Harness（external）'), value: 'external', disabled: !!memberExternalBlockReason(m) },
+  ]
+}
 
 function getMemberRoleIcon(role: string): string {
   const map: Record<string, string> = {
@@ -146,6 +197,7 @@ function addTeamMember(): void {
     id, profile: '', enabled: true, name: '', role: 'custom',
     description: '', ll_model: '', ll_protocol: '', ll_base: '', ll_key: '', ll_key_masked: '',
     allow_test_scripts: false, extra_prompt: '',
+    produces_code: null, runner: '', harness: '',
   })
 }
 
@@ -168,6 +220,7 @@ function defaultTeamMembers(): TeamMemberDraft[] {
     name: '', role: r.role, description: '', ll_model: '', ll_key: '',
     ll_key_masked: '', allow_test_scripts: false, extra_prompt: '',
     ll_protocol: '', ll_base: '',
+    produces_code: null, runner: '', harness: '',
   }))
 }
 
@@ -520,6 +573,9 @@ watch(() => ui.projectDlg, (dlg) => {
   pDraft.replan_max_replans = p?.replan?.max_replans ?? null
   pDraft.runner = (p?.runner as 'builtin' | 'external') ?? 'builtin'
   pDraft.harness = p?.harness ?? ''
+  pGit.isGit = p?.is_git_repo !== false
+  pGit.nested = [...(p?.nested_gitlinks ?? [])]
+  pGit.worktreeIsolation = p?.worktree_isolation_effective !== false
 
   for (const k of Object.keys(teamMemberKeyTouched)) delete teamMemberKeyTouched[k]
   const ptTeam = p?.team ?? null
@@ -545,6 +601,9 @@ watch(() => ui.projectDlg, (dlg) => {
       ll_key_masked: m.llm?.api_key_masked || '',
       allow_test_scripts: m.allow_test_scripts ?? false,
       extra_prompt: m.extra_prompt || '',
+      produces_code: m.produces_code ?? null,
+      runner: (m.runner as '' | 'builtin' | 'external') ?? '',
+      harness: m.harness || '',
     }))
   } else {
     pDraft.team.enabled = false
@@ -881,6 +940,15 @@ async function saveProject(): Promise<void> {
     pDraft.err = t('选择外部 Harness 时必须选择一个已在 config.yaml 注册的 Harness')
     return
   }
+  const badMemberRunner = pDraft.team.enabled
+    ? pDraft.team.members.find(m => m.runner === 'external' && !m.harness.trim())
+    : undefined
+  if (badMemberRunner) {
+    pDraft.err = tFmt('成员 {p0} 选择外部 Harness 时必须选择一个已注册的 Harness', {
+      p0: badMemberRunner.name || badMemberRunner.id,
+    })
+    return
+  }
   try {
     await api.projectSave({
       name: pDraft.name.trim(), path: pDraft.path.trim(),
@@ -970,6 +1038,10 @@ async function saveProject(): Promise<void> {
             description: m.description.trim() || undefined,
             allow_test_scripts: m.allow_test_scripts,
             extra_prompt: m.extra_prompt.trim() || undefined,
+            produces_code: m.produces_code ?? undefined,
+            // 成员级执行器：'' = 继承项目；显式空串会清除旧覆盖（后端按显式键处理）
+            runner: m.runner,
+            harness: m.runner === 'external' ? m.harness.trim() : '',
           }
           if (m.ll_model.trim() || m.ll_protocol || m.ll_base.trim() || teamMemberKeyTouched[m.id]) {
             const mLlm: any = {}
@@ -1068,6 +1140,10 @@ const runDetailLoading = ref(false)
 const runArtifact = ref('')
 const runArtifactName = ref('')
 const runError = ref('')
+// SEC-01：当前展开 run 的事务记录（人工回滚入口）
+const txInfo = ref<TaskTransactionInfoT | null>(null)
+const txLoading = ref(false)
+const txRollbacking = ref(false)
 // 目录迁移期间锁定回放（迁移线程可能正移动当前 run 的目录）
 const runlogBusy = computed(() => store.state?.runlog_migration?.state === 'running')
 
@@ -1089,15 +1165,19 @@ async function toggleRun(r: RunSummaryT): Promise<void> {
   if (runlogBusy.value) return
   if (runOpen.value === r.run_id) {
     runOpen.value = ''; runDetail.value = null; runArtifact.value = ''
+    txInfo.value = null
     return
   }
   runOpen.value = r.run_id
   runArtifact.value = ''; runArtifactName.value = ''
   runDetail.value = null
+  txInfo.value = null
   runError.value = ''
   runDetailLoading.value = true
   try {
     runDetail.value = await api.runDetail(r.project || ui.taskDlg?.project || '', r.run_id)
+    const hasTx = (runDetail.value.artifacts || []).some(a => a.name === 'transaction.json')
+    if (hasTx) await loadTransaction(r.run_id)
   } catch (e: any) {
     runError.value = String(e?.message || e)
   } finally {
@@ -1113,6 +1193,53 @@ async function viewRunArtifact(r: RunSummaryT, name: string): Promise<void> {
   } catch (e: any) {
     runArtifact.value = `读取失败：${e?.message || e}`
   }
+}
+
+async function loadTransaction(runId: string): Promise<void> {
+  const dlg = ui.taskDlg
+  if (!dlg?.id) { txInfo.value = null; return }
+  txLoading.value = true
+  try {
+    txInfo.value = await api.taskTransaction({ project: dlg.project, id: dlg.id, run_id: runId })
+  } catch {
+    txInfo.value = null
+  } finally {
+    txLoading.value = false
+  }
+}
+
+function txIsolationLabel(value?: string): string {
+  if (value === 'runner') return t('Runner 容器')
+  if (value === 'command_prefix') return t('命令前缀沙箱')
+  return t('仅 worktree（无 OS 隔离）')
+}
+
+function rollbackRunTx(r: RunSummaryT): void {
+  const dlg = ui.taskDlg
+  if (!dlg?.id || txRollbacking.value) return
+  const base = String(txInfo.value?.transaction?.base_commit || '').slice(0, 8)
+  window.$dialog?.warning({
+    title: t('回滚任务事务'),
+    content: tFmt('将把任务 worktree 恢复到事务基线 {p0}，并删除未跟踪文件；同时终止该事务记录的进程、释放端口。已合入主工作区的改动不受影响，操作不可撤销。保留 tasks/ 与 AGENT.md。',
+      { p0: base || '-' }),
+    positiveText: t('确认回滚'),
+    negativeText: t('取消'),
+    async onPositiveClick() {
+      if (!dlg?.id) return
+      txRollbacking.value = true
+      try {
+        const res = await api.taskRollback({ project: dlg.project, id: dlg.id, run_id: r.run_id })
+        message(res.message || t('已回滚'), 'success')
+        await loadRuns()
+        await loadTransaction(r.run_id)
+        void import('../store').then(m => m.refresh(true))
+      } catch (e: any) {
+        message(String(e?.message || e), 'error')
+      } finally {
+        txRollbacking.value = false
+      }
+    },
+  })
 }
 
 function runEventLine(e: { type: string; data: Record<string, any> }): string {
@@ -1330,6 +1457,7 @@ watch(() => ui.taskDlg, async (dlg) => {
   // 运行记录：重开对话框时清空，避免看到上一个任务的 run
   runList.value = []; runOpen.value = ''; runDetail.value = null
   runArtifact.value = ''; runArtifactName.value = ''; runError.value = ''
+  txInfo.value = null; txLoading.value = false; txRollbacking.value = false
   // 打开即暂停草稿落盘（watch 填值期间不当作用户输入），填完再恢复
   draftPaused = true
   draftAvailable.value = false
@@ -1814,6 +1942,12 @@ async function newFolder(): Promise<void> {
       <div class="hint" style="margin-top:6px">
         {{ t('builtin = 内置 Agent 工具循环；external = 使用 config.yaml 注册的本机可信 CLI。外部 Harness 仅用于已启用 Git worktree 的代码任务，PM/QA 仍走 builtin；开启审查时必须配置 model_identity，硬预算需要 reports_usage。') }}
       </div>
+      <div v-if="externalHarnessBlockReason" class="hint" style="margin-top:2px;">
+        {{ t('外部 Harness 不可用：') + externalHarnessBlockReason }}
+      </div>
+      <div class="hint" style="margin-top:2px">
+        {{ t('成员级可在「项目小组」名册中单独覆盖执行器；规划/测试/审查角色运行期强制 builtin。') }}
+      </div>
     </div>
     <div class="premerge-test" style="margin-top:12px; padding:10px; border:1px solid var(--line); border-radius:6px">
       <label class="checkline">
@@ -2045,6 +2179,21 @@ async function newFolder(): Promise<void> {
                           :placeholder="m.ll_key_masked ? tFmt('已配置({p0})', { p0: m.ll_key_masked }) : t('留空继承')"
                           @update:value="teamMemberKeyTouched[m.id] = true" />
                 </div>
+              </div>
+              <div v-if="m.enabled" style="margin-top:6px; display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                <div>
+                  <label style="font-size:11px">{{ t('成员级编码执行器（留空继承项目）') }}</label>
+                  <NSelect size="small" v-model:value="m.runner" :options="memberRunnerOptions(m)" />
+                </div>
+                <div v-if="m.runner === 'external'">
+                  <label style="font-size:11px">{{ t('外部 Harness（config.yaml → harnesses）') }}</label>
+                  <NSelect size="small" v-model:value="m.harness" :options="harnessOptions" clearable
+                           :placeholder="harnessOptions.length ? '' : t('尚未注册任何 Harness')" />
+                </div>
+              </div>
+              <div v-if="m.enabled && (m.runner === 'external' || (m.runner === '' && pDraft.runner === 'external')) && memberExternalBlockReason(m)"
+                   class="hint" :style="{ marginTop: '4px', color: m.runner === 'external' ? '#d03050' : 'var(--dim)' }">
+                {{ tFmt('外部 Harness 不可用：{p0}；该成员将使用 builtin', { p0: memberExternalBlockReason(m) }) }}
               </div>
               <div style="margin-top:6px">
                 <label style="font-size:11px">{{ t('工具调用协议（留空 = 跟随全局）') }}</label>
@@ -2415,6 +2564,28 @@ async function newFolder(): Promise<void> {
                        :disabled="runlogBusy"
                        :type="runArtifactName === a.name ? 'primary' : 'default'"
                        @click="viewRunArtifact(r, a.name)">{{ a.name }}</NButton>
+            </div>
+            <div v-if="txLoading" class="hint">{{ t('加载事务记录…') }}</div>
+            <div v-else-if="txInfo?.exists && txInfo.run_id === r.run_id" class="tx-row">
+              <div class="tx-head">
+                <i class="ms sm">history</i>
+                <span>{{ t('事务') }} <b>{{ txInfo.status }}</b></span>
+                <span class="hint" style="margin:0">
+                  base {{ (txInfo.transaction?.base_commit || '').slice(0, 8) || '-' }} ·
+                  {{ txIsolationLabel(txInfo.transaction?.isolation) }}
+                  <template v-if="txInfo.transaction?.processes_killed !== undefined">
+                    · {{ t('进程') }} {{ txInfo.transaction?.processes_killed || 0 }}
+                  </template>
+                  <template v-if="txInfo.transaction?.ports_released !== undefined">
+                    · {{ t('端口') }} {{ txInfo.transaction?.ports_released || 0 }}
+                  </template>
+                </span>
+              </div>
+              <div v-if="!txInfo.rollbackable" class="hint">{{ txInfo.reason || t('当前不可回滚') }}</div>
+              <NButton v-else size="tiny" type="warning" :loading="txRollbacking"
+                       :disabled="runlogBusy" @click="rollbackRunTx(r)">
+                {{ t('回滚到此事务基线') }}
+              </NButton>
             </div>
             <pre v-if="runArtifact" class="run-artifact">{{ runArtifact }}</pre>
             <div v-if="runDetail.event_total > runDetail.events.length" class="hint">
@@ -2939,6 +3110,10 @@ label, .checkline { font-size: 12.5px; color: var(--dim); display: flex; gap: 8p
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .run-detail { padding: 8px 10px; border-top: 1px dashed var(--line); }
 .run-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.tx-row { border: 1px solid color-mix(in srgb, var(--acc, #5b8cff) 28%, transparent);
+  border-radius: 8px; padding: 8px 10px; margin: 6px 0 8px; display: flex;
+  flex-direction: column; gap: 6px; }
+.tx-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--text); }
 .run-artifact { max-height: 240px; overflow: auto; background: rgba(0, 0, 0, 0.22);
   border-radius: 6px; padding: 8px; font: 11.5px/1.5 Consolas, monospace;
   white-space: pre-wrap; word-break: break-all; margin: 0 0 8px; }

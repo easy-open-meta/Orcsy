@@ -607,9 +607,12 @@ class TaskExecutor:
 
         # 任务结束后移除 worktree：改动要么已安全合入/落地，要么已放弃，避免残留未跟踪目录。
         # 审查不通过/审查失败例外：WIP 提交保留在分支上供返工续作或人工裁决，
-        # worktree 同步保留（D8/D9：审查受阻 ≠ 成果无效）
+        # worktree 同步保留（D8/D9：审查受阻 ≠ 成果无效）。
+        # 回滚失败例外：保留现场供人工检查/二次回滚（与设计文档「失败保留现场」一致）。
         review_kept = getattr(result.review, "verdict", "") in ("fail", "error")
-        if use_worktree and result.outcome in ("done", "cancelled", "open") and not review_kept:
+        tx_failed = str((result.transaction or {}).get("status") or "") == "rollback_failed"
+        if (use_worktree and result.outcome in ("done", "cancelled", "open")
+                and not review_kept and not tx_failed):
             self.remove_worktree(wt_path=wt_path, branch=branch if self.per_task_worktree else None)
 
         controls.end(self.project.name, task.id)
@@ -679,6 +682,7 @@ class TaskExecutor:
                     transaction_out: dict | None = None) -> AgentResponse:
         use_worktree = self.is_git_repo and self.worktree_isolation and self.produces_code
         work_root = self._task_worktree(task) if use_worktree else self.project.path
+        branch = ""
         if use_worktree:
             branch = self._prepare_worktree(task)
             self.log.debug("worktree 就绪，工作分支：%s（路径 %s）", branch, work_root)
@@ -687,24 +691,58 @@ class TaskExecutor:
         cfg_tx = self.transaction_cfg
         if cfg_tx is not None and getattr(cfg_tx, "enabled", False):
             if use_worktree:
+                from .process_guard import isolation_level
+
                 tx = TaskTransaction.start(
                     work_root, run_id=getattr(recorder, "run_id", "") if recorder else "",
-                    mode=getattr(cfg_tx, "mode", "worktree"))
+                    mode=getattr(cfg_tx, "mode", "worktree"),
+                    project=self.project.name, task_id=task.id,
+                    branch=branch if use_worktree else "",
+                    isolation=isolation_level(self.exec_sandbox))
                 if tx is not None:
                     if transaction_out is not None:
                         transaction_out["tx"] = tx
                     if recorder is not None:
                         recorder.event("transaction_start", transaction_id=tx.transaction_id,
-                                       base_commit=tx.base_commit, mode=tx.mode)
+                                       base_commit=tx.base_commit, mode=tx.mode,
+                                       project=tx.project, task_id=tx.task_id,
+                                       isolation=tx.isolation)
+                        try:
+                            # 初始 running 工件：进程崩溃/强杀后仍可人工定位与回滚
+                            recorder.artifact(
+                                "transaction.json",
+                                json.dumps(tx.to_record("running"),
+                                           ensure_ascii=False, indent=2))
+                        except Exception:  # noqa: BLE001 — 台账旁路
+                            pass
+                else:
+                    reason = "无提交历史或不是 Git 仓库，无法建立事务基线"
+                    append_progress(task.path, f"ℹ 事务沙盒跳过：{reason}")
+                    if recorder is not None:
+                        try:
+                            recorder.event("transaction_skipped", reason=reason,
+                                           mode=getattr(cfg_tx, "mode", "worktree"))
+                        except Exception:  # noqa: BLE001 — 台账旁路
+                            pass
             else:
-                append_progress(task.path, "ℹ 事务沙盒跳过（未启用每任务 worktree）")
+                reason = "未启用每任务 worktree"
+                if not self.produces_code:
+                    reason = "只读角色不产生代码，无需事务"
+                append_progress(task.path, f"ℹ 事务沙盒跳过（{reason}）")
+                if recorder is not None:
+                    try:
+                        recorder.event("transaction_skipped", reason=reason,
+                                       mode=getattr(cfg_tx, "mode", "worktree"))
+                    except Exception:  # noqa: BLE001 — 台账旁路
+                        pass
 
         if self.runner == "external":
             return self._agent_loop_external(
                 task, work_root, isolated_worktree=use_worktree,
                 guide_content=guide_content,
                 stop_event=stop_event, budget_tracker=budget_tracker,
-                evidence_out=evidence_out, usage_out=usage_out)
+                evidence_out=evidence_out, usage_out=usage_out,
+                transaction=tx)
 
         # 技能正文按任务新鲜预载：read_skill 工具直接查内存，不碰文件系统；
         # env-setup 正文动态追加「镜像源测速优选」段（有测速结果时）——模型
@@ -741,6 +779,7 @@ class TaskExecutor:
                 effective_hosts=effective_hosts,
                 extra_env=self.extra_env,
                 stop_event=stop_event,
+                transaction=tx,
             )
         except Exception:
             self.log.warning("初始化调试会话失败（可忽略）", exc_info=True)
@@ -778,7 +817,8 @@ class TaskExecutor:
                           max_split_depth=self.max_split_depth,
                           llm_config=self.llm,
                           run_recorder=recorder,
-                          budget_tracker=budget_tracker)
+                          budget_tracker=budget_tracker,
+                          transaction=tx)
         client = LLMClient(self.llm)
         client.budget = budget_tracker
         if recorder is not None:
@@ -2496,7 +2536,8 @@ class TaskExecutor:
                              stop_event=None,
                              budget_tracker=None,
                              evidence_out: dict | None = None,
-                             usage_out: dict | None = None) -> AgentResponse:
+                             usage_out: dict | None = None,
+                             transaction=None) -> AgentResponse:
         """外部 Harness 编码分支：只交付工作区改动，结果真值由 Orcsy 复核。"""
         from .harness import preflight_harness, run_harness
 
@@ -2527,7 +2568,11 @@ class TaskExecutor:
                         timeout_seconds=spec.timeout_seconds)
         result = run_harness(spec, work_root=work_root, prompt=prompt,
                              stop_event=stop_event,
-                             require_usage=spec.reports_usage)
+                             require_usage=spec.reports_usage,
+                             process_sink=(
+                                 (lambda pid, pgid: transaction.note_process(
+                                     pid, pgid=pgid, kind="harness"))
+                                 if transaction is not None else None))
         for event in result.events[:50]:
             self._rec_event(
                 "harness_event", harness=self.harness_id,

@@ -94,6 +94,8 @@ server.serve_forever()
 
 def test_e2e_debug_task_lifecycle() -> None:
     root = Path(tempfile.mkdtemp(prefix="orcsy-e2e-debug-task-")).resolve()
+    # finally 里要恢复；放在 try 之前，避免 try 前段失败时变量未绑定
+    orig_dispatch = orcsy.tools.dispatch_tool
 
     try:
         proj = make_app_project(root)
@@ -136,7 +138,6 @@ def test_e2e_debug_task_lifecycle() -> None:
 
         # 动态替换脚本中的实际端口（因为 dev_server_start 会在运行时分配端口）
         # 这里用 monkeypatch 让第二步使用第一步启动生成的端口
-        orig_dispatch = orcsy.tools.dispatch_tool
 
         def custom_dispatch(ctx, name, args_json):
             import json

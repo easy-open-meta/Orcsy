@@ -156,8 +156,9 @@ def test_live_max_qa_rounds() -> None:
 
 
 def main() -> int:
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(_stdout_reconfigure):
+        _stdout_reconfigure(encoding="utf-8", errors="replace")
     test_requeue_on_cap_increase()
     test_requeue_skips_when_not_applicable()
     test_historical_qa_block_marker()

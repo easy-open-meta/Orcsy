@@ -4,7 +4,7 @@ English | [简体中文](用户指南.md)
 
 > For first-time, non-technical users: install Orcsy, connect a project, create tasks, and understand every part of the dashboard — without needing to write code.
 >
-> Version: **0.38.0**　|　Default dashboard: **http://127.0.0.1:5116**
+> Version: **0.39.0**　|　Default dashboard: **http://127.0.0.1:5116**
 >
 > **In one line: let an AI dev team clear your backlog — you approve every commit.**
 >
@@ -158,7 +158,7 @@ When it works, it:
 
 #### Steps
 
-1. Download the installer for your architecture: `orcsy-setup-0.38.0-windows-amd64.exe`, or the native `orcsy-setup-0.38.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
+1. Download the installer for your architecture: `orcsy-setup-0.39.0-windows-amd64.exe`, or the native `orcsy-setup-0.39.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
    - Gitee: <https://gitee.com/java-and-net/Orcsy/releases>
    - GitHub: <https://github.com/easy-open-meta/Orcsy/releases>
 2. Double-click it. If Windows SmartScreen appears, click **More info** → **Run anyway**.
@@ -1098,9 +1098,11 @@ harnesses:
     reports_usage: false               # required for a hard budget
 ```
 
-The dashboard can edit the same registry directly: Settings → Tools & Network → Agent tools & access → Permissions & environment → **External harness registry** (JSON, applied immediately; `{}` means all built-in).
+The dashboard can edit the same registry directly: Settings → Tools & Network → Agent tools & access → Permissions & environment → **External harness registry** (visual editor for name, executable, argv, input/output, timeout, model identity and usage reporting, with an optional JSON mode; applied immediately; `{}` means all built-in). The **Detect local CLI** button auto-detects Claude Code / Codex CLI and fills presets (Claude Code with the `Bash(python:*)` allowlist; Codex with `--approve-for-me` and the `~/.codex` config). When multiple CLIs are found, a multi-select dialog appears; review and save (works in the installed build as well).
 
-Then choose **external** and the harness under the project's **Coding runner** setting. External harnesses apply only to **code tasks with a Git worktree**; PM/QA and other read-only roles stay on the built-in agent. The harness only edits the worktree — it must not commit or push, and Orcsy recomputes the diff and decides whether the result can land. It must emit exactly one final JSONL line `{"type":"result","status":"completed|blocked|error","summary":"..."}`; progress events are optional. If review is enabled without `model_identity`, or a hard budget is enabled without trustworthy usage, preflight refuses to start (fail closed). Real Claude Code integration and cross-platform acceptance are still pending (M3).
+Then choose **external** and the harness under the project's **Coding runner** setting. External harnesses apply only to **code tasks with a Git worktree**; PM/QA and other read-only roles stay on the built-in agent. The harness only edits the worktree — it must not commit or push, and Orcsy recomputes the diff and decides whether the result can land. It must emit exactly one final JSONL line `{"type":"result","status":"completed|blocked|error","summary":"..."}`; progress events are optional. If review is enabled without `model_identity`, or a hard budget is enabled without trustworthy usage, preflight refuses to start (fail closed). Named adapters for Claude Code and Codex CLI are complete and validated on Windows and Linux (M3): they complete real code changes and tests, and Orcsy recomputes the diff before landing. Stop, abnormal exit, missing login and network failure all fail closed; key CLI stderr errors are surfaced in task notes.
+
+Team members can override the runner and harness individually in the project's **Project Team** roster (leave empty to inherit the project). The dashboard disables the external option and shows the reason when the project is not a Git repository, contains nested repositories (gitlinks), has per-task worktree isolation disabled, has no registered harness, or the member's role does not produce code.
 
 
 ---
@@ -1111,11 +1113,12 @@ Off by default. When enabled it applies only to code tasks with a **per-task Git
 
 - On cancellation or execution error, rolls back worktree files to the commit captured at task start and removes untracked code files;
 - Keeps `tasks/` and `AGENT.md` so the task queue and project guide are not deleted;
-- Records `dev_server_*` services started by the run (stopped by the existing cleanup path);
+- Records and cleans up `run_command` process groups, `dev_server_*` services, browser and external Harness processes started by the run; verifies port release after rollback (POSIX process groups / Windows process tree, the latter best-effort);
 - Review / CI / quality failures **do not roll back** by default; results are kept for rework;
-- A failed rollback keeps the worktree and marks `transaction_rollback_failed` for manual handling.
+- A failed rollback keeps the worktree/branch and marks `transaction_rollback_failed` for manual handling;
+- In the task dialog, expand a run under **Run history** to see transaction status/baseline/isolation/process-port counts. While the worktree is still retained, **Roll back to this transaction baseline** is available (dashboard login session only, confirmation required, audited).
 
-Database writes, external APIs, host-wide temp files and side effects in other system directories are **out of scope**; this is not a full OS sandbox. Configure under `transactional_sandbox` in `config.yaml`; the dashboard offers an enable switch and rollback triggers under **Advanced execution**.
+Strong isolation is still provided by the **Runner container** (`run_command`/LSP) or the command-prefix sandbox; the transaction only cleans up and is not an OS sandbox. Database writes, external APIs, host-wide temp files and side effects in other system directories are **out of scope**. Configure under `transactional_sandbox` in `config.yaml`; the dashboard offers an enable switch and rollback triggers under **Advanced execution**.
 
 ### 10.13 Multi-Model Agent Project Team
 
@@ -1421,7 +1424,7 @@ Task run details now include a full-process event stream replay: beyond existing
 - **Planned tool calls** (tool names + argument summaries);
 - **Tool execution results** (full result text, 4KB truncation).
 
-Open task details → "Run records" → click a run_id to expand the event stream. Events are sanitized (API keys and sensitive values never leave local).
+Open task details → "Run records" → click a run_id to expand the event stream. Events are sanitized (API keys and sensitive values never leave local). If the run has a transaction record, the expanded view also shows its status, baseline, isolation level and a **Roll back to this transaction baseline** button (available while the worktree is retained).
 
 ### 10.27 Task comments and @-mentioning members for an opinion
 

@@ -18,8 +18,9 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-if hasattr(sys.stdout, "reconfigure"):  # GBK 控制台打不出 ✅ 等字符
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+_stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)  # GBK 控制台打不出 ✅ 等字符
+if callable(_stdout_reconfigure):
+    _stdout_reconfigure(encoding="utf-8", errors="replace")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -144,8 +145,12 @@ def check_parse_server_delay() -> None:
     assert d({"retry-after": "0.8"}) == 0.8
     # Anthropic/OpenAI 兼容网关的「距重置还有多久」时长串
     assert d({"x-ratelimit-reset-requests": "6m0s"}) == 120.0  # 6*60 被 120 封顶
-    assert abs(d({"anthropic-ratelimit-requests-reset": "1.5s"}) - 1.5) < 1e-6
-    assert abs(d({"x-ratelimit-reset-tokens": "250ms"}) - 0.5) < 1e-6  # 下限 0.5
+    reset_requests = d({"anthropic-ratelimit-requests-reset": "1.5s"})
+    assert reset_requests is not None
+    assert abs(reset_requests - 1.5) < 1e-6
+    reset_tokens = d({"x-ratelimit-reset-tokens": "250ms"})
+    assert reset_tokens is not None
+    assert abs(reset_tokens - 0.5) < 1e-6  # 下限 0.5
     assert d({}) is None and d(None) is None
     # 秒数极小值归一为 0.5，避免 0 等待空转
     assert d({"retry-after": "0"}) == 0.5

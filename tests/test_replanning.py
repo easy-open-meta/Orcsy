@@ -13,8 +13,9 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-if hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(encoding="utf-8", errors="surrogateescape")
+_stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
+if callable(_stdout_reconfigure):
+    _stdout_reconfigure(encoding="utf-8", errors="surrogateescape")
 
 from orcsy.config import ProjectConfig, ReplanConfig, resolve_replan, validate_replan
 from orcsy.replanning import (apply_replan, consider_replan, list_plans,

@@ -139,8 +139,9 @@ def check_web_roundtrip() -> None:
 
 
 def main() -> int:
-    if hasattr(sys.stdout, "reconfigure"):  # GBK 控制台打不出 ✅ 等字符
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)  # GBK 控制台打不出 ✅ 等字符
+    if callable(_stdout_reconfigure):
+        _stdout_reconfigure(encoding="utf-8", errors="replace")
     check_prompt_section()
     check_config_roundtrip()
     check_web_roundtrip()

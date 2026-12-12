@@ -275,8 +275,9 @@ def check_transaction_rollback() -> None:
 
 
 def main() -> int:
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(_stdout_reconfigure):
+        _stdout_reconfigure(encoding="utf-8", errors="replace")
     # 测试固定文件后端：避免开发机的真实 OS 凭据库被写入/读取
     os.environ["ORCSY_SECRET_BACKEND"] = "file"
     check_file_backend()

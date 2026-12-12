@@ -46,6 +46,8 @@
 | `/api/task/delete` / `/api/task/clear` | POST | 删除 / 清空任务（连同其评论） |
 | `/api/task/reorder` | POST | 任务排序 |
 | `/api/task/stop` | POST | 强制停止执行中的任务 |
+| `/api/task/transaction` | GET | 任务最近一次（或 `run_id` 指定）事务摘要：状态/base_commit/isolation/worktree_exists/rollbackable/进程端口计数 |
+| `/api/task/rollback` | POST | 人工回滚任务事务 `{project, id, run_id?}`：恢复 worktree 到事务基线并清理进程/端口；仅看板登录会话，API Key 拒绝；执行中/已回滚/worktree 不存在时 400 |
 | `/api/project` | POST | 新建/编辑项目（含小组、专属模型/审查覆盖、合入前 CI 门禁 `ci` 与确定性质量门 `quality_gate`；`original_name` 供改名） |
 | `/api/project/delete` / `/api/project/discard` / `/api/project/resume` | POST | 移除 / 丢弃 / 熔断恢复 |
 | `/api/project/commit` | POST | 人工把关提交：`{project, message, push?}` |
@@ -81,6 +83,11 @@
   白名单内；非法结构/重复步骤名/超时越界返回 `400`。`quality_gate.fail_on` 取
   `major`（默认，blocker/major 阻断）或 `blocker`，`exclude` 为相对项目根的 glob 数组。
   两者默认关闭，未配置时任务执行与合入行为完全不变。
+- `POST /api/project` 的 `team.members[]` 支持成员级 `runner`（`""` 继承项目 /
+  `builtin` / `external`）与 `harness`（external 时必须引用注册表）；键缺失 = 保持该成员
+  原值，显式 `""` = 清除覆盖；`produces_code` 缺键同样保持原值。`GET /api/state` 的
+  `team.members[]` 返回原始覆盖值，`team_members_effective[]` 返回最终生效的
+  `runner` / `harness`（不产出代码的角色已回落 `builtin`）。
 
 ## 已知非契约端点（会变，勿依赖）
 

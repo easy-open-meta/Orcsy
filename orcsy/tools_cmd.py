@@ -415,34 +415,44 @@ def _kill_process_tree(proc: subprocess.Popen) -> None:
     proc.kill() 只杀直接子进程：Windows 上孙进程（如 powershell 里 Start-Job
     拉起的服务器）继承 stdout/stderr 管道句柄，仍握着管道就等不到 EOF，
     调用方随后的 communicate() 会永久挂起。taskkill /T 按父子关系整树终止，
-    管道句柄随之释放；非 Windows 无此问题（进程组已隔离），kill 即可。
+    管道句柄随之释放；POSIX 在 run_command 启动时已 `start_new_session=True`，
+    这里按进程组 killpg 才能覆盖孙进程（仅对独立进程组生效，避免误杀 App 组）。
     """
-    if not proc.poll():
-        if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                startupinfo=_windows_startupinfo(),
-                creationflags=_NO_WINDOW,
-            )
-            if proc.poll() is None:  # taskkill 失败（如权限）：兜底直杀
-                proc.kill()
-        else:
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            startupinfo=_windows_startupinfo(),
+            creationflags=_NO_WINDOW,
+        )
+        if proc.poll() is None:  # taskkill 失败（如权限）：兜底直杀
             proc.kill()
+        return
+    try:
+        pgid = os.getpgid(proc.pid)
+        if pgid != os.getpgrp():
+            os.killpg(pgid, 9)
+            return
+    except (OSError, ProcessLookupError):
+        pass
+    proc.kill()
 
 
 def kill_running_children() -> int:
     """终止所有仍在运行的 Agent 子进程，返回终止数量。供程序退出时调用。"""
     killed = 0
     with _CHILD_PROCS_LOCK:
-        for proc in list(_CHILD_PROCS):
-            try:
-                proc.kill()
-                killed += 1
-            except OSError:
-                pass
+        procs = list(_CHILD_PROCS)
         _CHILD_PROCS.clear()
+    for proc in procs:
+        try:
+            _kill_process_tree(proc)
+            killed += 1
+        except Exception:  # noqa: BLE001 — 退出清理尽力而为
+            pass
     return killed
 
 
@@ -526,10 +536,12 @@ def tool_run_command(ctx: ToolContext, args: dict) -> str:
             ctx, command, timeout, verification_kind, tool_name)
     # 新装工具（本进程 PATH 快照里没有）自动到常见安装目录解析
     command = _resolve_new_install(command)
+    original_cmd0 = Path(command[0]).name if command else ""
     command = apply_command_sandbox(ctx, command)
     log.debug("run_command: %s (cwd=%s)", command, ctx.root)
     try:
-        # Windows 上用任务对象/进程树终止：start_new_session 让整组进程可一并 kill；
+        # Windows 上用任务对象/进程树终止；POSIX 建独立进程组，超时/停止时可
+        # killpg 覆盖孙进程（否则 nohup/shell 派生的后台进程会逃逸）。
         # env 带上扩充 PATH：go 等工具派生子进程（编译器/链接器）时也能找到兄弟工具。
         # 输出按字节捕获后自适应解码（utf-8 → ANSI 回退）：原生命令（cmd/findstr）
         # 按 ANSI 代码页输出中文路径，utf-8 强解会打成乱码
@@ -541,6 +553,7 @@ def tool_run_command(ctx: ToolContext, args: dict) -> str:
             env=_augmented_env(ctx),
             startupinfo=_windows_startupinfo(),
             creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | _NO_WINDOW,
+            start_new_session=(os.name == "posix"),
         )
     except FileNotFoundError:
         # 给可行动指引：模型常据此判断工具链缺失并转 blocked/调整方案，
@@ -552,6 +565,13 @@ def tool_run_command(ctx: ToolContext, args: dict) -> str:
                 "若确认未安装，按 env-setup 技能安装；该项目若无法安装此工具链，"
                 "不要反复重试，调用 finish（action=blocked）说明缺少的环境。")
     register_child_proc(proc)
+    transaction = getattr(ctx, "transaction", None)
+    if transaction is not None:
+        try:
+            pgid = os.getpgid(proc.pid) if os.name == "posix" else proc.pid
+            transaction.note_process(proc.pid, pgid=pgid, cmd0=original_cmd0)
+        except Exception:  # noqa: BLE001 — 事务台账旁路
+            log.debug("登记 run_command 进程失败（忽略）", exc_info=True)
     try:
         stdout, stderr = _wait_with_stop(ctx, proc, timeout)
         code = proc.returncode
@@ -561,6 +581,11 @@ def tool_run_command(ctx: ToolContext, args: dict) -> str:
         return f"错误：命令超时（>{timeout}s）\n{e.out[:MAX_OUTPUT_CHARS]}"
     finally:
         unregister_child_proc(proc)
+        if transaction is not None:
+            try:
+                transaction.prune_dead_processes()
+            except Exception:  # noqa: BLE001 — 事务台账旁路
+                pass
     return _format_command_output(
         code, _decode_proc_output(stdout), _decode_proc_output(stderr))
 
@@ -594,6 +619,12 @@ def _run_command_via_runner(ctx: ToolContext, command: list[str], timeout: int,
     runner = get_runner()
     if runner is None:  # 理论上调用方已判断；防御式兜底
         return "错误：Runner 配置异常"
+    transaction = getattr(ctx, "transaction", None)
+    if transaction is not None:
+        try:
+            transaction.runner_used = True
+        except Exception:  # noqa: BLE001 — 事务台账旁路
+            pass
     try:
         result = runner.run(
             command,
@@ -602,6 +633,8 @@ def _run_command_via_runner(ctx: ToolContext, command: list[str], timeout: int,
             env=dict(ctx.extra_env or {}),
             allowed_commands=ctx.allowed_commands,
             stop_event=ctx.stop_event,
+            transaction_id=getattr(getattr(ctx, "transaction", None),
+                                   "transaction_id", ""),
         )
     except RunnerUnavailable as e:
         return ("错误：Runner 不可用（"

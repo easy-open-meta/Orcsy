@@ -149,8 +149,9 @@ def test_bug_gate() -> None:
 
 
 def main() -> int:
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(_stdout_reconfigure):
+        _stdout_reconfigure(encoding="utf-8", errors="replace")
     test_strip_result_preserves_body()
     test_result_summary_ignores_markers()
     test_set_status_twice_keeps_scope()

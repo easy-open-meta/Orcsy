@@ -73,6 +73,8 @@ def test_save_settings_section_and_secret_contract() -> None:
         save_config(config)
         state = AppState(config, Scheduler(config), log_path=str(root / "orcsy.log"))
         _assert_masked_output(state)
+        # payloads 恒非空；先绑定，避免静态检查认为循环可能不执行
+        persisted = config
 
         payloads = [
             {"notify": {"sound": False, "system": True}},

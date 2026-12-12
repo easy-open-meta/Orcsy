@@ -1,7 +1,7 @@
 # Orcsy 未来开发路线图（Development Roadmap）
 
 > 状态：**规划与演进蓝图**
-> 初始制定版本：**v0.21.0**　|　当前版本：**v0.38.0**
+> 初始制定版本：**v0.21.0**　|　当前版本：**v0.39.0**
 > 核心演进主线：**从「单兵执行」到「多角色项目小队协同」，再到「具备自愈、长期团队记忆与智能演进的工业级无人研发组织」**。
 >
 > **当前优先级（2026-11-28 重估）**：V1 R1~R6、Phase 1/2 的角色扩展、冲突自愈与 DAG，
@@ -33,9 +33,9 @@
 > 均为**待实测参考值**，不作为硬性承诺。
 > **2026-12-05 P0/P1 落地进展**：VAL-01/CI 门禁、SEC-02/03、CTX-01/02、ORC-01、
 > OBS-01、ECO-01/02、latest/stable 与安全审查证据（离线密钥扫描、CVE 显式状态、
-> 完成证据）均已实现（未发版）；通用 Harness M0/M1 已实现（执行器 external 分支与配置接线），M2 部分完成，M3 真机验收待做；SEC-01 事务沙盒 MVP（worktree 文件回滚）已实现；
+> 完成证据）均已实现（未发版）；通用 Harness M0/M1 已实现（执行器 external 分支与配置接线），M2 部分完成，M3 真机验收待做（**2026-12-12 已收尾，见 §8 Harness 行**）；SEC-01 事务沙盒 MVP（worktree 文件回滚）已实现；
 > 看板已补 SEC-03/CTX-01/ORC-01 配置与指标卡片/逐日趋势图；评测入口已落地。
-> **2026-12-06 P1 增补**：CTX-01 v2（Go/Rust/C#/Java/Kotlin 符号、类方法作用域、本地导入依赖图、mtime/size 增量缓存、项目级覆盖）、CTX-02 v2（通用协议前置的跨项目共享前缀 + 95% 固定基准）、ORC-01（`/api/replan` + 看板重规划历史 + 项目级覆盖）、OBS-01 v2（created_at/finished_at、等待时间、人工修订时间、可验收补丁口径、审查问题采纳/误报率）、VAL-02（审查裁剪与问题统计）、安全审查（OSV/离线 CVE、默认独立安全审查轮、按 Agent 消息级回放）已实现；SEC-01 强隔离、Harness M3、S4/S5 等仍按原优先级保留。
+> **2026-12-06 P1 增补**：CTX-01 v2（Go/Rust/C#/Java/Kotlin 符号、类方法作用域、本地导入依赖图、mtime/size 增量缓存、项目级覆盖）、CTX-02 v2（通用协议前置的跨项目共享前缀 + 95% 固定基准）、ORC-01（`/api/replan` + 看板重规划历史 + 项目级覆盖）、OBS-01 v2（created_at/finished_at、等待时间、人工修订时间、可验收补丁口径、审查问题采纳/误报率）、VAL-02（审查裁剪与问题统计）、安全审查（OSV/离线 CVE、默认独立安全审查轮、按 Agent 消息级回放）已实现；SEC-01 强隔离、Harness M3、S4/S5 等仍按原优先级保留（**2026-12-12：SEC-01 进程/端口与人工回滚已收尾；强隔离按 Runner/命令前缀复用，见 §8**）。
 > **2026-12-06 安全架构重排**：新增 P0「凭据安全」：API Key 从 config.yaml 迁入
 > OS 凭据库（DPAPI/Keychain/Secret Service），配置只保留 `api_key_ref`；Runner
 > 保持**单个共享容器**，不按任务多开，LSP 继续在 Runner 内执行；Windows 无 Docker
@@ -44,8 +44,14 @@
 > **2026-12-06 P0 已落地**：SEC-04 SecretStore/`api_key_ref` 启动迁移与看板保存、
 > SEC-05 Runner 健康状态/LSP 空闲回收均已实现并部署验证；剩余 Windows 本地沙箱
 > （P1）与 LSP 运行时下载（P2）不在本轮范围。
+> **2026-12-09 新增需求（2026-12-10 定 P2）**：新增
+> [`design-task-sources.md`](design-task-sources.md)（设计稿待评审）：批量添加 +
+> 禅道（REST API v1）/ Azure DevOps 任务源，**排 P2**，目标 0.39.0+；M1 批量添加
+> 无外部依赖可先行，M2~M6 合计 14~18 人日，不阻塞 1.0，详见 §8.7。0.38.0 已交付的
+> 外部告警、分层循环护栏、任务看门狗与配置热重载补登记到 §8.2。
 > **1.0 门槛剩余 S4 生产金丝雀与 S5 发布工程**，
 > S1~S3 的已交付不等于所有退出标准都已实证通过（见 §7）。
+> **2026-12-11 决定：1.0 暂不发布，S1~S5 与发布出口证据整体移到最后（P3 · 最后）。**
 > 新增质量/发布主线：四阶段流程优先补合入前重测、可复现机器门禁、风险审批与
 > latest/stable 更新通道；它们是增强项，是否纳入 1.0 门槛须先按 §8 的决策点确定，
 > 不把评估稿当既成政策。通用 Harness 为 P1 可选差异化能力，先做 M0 契约与安全
@@ -293,6 +299,9 @@ Phase 3 完整知识召回与测试资产沉淀排在 1.0.0 后。详细设计�
 > 生效」而非质量奖**——minor 升级保证配置/数据/API 向后兼容，补丁可安全替换
 > 生产环境。门槛本质是「敢承诺不弄坏用户的配置与数据」，S1~S5 即为此而设
 > （S=Stability，编号刻意避开 V1 已用的 M0~M6）。
+>
+> **2026-12-11 状态：1.0 暂不发布，本节 S1~S5 全部后置至路线的最后一段**，
+> 退出标准与证据要求不变；只调整排期，不降低门槛（排期见 §8）。
 
 | 编号 | 改造项 | 关键交付 | 退出标准 |
 | --- | --- | --- | --- |
@@ -354,7 +363,23 @@ S4 覆盖最后一段日历时间，进入正式 1.0 金丝雀后仅接受经评
 
 ---
 
-## 8. 剩余工作优先级（2026-12-04 纳入外部优化需求后重排）
+## 8. 剩余工作优先级（2026-12-04 重排，2026-12-09 增补任务源）
+
+**2026-12-09 增补**：新增任务源需求（批量添加 + 禅道 / Azure DevOps），经 2026-12-10
+确认排 **P2**（设计稿待评审，见 §8.7）；0.38.0 已交付的外部告警与分层循环护栏补登记
+到 §8.2。任务源为单向导入、外部内容按不可信输入处理，不纳入 1.0 门槛。
+
+**2026-12-11 重排（1.0 暂不发布）**：1.0 不再作为近期目标，**S1–S5 与发布出口证据
+（S1–S3 核验、S4 金丝雀、S5 支持窗口、发布完整性与回退演练、阶段③默认强制）
+统一移到最后（P3 后置）**，只在准备冻结 1.0 时再启动，周期与退出标准不变（见 §7）。
+当前主线按「非 1.0 的未完成能力」排序：**0.39.0 发版 → Harness M3 收尾（Linux +
+异常/停止验收）→ SEC-01 剩余（进程/端口事务、强隔离、人工回滚）→ 安全审查保留量
+与默认门禁策略 → SEC-06 Windows 无 Docker 沙箱（条件启动）→ P2 任务源（M1 批量
+添加可随时插入）**。1.0 之前不再把 S 系进度计入日常排期。
+**2026-12-12 进展**：Harness M3 收尾已完成（Windows + Ubuntu 24.04 双端真实 CLI，
+停止/异常退出/未登录/断网场景系统验收；见 [`design-generic-harness.md`](design-generic-harness.md) §8）；
+SEC-01 收尾也已完成（进程/端口台账、自动清理、人工回滚入口；见 §8 P1 行与
+[`design-transaction-sandbox.md`](design-transaction-sandbox.md)）。下一项为 0.39.0 发版。
 
 **2026-12-04 重排**：按「先可信、再效能、后体验」重排。P0 收敛为三项可信工作：
 确定性质量门（VAL-01，与阶段② CI 门禁合并）、写操作/命令风险分级（SEC-02）、
@@ -383,7 +408,7 @@ ECO-01/02 为 P1；CTX-03、VAL-02、ORC-02、OBS-02 为 P2。逐项分析见 §
 | **P0 · 凭据安全 ✅ 已实现（未发版）** | OS 凭据库 + `api_key_ref` 迁移（SEC-04） | **已实现**（2026-12-06）：`keyring`（Windows Credential Manager / macOS Keychain / Linux Secret Service）优先，headless 降级 0600 `secrets.json` 或 `ORCSY_SECRET_BACKEND=env`；全局/审查/项目/预设/小组成员 Key 启动时自动迁移，config.yaml 只存 ref；看板保存直接写凭据库，`/api/state` 只出掩码与后端状态。**不替代 Runner**，解决的是静态泄露而非 Agent 身份。见 [`design-credential-security.md`](design-credential-security.md) |
 | **P0 · 执行隔离 ✅ 已实现（持续验证）** | 单个共享 Runner + LSP-in-Runner（SEC-05） | Docker Compose 固定一个 `orcsy-runner`，不按任务多开；Runner 只挂 `/projects`，`/data` 为空 tmpfs；`run_command` 与 LSP（multilspy）均走 Runner；Runner 不可用 fail closed。看板「高级执行」展示 Runner 健康（15s 缓存）；Runner 内 LSP 查询串行化并 30 分钟空闲回收。剩余：LSP 运行时版本矩阵 |
 | P1 · Windows 原生隔离 🚧 未实现 | 无 Docker 场景的本地低权限执行沙箱（SEC-06） | Windows 原生下若关闭 Runner，Agent 与 App 同用户，OS 凭据库不能阻止其读取；需低权限用户/AppContainer/Job Object + 文件 ACL，隔离 `%LOCALAPPDATA%` 与用户凭据库。工作量大，非默认路径 |
-| P1 · 安全执行 🚧 SEC-01 MVP 已实现 | 事务性沙盒（SEC-01） | **MVP 已实现**（2026-12-05，默认关）：任务级事务记录 worktree 基线；任务取消/执行异常可按配置回滚文件（reset + clean，保留 tasks/AGENT.md）、记录临时服务；事务 ID/回滚结果入 RunLog 与 `transaction.json`，失败保留现场标记 `transaction_rollback_failed`。审查/CI/质量门失败默认保留成果供返工。**剩余**：任意命令的进程/端口事务、容器/命名空间强隔离、人工回滚入口。见 [`design-transaction-sandbox.md`](design-transaction-sandbox.md) |
+| P1 · 安全执行 ✅ 已实现 | 事务性沙盒（SEC-01） | **MVP 已实现**（2026-12-05，默认关）：任务级事务记录 worktree 基线；任务取消/执行异常可按配置回滚文件（reset + clean，保留 tasks/AGENT.md）、记录临时服务；事务 ID/回滚结果入 RunLog 与 `transaction.json`。**2026-12-12 收尾**：新增进程/端口台账（`run_command` 进程组、`dev_server_*`、浏览器、外部 Harness、Runner 内命令），commit/rollback 时终止并校验端口释放；POSIX `start_new_session`+`killpg`，Windows `taskkill /T`（best effort）；事务记录持久化 work_root/branch/isolation/run_id，支持 `GET /api/task/transaction` 预览与 `POST /api/task/rollback` 人工回滚（看板运行记录内按钮、审计、RunLog `transaction_manual_rollback`）；修复 `rollback_failed` 仍删 worktree 的 bug；无法建立事务时写 `transaction_skipped` 原因。强隔离仍复用 Runner 容器 / `command_prefix`，**不新增每任务容器/命名空间**。见 [`design-transaction-sandbox.md`](design-transaction-sandbox.md) |
 | P1 · 上下文成本 ✅ 已实现 | 代码图谱索引与搜索范围锁定（CTX-01） | **已实现（v2）**（2026-12-06）：多语言符号（Python/JS/TS/Vue/Go/Rust/C#/Java/Kotlin/C/C++/PHP/Ruby/Swift/Scala/Dart 等）、类方法作用域、本地导入依赖图、mtime/size 增量磁盘缓存与项目级覆盖；`code_map` 支持 `imports/dependents`；其他常见源码后缀先进入路径索引。见 [`design-code-graph.md`](design-code-graph.md) |
 | P1 · 上下文成本 ✅ 已实现 | 稳定前缀与 KV Cache 友好提示词（CTX-02） | **已实现（v2）**（2026-12-06）：通用输出/结束协议前置，`# 角色` 之前形成跨项目共享前缀；`prompt_cache` 记录 prefix/shared hash；用量页展示缓存命中率；新增固定基准（500 行指南下 96.68%，目标 ≥95%）。见 [`design-prompt-cache.md`](design-prompt-cache.md) |
 | P1 · 编排 ✅ 已实现 | 动态重规划触发器（ORC-01） | **已实现（v2）**（2026-12-06）：计划快照、三类触发、下游阻断、次数上限；新增 `GET /api/replan` 与看板「重规划历史」弹窗；项目级 `replan` 部分覆盖全局。见 [`design-replanning.md`](design-replanning.md) |
@@ -392,11 +417,7 @@ ECO-01/02 为 P1；CTX-03、VAL-02、ORC-02、OBS-02 为 P2。逐项分析见 §
 | P1 · 评测 ✅ 已实现 | 评测工件可导出（ECO-02） | **已实现**（2026-12-05）：`--export` 导出报告/清单/工具 schema/策略快照/提示词模板/运行轨迹（脱敏）/复现说明/SHA-256 校验和；看板「评测」页支持清单预览、后台生成报告、结果查看、下载报告 JSON 与导出工件包（验收命令受项目命令白名单约束）。见 [`design-evaluation.md`](design-evaluation.md) |
 | P1 · 发布 ✅ 已实现 | latest/stable 更新通道（阶段④） | **已实现**（2026-12-05）：`update.channel`（默认 latest）——latest 取最高版本 Release，stable 取说明标注「发布通道：stable」的最新 Release，无标记明确报错；在线检查改拉 Release 列表，附件/架构/SHA256 流程不变；手动导入仍可升降级；设置页可切换；`build/release.py --channel stable / --promote` 只改说明不重构建。见 [`design-update-channel.md`](design-update-channel.md) |
 | P1 · 安全审查 🚧 部分实现 | 安全审查与完成证据、日志回放（阶段①②） | **部分实现**：离线密钥扫描、CVE 显式状态、完成证据、独立确定性安全审查轮（默认开启）与按 Agent 消息级回放（`/api/runs/detail?agent=`）已落地；剩余保留量调优与默认门禁策略评估。 |
-| P1 · Harness 🚧 M1 已实现 | 通用 Harness M0→M2 + Claude Code 首验 | **M0/M1 已实现（2026-12-05）**：`orcsy/harness.py` 提供绝对路径/argv、`shell=False`、最小环境、JSONL 单终结事件、超时/停止杀进程树、输出上限、脱敏与 fail-closed 预检；顶层 `harnesses` 注册表 + 项目/成员 `runner`/`harness`；`TaskExecutor` external 分支把 CLI 结果映射回既有审查/提交/落地链路，改动真值由 Orcsy 重算，claims 指纹含 Harness 摘要；假 CLI 端到端测试通过。M2 部分完成：项目设置可选执行器/Harness、设置页可直接编辑 `harnesses` 注册表（JSON），中英文说明已补；**待补**：成员级看板选择、无 Git 禁用原因、M3 Claude Code Windows/Linux 真机验收 |
-| P1 · 暂缓 | S1–S3 退出证据核验 + S4 金丝雀（1.0 出口） | 真实旧配置迁移/升级恢复/API 契约核对；正式 4–8 周真实任务观察，发现缺陷优先修复而非继续叠功能；仍是 1.0 门槛，仅排期后移 |
-| P1 · 暂缓 | S5 发布支持窗口与发布验证（签名暂缓，1.0 出口） | CHANGELOG 已有规范；当前未签名，SHA256 仅防损坏不认证发布者；支持窗口/安装验证待实证，签名出口仍未完成 |
-| P1 · 暂缓 | 合入前在最新已验收基线重测（阶段③） | 已实现项目级 opt-in + 显式 argv 门禁、隔离候选/超时/白名单/停止；小组 stage 候选包含已落地增量且拒绝额外脏工作区；默认强制及真实项目并发验收仍待试点 |
-| P1 · 暂缓 | 发布完整性与回退演练 | 本轮校验最终附件摘要、演练手动恢复；更新通道/上一可用版本恢复和 SW 缓存后续设计；自签名与公众发布者信任不等价，不以同源 SHA256 认证身份 |
+| P1 · Harness ✅ M3 已通过 | 通用 Harness M0→M3 + Claude Code / Codex 双端验收 | **M0/M1 已实现（2026-12-05）**：`orcsy/harness.py` 提供绝对路径/argv、`shell=False`、最小环境、JSONL 单终结事件、超时/停止杀进程树、输出上限、脱敏与 fail-closed 预检；顶层 `harnesses` 注册表 + 项目/成员 `runner`/`harness`；`TaskExecutor` external 分支把 CLI 结果映射回既有审查/提交/落地链路，改动真值由 Orcsy 重算，claims 指纹含 Harness 摘要；假 CLI 端到端测试通过。**M2 已完成（2026-12-10）**：项目设置可选执行器/Harness、设置页可视化编辑 `harnesses` 注册表（可切换 JSON，含本机 CLI 一键检测预设，安装版同样支持）、中英文说明；项目小组成员可单独覆盖执行器/Harness（留空继承项目），生效摘要回显最终执行器；项目非 Git、含嵌套仓库、未启用每任务 worktree、未注册 Harness 或非代码角色时前端禁用 external 并说明原因。**M3 首验（2026-12-11）**：Windows 真机 Claude Code 2.1.341 与 Codex CLI 0.166.0 经 `orcsy/harness_adapters/` 协议桥完成真实编码任务，均可自行执行单测；Orcsy 重算 diff 后安全合入。**M3 收尾（2026-12-12）**：Ubuntu 24.04.5 真机 Claude Code 2.1.220 / Codex 0.166.0 通过完整 TaskExecutor 任务（146.7s / 25.4s），停止 8s 内 cancelled 且无残留进程，异常退出 0.8~7.3s error，未登录 2.7s/14.2s error，断网由 150s 超时兜底且无假完成；新增 `--claude-home` 隔离凭据目录、stderr 错误行回填摘要、`tests/test_harness_adapters.py` 与可复跑 `tools/harness/m3_acceptance.py`。**剩余**：Gemini/OpenCode 与远程 Harness/强隔离（P3 轨道），不阻塞 0.39.0 |
 | P2 | 进度状态外化（CTX-03） | 进度写入独立文件或结构化存储，Agent 按需读取摘要而非全量对话历史；状态更新带版本与时间，支持断点续跑；需定义状态文件格式与并发写入策略 |
 | P2 · 审查发现验证 ✅ 已实现 | LLM 审查定位调整与审查发现验证（VAL-02） | **已实现（首版+统计）**（2026-12-06）：文件/行号核实、未核实展示、审查裁剪；OBS-01 `review_issues` 聚合采纳率/误报率（结构性代理）；结果随 `review.json` 留档 |
 | P2 | 智能并行、写入单线程（ORC-02） | 并行 Agent 只生成候选补丁或独立分支结果；共享分支写入由单一协调器串行完成；合并前检查冲突与候选来源，记录并行任务与合并决策。可复用现有 worktree 隔离与合并锁，新增候选补丁管理 |
@@ -405,8 +426,13 @@ ECO-01/02 为 P1；CTX-03、VAL-02、ORC-02、OBS-02 为 P2。逐项分析见 §
 | P2 | QA 测试资产、外部知识引用、历史召回与运行异常转任务 | 分别依赖可运行测试门禁、出网控制/格式冻结、部署监控；完整 RAG 与资产沉淀排在 1.0 后，轻量引用注入可独立评估 |
 | P2 | 文本协议 think 区兜底解析、功能开关/一键版本回滚 | 先防排练性调用误执行；开关须兼容配置迁移，版本回滚须先验证包与配置可降级边界 |
 | P2 · 开发者体验 🚧 未实现 | LSP 运行时按需下载管理器 | Windows 原生模式优先检测系统 Node/Go/Rust/JDK/.NET；缺失时用户显式选择下载固定版本便携运行时，SHA256/签名校验、License 展示、离线导入/卸载/回滚；Docker 模式不下载 Windows 运行时 |
+| P2 · 任务源 🚧 设计稿待评审 | 批量添加 + 禅道 / Azure DevOps 任务源接入 | **设计稿**（2026-12-09，未开始编码，目标 0.39.0+）：M1 批量添加（2~3 人日，无外部依赖可先行）；M2 Task Source 抽象 + SecretStore/egress/调度改造 → M3 禅道 REST v1 → M4 Azure DevOps → M5 前端来源管理 → M6 文档/回归，合计 14~18 人日（M7 插件化可选）。单向导入，不写回外部面板、不做附件/评论同步、不支持禅道 18.x 以下；外部内容按不可信输入处理，可选强制人工审批。§11 尚有 6 项待确认决策。见 [`design-task-sources.md`](design-task-sources.md) |
 | P3 | Codex 及后续具名 adapter、远程 Harness/OS 强隔离 | Claude Code 证实契约后用 Codex 检验抽象；Gemini/OpenCode、强隔离和远程接入分别估算，不宣称任意 CLI 零配置 |
 | P3 | OneDrive/SharePoint、模型档位 UI、只读聚合契约 | Graph provider 与现有 S3 协议不同；`extra_body` 已可传模型参数；`GET /api/state/export` 按需启动 |
+| **P3 · 最后（1.0 出口，1.0 暂不发布）** | S1–S3 退出证据核验 + S4 金丝雀 | 真实旧配置迁移/升级恢复/API 契约核对；正式 4–8 周真实任务观察，发现缺陷优先修复而非继续叠功能；**排在所有非 1.0 工作之后**，退出标准不变 |
+| **P3 · 最后（1.0 出口，1.0 暂不发布）** | S5 发布支持窗口与发布验证（签名暂缓） | CHANGELOG 已有规范；当前未签名，SHA256 仅防损坏不认证发布者；支持窗口/安装验证待实证，签名出口仍未完成；随 S1–S4 一起后置 |
+| **P3 · 最后（发布主线）** | 合入前在最新已验收基线重测（阶段③） | 已实现项目级 opt-in + 显式 argv 门禁、隔离候选/超时/白名单/停止；小组 stage 候选包含已落地增量且拒绝额外脏工作区；**默认强制**与真实项目并发验收随发布主线后置，opt-in 能力已可用 |
+| **P3 · 最后（1.0 出口，1.0 暂不发布）** | 发布完整性与回退演练 | 校验最终附件摘要、演练手动恢复；更新通道/上一可用版本恢复和 SW 缓存后续设计；自签名与公众发布者信任不等价，不以同源 SHA256 认证身份；随 S5 后置 |
 
 ### 8.1 执行顺序与交叉约束
 
@@ -431,9 +457,10 @@ ECO-01/02 为 P1；CTX-03、VAL-02、ORC-02、OBS-02 为 P2。逐项分析见 §
 5. **发布与差异化（P1，可与 P0 并行但不得抢改动面）**：latest/stable 先定通道
    与晋级政策；安全审查证据与日志回放补强；Harness 按 M0→M1 假 CLI→M2 配置/UI
    →M3 Claude Code 首验单独推进。它们与质量门/审查/RunLog 共享文件时串行集成。
-6. **1.0 门槛不变（P1 暂缓）**：S1–S3 核验、S5 签名与支持窗口、阶段③合入前重测
-   试点、发布完整性演练仍按 §7 退出标准执行；S1–S5 未全部退出不发 1.0.0，本次新增
-   P0/P1 项不自动纳入 1.0 门槛。开始正式金丝雀后不再混入未验收新能力。
+6. **1.0 门槛不变（2026-12-11 起整体后置）**：S1–S3 核验、S5 签名与支持窗口、
+   阶段③合入前重测、发布完整性演练统一排到所有非 1.0 工作之后；**1.0 暂不发布，
+   不排期**，待准备冻结时再按 §7 退出标准执行，不因后置而降低标准。本次新增
+   P0/P1/P2 项不自动纳入 1.0 门槛。开始正式金丝雀后不再混入未验收新能力。
 7. **UI OTA 最后**：发布通道与回退规则就绪后再开；UI OTA 默认关闭，
    不用于掩盖需后端修复的缺陷。
 
@@ -462,6 +489,13 @@ Phase 3 完整 RAG 与资产沉淀排在 1.0 后；1.0 按 §7 出口标准判�
 [`design-release-quality-gaps.md`](design-release-quality-gaps.md)、
 [`design-generic-harness.md`](design-generic-harness.md)、
 [`design-dashboard-ota.md`](design-dashboard-ota.md)。
+
+0.38.0 已交付运维与稳定性增强：外部告警（SMTP 邮件与 Webhook，7 类事件、
+事件级开关、冷却/重复提醒、SecretStore 凭据与出网白名单，默认关闭）、分层循环护栏
+（`orcsy/loop_guard.py`，同参数/同结果/窗口内重复/轮询工具四维，只读与轮询豁免）、
+任务看门狗与执行状态保护、配置热重载（保存即生效；host/port 与手改 config.yaml 仍需
+重启）、跨平台命令引导，以及嵌套仓库提交说明、升级结果标记等修复。告警设计见
+[`design-alerts.md`](design-alerts.md)，护栏设计见 [`design-loop-guard.md`](design-loop-guard.md)。
 
 ### 8.3 新增需求（2026-11-28，已于 2026-11-30 实现）：任务评论区与任务级人类审批
 
@@ -656,3 +690,48 @@ LSP 运行时管理器    → Windows 原生按需下载，不默认静默安装
 **待决策**：headless SecretStore 降级方式（0600 文件/环境变量/外部 Secret 服务）；
 Windows 无 Docker 是否正式支持；LSP 下载源与签名策略；是否引入短期 token/远程
 凭据代理；迁移失败时拒绝启动还是明文告警运行（安全模式建议拒绝启动）。
+
+### 8.7 新增需求（2026-12-09，P2）：批量添加与第三方 DevOps 任务源
+
+> 设计稿：[`design-task-sources.md`](design-task-sources.md)（状态：**待评审**，
+> 尚未开始编码，目标 0.39.0+）。本节只登记范围、优先级与边界；未决项取值以设计
+> 文档 §11 的确认结果为准。
+
+**背景与目标**：现有任务来源只有手写任务文件与单个仓库 Issues 导入。新增两类：
+
+1. **批量添加（M1）**：文本框粘贴多行标题（支持 Markdown 列表与行首 `[P1]`/`P1:`
+   优先级）一次创建多个任务，逐行返回 created/skipped/errors，部分成功不回滚；
+2. **外部任务源（Task Source）**：项目绑定多个第三方面板，按需/定时拉取指定面板或
+   列表的未完成事项，生成标准 `tasks/*.md`。首批适配**禅道（REST API v1，仅 18.x+）**
+   与 **Azure DevOps（Cloud / Server）**；Trello 因纯云无自托管已移出首批。
+
+**优先级：P2，不阻塞 1.0**。理由：设计稿待评审，§11 尚有 6 项待确认决策（禅道实际
+版本/子路径、是否回写状态、是否支持 CSV/Excel、凭据迁移、同步入口合并、插件化）；
+外部正文直接进入 Agent 提示词，须按不可信输入处理，安全复核通过后再实施。
+
+**里程碑与工作量**（单人顺序开发，M1 可与 M2~M4 并行）：
+
+| 阶段 | 内容 | 人日 |
+| --- | --- | --- |
+| M1 | 批量添加（API + 服务 + UI + 测试） | 2~3 |
+| M2 | Task Source 抽象、配置/SecretStore/egress/调度改造、导入内核 | 3~4 |
+| M3 | 禅道适配器 + 契约测试 | 2~3 |
+| M4 | Azure DevOps 适配器 + HTML→MD + 契约测试 | 2.5~3 |
+| M5 | 前端来源管理（绑定/测试/选面板/预览勾选/同步）+ 三语 i18n | 2.5~3 |
+| M6 | 文档、示例配置、回归与安全复核 | 2 |
+| **合计** | 不含 M7（插件化任务源，视第三方需求再排期，8~12 人日） | **14~18 人日** |
+
+**明确不做（一期）**：任务状态/评论回写外部面板（保持单向导入，与现有 Issues
+语义一致）；附件下载、评论同步、字段全量镜像；禅道 18.x 以下旧接口；外部用户 →
+Orcsy 角色的自动映射（仅可选手工映射表，二期）。
+
+**安全边界**：凭据只进 SecretStore，`/api/state`、审计与错误信息一律脱敏；
+`base_url` 只允许 http(s) 且拒绝带用户名的 URL，来源主机自动加入 egress 白名单；
+导入正文沿用来源横幅 + 20k 截断，不执行正文指令，可选按来源写入
+`requires_human_approval: true`；同步/绑定操作写审计（来源 ID、导入/跳过数量，
+不记正文与凭据）。
+
+**风险登记**：禅道版本差异与子路径（测试连接探测版本并明确提示 + 契约测试 +
+真实实例验收）；ADO 正文 HTML 转换保真度不足（保留原文链接 + 截断提示）；
+轮询触发平台限流（间隔下限 60s、单次上限、429/Retry-After 退避）；删除导入任务
+后被重新导入（与 Issues 行为一致并写入文档，二期可加已导入索引）。

@@ -251,8 +251,13 @@ def _parse_event(line: str) -> dict | None:
 
 def run_harness(spec: HarnessSpec, *, work_root: Path, prompt: str,
                 stop_event=None, extra_env_allow: list[str] | None = None,
-                require_usage: bool | None = None) -> HarnessResult:
-    """启动并收敛一次外部 Harness；不抛异常，所有失败都体现在结果里。"""
+                require_usage: bool | None = None,
+                process_sink=None) -> HarnessResult:
+    """启动并收敛一次外部 Harness；不抛异常，所有失败都体现在结果里。
+
+    `process_sink(pid, pgid)` 可选：任务事务用它登记 Harness 进程组，任务收口时
+    可清理 CLI 派生的后台进程；登记失败不得影响运行。
+    """
     started = _now_iso()
     if require_usage is None:
         require_usage = spec.reports_usage
@@ -310,6 +315,13 @@ def run_harness(spec: HarnessSpec, *, work_root: Path, prompt: str,
         return HarnessResult(status="error", summary="Harness 启动失败",
                              diagnostics=redact_text(str(e)),
                              started_at=started, finished_at=_now_iso())
+
+    if process_sink is not None:
+        try:
+            pgid = os.getpgid(proc.pid) if os.name == "posix" else proc.pid
+            process_sink(proc.pid, pgid)
+        except Exception:  # noqa: BLE001 — 台账旁路
+            log.debug("登记 Harness 进程失败（忽略）", exc_info=True)
 
     events: list[dict] = []
     diagnostics: list[str] = []

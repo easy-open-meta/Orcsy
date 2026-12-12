@@ -99,7 +99,9 @@ def check_auth(tmp: Path) -> None:
 def check_missing_file(tmp: Path) -> None:
     sub = tmp / "noauth2"
     sub.mkdir(parents=True, exist_ok=True)
-    start(PORTS[2], make_state(sub, "", None))
+    # 显式指定一个不存在的日志路径：不能依赖进程级 logger/配置目录里是否恰好
+    # 有历史 logs/orcsy.log，否则在开发机上会读到旧日志导致误报。
+    start(PORTS[2], make_state(sub, "", sub / "missing.log"))
     code, _, body = req(PORTS[2], "/api/logs")
     assert code == 200 and body.get("ok") is True and body.get("log_tail") == "", (code, body)
     print("ok: 日志文件不存在 → 空串不报错")

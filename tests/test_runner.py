@@ -30,27 +30,50 @@ def check_runner() -> None:
     client = RunnerClient(tcp=server.address)  # type: ignore[arg-type]
     try:
         result = client.run(
-            ["python", "-c", "print('RUNNER_OK')"],
+            [sys.executable, "-c", "print('RUNNER_OK')"],
             cwd=root, timeout=10, allowed_commands=["python"])
         assert result.code == 0 and "RUNNER_OK" in result.stdout, result
         assert not result.timed_out and not result.cancelled
 
         result = client.run(
-            ["python", "-c", "import time; time.sleep(5)"],
+            [sys.executable, "-c", "import time; time.sleep(5)"],
             cwd=root, timeout=1, allowed_commands=["python"])
         assert result.timed_out, result
 
         stop = threading.Event()
         threading.Timer(0.5, stop.set).start()
         result = client.run(
-            ["python", "-c", "import time; time.sleep(10)"],
+            [sys.executable, "-c", "import time; time.sleep(10)"],
             cwd=root, timeout=20, allowed_commands=["python"],
             stop_event=stop)
         assert result.cancelled, result
 
+        # 任务事务：Runner 内命令派生的后台进程按 tx 登记，tx_cleanup 回收
+        box: dict = {}
+
+        def _tx_run() -> None:
+            box["result"] = client.run(
+                [sys.executable, "-c",
+                 "import subprocess,sys,time; "
+                 "subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']); "
+                 "time.sleep(60)"],
+                cwd=root, timeout=30, allowed_commands=["python"],
+                transaction_id="tx-test")
+
+        thread = threading.Thread(target=_tx_run, daemon=True)
+        thread.start()
+        time.sleep(1.5)
+        snapshot = client.snapshot_transaction("tx-test")
+        assert snapshot["processes"], snapshot
+        cleaned = client.cleanup_transaction("tx-test")
+        assert cleaned["killed"] >= 1, cleaned
+        thread.join(timeout=20)
+        assert not thread.is_alive(), "tx_cleanup 后 Runner 命令应结束"
+        assert client.snapshot_transaction("tx-test")["processes"] == []
+
         try:
             client.run(
-                ["python", "-c", "print(1)"],
+                [sys.executable, "-c", "print(1)"],
                 cwd=root.parent, timeout=5, allowed_commands=["python"])
             raise AssertionError("cwd 越出 root 应被拒绝")
         except RunnerError:
@@ -61,7 +84,7 @@ def check_runner() -> None:
         try:
             ctx = ToolContext(root=root)
             out = tool_run_command(ctx, {
-                "command": ["python", "-c", "print('VIA_RUNNER')"],
+                "command": [sys.executable, "-c", "print('VIA_RUNNER')"],
                 "timeout_seconds": 10,
             })
             assert "退出码 0" in out and "VIA_RUNNER" in out, out
@@ -96,7 +119,7 @@ x = foo()
         set_runner_for_tests(bad)
         try:
             out = tool_run_command(ToolContext(root=root), {
-                "command": ["python", "-c", "print('SHOULD_NOT_RUN')"],
+                "command": [sys.executable, "-c", "print('SHOULD_NOT_RUN')"],
                 "timeout_seconds": 5,
             })
             assert "Runner 不可用" in out, out
@@ -132,8 +155,9 @@ def check_unavailable() -> None:
 
 
 def main() -> int:
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(_stdout_reconfigure):
+        _stdout_reconfigure(encoding="utf-8", errors="replace")
     check_unavailable()
     check_runner()
     print("\nRunner 自检全部通过 ✅")

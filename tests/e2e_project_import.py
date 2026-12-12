@@ -22,8 +22,9 @@ os.environ.setdefault('NO_PROXY', '127.0.0.1,localhost')  # 本机回环不走�
 import urllib.request
 from pathlib import Path
 
-if hasattr(sys.stdout, "reconfigure"):  # GBK 控制台打不出 ✅ 等字符
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+_stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)  # GBK 控制台打不出 ✅ 等字符
+if callable(_stdout_reconfigure):
+    _stdout_reconfigure(encoding="utf-8", errors="replace")
 
 from orcsy.config import LLMConfig, load_config
 from orcsy.llm import FinishSignal, LLMClient, finish_response
@@ -231,6 +232,7 @@ def check_thinking_log(root: Path) -> None:
         client.reset("system")
         try:
             client.run_task_loop("做个任务", ToolContext(root=root))
+            raise AssertionError("run_task_loop 应以 FinishSignal 结束")
         except FinishSignal as sig:
             resp = finish_response(sig.payload)
         assert resp.action == "completed", resp.action

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { NAutoComplete, NButton, NCard, NDynamicTags, NInput, NInputNumber, NModal, NProgress, NSelect, NSwitch, NTag, NTabs, NTabPane, NTooltip } from 'naive-ui'
+import { NAutoComplete, NButton, NCard, NCheckbox, NDynamicTags, NInput, NInputNumber, NModal, NProgress, NSelect, NSwitch, NTag, NTabs, NTabPane, NTooltip } from 'naive-ui'
 import { computed, nextTick, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
-import { api, type AppStateT, type AuditEntryT, type MirrorRowT, type ModelInfo } from '../api'
+import { api, type AppStateT, type AuditEntryT, type HarnessPresetT, type MirrorRowT, type ModelInfo } from '../api'
 import { beginRestartWait, openDirBrowser, settingsSection, store } from '../store'
 import { cmpVersion, fmtTokens, fmtVer } from '../utils'
 import { miIcon } from '../mi'
@@ -177,6 +177,7 @@ const SETTING_SEARCH_OPTIONS: SettingSearchItem[] = [
   { id: 'tools-sandbox', section: 'tools', label: '最小权限执行层', match: '最小权限执行层', aliases: 'sandbox 沙箱 bwrap firejail', tab: 'perms' },
   { id: 'tools-codegraph', section: 'tools', label: '代码图谱', match: '代码图谱', aliases: 'code graph 索引', tab: 'perms' },
   { id: 'tools-replan', section: 'tools', label: '重规划', match: '重规划', aliases: 'replan 动态重规划', tab: 'perms' },
+  { id: 'tools-harness', section: 'tools', label: '外部 Harness 注册表', match: '外部 Harness 注册表', aliases: 'harness 外部执行器 cli 编码执行器', tab: 'perms' },
   { id: 'mirrors-tab', section: 'mirrors', label: '镜像源管理与测速', match: '镜像源管理与测速选源', aliases: 'mirror 镜像 测速' },
   { id: 'egress-list', section: 'egress', label: '出网白名单', match: '出网白名单', aliases: 'egress 网络 白名单' },
   { id: 'notify-sound', section: 'notify', label: '提示音', match: '提示音', aliases: 'sound 声音 提醒' },
@@ -782,6 +783,29 @@ const txSandboxDraft = reactive({
 })
 const harnessDraft = ref('{}')
 const harnessSaving = shallowRef(false)
+const harnessJsonMode = ref(false)
+interface HarnessRow {
+  id: number
+  name: string
+  executable: string
+  argsText: string
+  input: 'stdin' | 'prompt_file'
+  output: 'jsonl' | 'text'
+  timeout_seconds: number
+  model_identity: string
+  reports_usage: boolean
+  expanded: boolean
+}
+let harnessRowSeq = 1
+const harnessRows = ref<HarnessRow[]>([])
+const harnessInputOptions = computed(() => [
+  { label: it('stdin（标准输入）'), value: 'stdin' },
+  { label: it('prompt_file（写入临时文件并传路径）'), value: 'prompt_file' },
+])
+const harnessOutputOptions = computed(() => [
+  { label: it('jsonl（结构化终结事件，自动判成功）'), value: 'jsonl' },
+  { label: it('text（仅诊断，不自动判成功）'), value: 'text' },
+])
 const harnessExample = computed(() => JSON.stringify({
   'local-coder': {
     executable: '/opt/coder/bin/coder',
@@ -790,6 +814,147 @@ const harnessExample = computed(() => JSON.stringify({
     model_identity: '', reports_usage: false,
   },
 }, null, 2))
+
+function rowsFromHarnessRegistry(registry: Record<string, any>): HarnessRow[] {
+  return Object.entries(registry || {}).map(([name, spec]) => ({
+    id: harnessRowSeq++,
+    name,
+    executable: String(spec?.executable || ''),
+    argsText: Array.isArray(spec?.args) ? spec.args.join('\n') : '',
+    input: spec?.input === 'prompt_file' ? 'prompt_file' : 'stdin',
+    output: spec?.output === 'text' ? 'text' : 'jsonl',
+    timeout_seconds: Number(spec?.timeout_seconds) || 1800,
+    model_identity: String(spec?.model_identity || ''),
+    reports_usage: !!spec?.reports_usage,
+    expanded: false,
+  }))
+}
+
+function harnessRegistryFromRows(): Record<string, any> {
+  const out: Record<string, any> = {}
+  for (const row of harnessRows.value) {
+    const name = row.name.trim()
+    if (!name) throw new Error(it('Harness 名称不能为空'))
+    if (!/^[A-Za-z0-9_-]+$/.test(name)) {
+      throw new Error(tFmt('Harness 名称不合法：{p0}（只允许字母/数字/下划线/连字符）', { p0: name }))
+    }
+    if (out[name]) throw new Error(tFmt('Harness 名称重复：{p0}', { p0: name }))
+    const executable = row.executable.trim()
+    if (!executable) throw new Error(tFmt('Harness {p0} 的可执行文件不能为空', { p0: name }))
+    if (!/^([A-Za-z]:[\\/]|\/)/.test(executable)) {
+      throw new Error(tFmt('Harness {p0} 的可执行文件必须是绝对路径', { p0: name }))
+    }
+    const timeout = Math.trunc(Number(row.timeout_seconds) || 0)
+    out[name] = {
+      executable,
+      args: row.argsText.split('\n').map(s => s.replace(/\r$/, '')).filter(s => s.length > 0),
+      input: row.input,
+      output: row.output,
+      timeout_seconds: timeout > 0 ? timeout : 1800,
+      model_identity: row.model_identity.trim(),
+      reports_usage: row.reports_usage,
+    }
+  }
+  return out
+}
+
+function addHarnessRow(): void {
+  harnessRows.value.push({
+    id: harnessRowSeq++,
+    name: '', executable: '', argsText: '',
+    input: 'stdin', output: 'jsonl', timeout_seconds: 1800,
+    model_identity: '', reports_usage: false,
+    expanded: true,  // 手动新增时展开，方便直接填写
+  })
+}
+
+const harnessDetecting = shallowRef(false)
+
+const harnessPickVisible = ref(false)
+const harnessPickRows = ref<{ preset: HarnessPresetT; selected: boolean }[]>([])
+
+function addHarnessPresets(presets: HarnessPresetT[]): string[] {
+  const added: string[] = []
+  for (const p of presets) {
+    if (harnessRows.value.some(r => r.name.trim() === p.name)) continue
+    harnessRows.value.push({
+      id: harnessRowSeq++,
+      name: p.name,
+      executable: p.spec.executable,
+      argsText: p.spec.args.join('\n'),
+      input: p.spec.input,
+      output: p.spec.output,
+      timeout_seconds: p.spec.timeout_seconds,
+      model_identity: p.spec.model_identity,
+      reports_usage: !!p.spec.reports_usage,
+      expanded: false,  // 检测填入的预设默认折叠，避免拉高页面
+    })
+    added.push(p.version ? `${p.name}（${p.version}）` : p.name)
+  }
+  if (added.length) {
+    harnessJsonMode.value = false
+    harnessDraft.value = JSON.stringify(harnessRegistryFromRows(), null, 2)
+  }
+  return added
+}
+
+async function detectHarnessPresets(): Promise<void> {
+  harnessDetecting.value = true
+  try {
+    const res = await api.harnessPresets()
+    const candidates = (res.presets || []).filter(
+      p => !harnessRows.value.some(r => r.name.trim() === p.name))
+    if (!candidates.length) {
+      message()?.((res.presets || []).length
+        ? it('检测到的预设已存在于注册表，未重复添加')
+        : (res.message || it('未检测到可用的外部 CLI（Claude Code / Codex）。请先安装，并确认 CLI 可在本机执行。')))
+      return
+    }
+    if (candidates.length === 1) {
+      const added = addHarnessPresets(candidates)
+      message()?.(tFmt('已填入本机预设：{p0}；请检查参数后保存', { p0: added.join('、') }))
+      return
+    }
+    harnessPickRows.value = candidates.map(p => ({ preset: p, selected: true }))
+    harnessPickVisible.value = true
+  } catch (e: any) {
+    message()?.(e.message, 'error')
+  } finally {
+    harnessDetecting.value = false
+  }
+}
+
+function confirmHarnessPick(): void {
+  const selected = harnessPickRows.value.filter(r => r.selected).map(r => r.preset)
+  if (!selected.length) {
+    message()?.(it('请至少选择一个 CLI'))
+    return
+  }
+  const added = addHarnessPresets(selected)
+  harnessPickVisible.value = false
+  if (added.length) {
+    message()?.(tFmt('已填入本机预设：{p0}；请检查参数后保存', { p0: added.join('、') }))
+  }
+}
+
+function toggleHarnessJsonMode(): void {
+  try {
+    if (harnessJsonMode.value) {
+      // JSON → 可视化：先解析，非法时留在 JSON 模式并提示
+      const parsed = JSON.parse(harnessDraft.value || '{}')
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error(it('Harness 注册表必须是 JSON 对象（名称 → 启动契约）'))
+      }
+      harnessRows.value = rowsFromHarnessRegistry(parsed)
+      harnessJsonMode.value = false
+    } else {
+      harnessDraft.value = JSON.stringify(harnessRegistryFromRows(), null, 2)
+      harnessJsonMode.value = true
+    }
+  } catch (e: any) {
+    message()?.(e.message, 'error')
+  }
+}
 const txRollbackOptions = computed(() => [
   { label: it('用户取消任务'), value: 'cancelled' },
   { label: it('执行异常（模型/进程错误）'), value: 'execution_error' },
@@ -1322,7 +1487,9 @@ watch(() => store.state, (s) => {
   txSandboxDraft.enabled = tx?.enabled ?? false
   txSandboxDraft.rollback_on = [...(tx?.rollback_on
     ?? ['cancelled', 'execution_error'])]
-  harnessDraft.value = JSON.stringify(s.harnesses ?? {}, null, 2)
+  const harnesses = s.harnesses ?? {}
+  harnessDraft.value = JSON.stringify(harnesses, null, 2)
+  harnessRows.value = rowsFromHarnessRegistry(harnesses)
   const cg = s.code_graph_cfg
   codeGraphDraft.enabled = cg?.enabled ?? false
   codeGraphDraft.max_files = cg?.max_files ?? 5000
@@ -2253,13 +2420,19 @@ async function toggleAutostart(enabled: boolean): Promise<void> {
 async function saveHarnessRegistry(): Promise<void> {
   harnessSaving.value = true
   try {
-    const parsed = JSON.parse(harnessDraft.value || '{}')
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error(it('Harness 注册表必须是 JSON 对象（名称 → 启动契约）'))
+    let parsed: Record<string, any>
+    if (harnessJsonMode.value) {
+      parsed = JSON.parse(harnessDraft.value || '{}')
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error(it('Harness 注册表必须是 JSON 对象（名称 → 启动契约）'))
+      }
+      harnessRows.value = rowsFromHarnessRegistry(parsed)
+    } else {
+      parsed = harnessRegistryFromRows()
+      harnessDraft.value = JSON.stringify(parsed, null, 2)
     }
     await api.config({ harnesses: parsed })
     message()?.(it('Harness 注册表已保存并生效'))
-    harnessDraft.value = JSON.stringify(parsed, null, 2)
     void import('../store').then(m => m.refresh(true))
   } catch (e: any) {
     message()?.(e.message, 'error')
@@ -4038,7 +4211,7 @@ const protocolOptions = computed(() => [
                     <NSwitch v-model:value="txSandboxDraft.enabled" />
                     <span style="font-weight: 600; font-size: 13px; color: var(--text);">{{ it('任务级事务沙盒') }}</span>
                   </div>
-                  <span class="hint" style="margin-top: 6px;">{{ it('仅对启用每任务 Git worktree 的代码任务生效：任务取消或执行异常时回滚 worktree 文件，并停止本次启动的临时服务。审查/CI/质量门失败默认保留成果供返工。数据库、外部 API 与系统其他目录的副作用不在回滚范围。') }}</span>
+                  <span class="hint" style="margin-top: 6px;">{{ it('仅对启用每任务 Git worktree 的代码任务生效：任务取消或执行异常时回滚 worktree 文件，并终止本次任务登记的进程、释放端口；审查/CI/质量门失败默认保留成果供返工。强隔离仍由 Runner 容器或命令前缀提供（配置了才生效），本功能只做清理，不是 OS 沙箱；数据库、外部 API 与系统其他目录的副作用不在回滚范围。') }}</span>
                 </label>
                 <div v-if="txSandboxDraft.enabled" style="margin-top: 8px;">
                   <label>{{ it('回滚触发条件') }}</label>
@@ -4049,18 +4222,95 @@ const protocolOptions = computed(() => [
               </div>
 
               <div class="group-card" style="margin-bottom: 12px; padding: 12px;">
-                <div style="font-size: 13px; font-weight: 600; margin-bottom: 8px; color: var(--text);">
-                  <i class="ms sm">extension</i> {{ it('外部 Harness 注册表') }}
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 8px;">
+                  <div style="font-size: 13px; font-weight: 600; color: var(--text);">
+                    <i class="ms sm">extension</i> {{ it('外部 Harness 注册表') }}
+                  </div>
+                  <div style="display:flex; align-items:center; gap:6px;">
+                    <NButton size="tiny" quaternary type="primary" :loading="harnessDetecting"
+                             @click="detectHarnessPresets">
+                      <i class="ms sm">search</i> {{ it('检测本机 CLI') }}
+                    </NButton>
+                    <NButton size="tiny" quaternary type="primary" @click="toggleHarnessJsonMode">
+                      {{ harnessJsonMode ? it('可视化编辑') : it('JSON 编辑') }}
+                    </NButton>
+                  </div>
                 </div>
                 <div class="hint" style="margin-bottom: 8px;">
                   {{ it('名称 → 启动契约。executable 必须是绝对路径；output=jsonl 时终结事件需为 {"type":"result","status":"completed|blocked|error","summary":"..."}。') }}
                 </div>
-                <NInput v-model:value="harnessDraft" type="textarea" :rows="8"
-                        :placeholder="harnessExample" />
-                <div style="display:flex; justify-content:flex-end; margin-top:8px;">
-                  <NButton size="small" type="primary" :loading="harnessSaving"
-                           @click="saveHarnessRegistry">{{ it('保存 Harness 注册表') }}</NButton>
-                </div>
+                <template v-if="!harnessJsonMode">
+                  <div v-if="harnessRows.length === 0" class="hint" style="margin-bottom: 8px;">
+                    {{ it('尚未注册任何 Harness。点击「添加 Harness」填写启动契约，保存后即可在项目设置里选择 external。') }}
+                  </div>
+                  <div v-for="(h, i) in harnessRows" :key="h.id"
+                       style="border:1px solid var(--line); border-radius:6px; margin-bottom:8px; background:var(--card);">
+                    <div style="display:flex; align-items:center; gap:8px; padding:8px 10px; cursor:pointer;"
+                         @click="h.expanded = !h.expanded">
+                      <i class="ms sm" :style="{ transform: h.expanded ? 'rotate(180deg)' : 'none', transition: 'transform .15s' }">expand_more</i>
+                      <span style="font-weight:600; font-size:12.5px; white-space:nowrap;">{{ h.name.trim() || it('未命名 Harness') }}</span>
+                      <span class="hint" style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin:0;">
+                        {{ h.executable.trim() || it('未设置可执行文件') }}
+                      </span>
+                      <NTag v-if="h.reports_usage" size="tiny" round :bordered="false" type="info">usage</NTag>
+                      <NButton size="tiny" quaternary type="error" @click.stop="harnessRows.splice(i, 1)">{{ it('删除') }}</NButton>
+                    </div>
+                    <div v-show="h.expanded" style="padding:0 10px 10px;">
+                      <div class="duo">
+                        <div class="f1">
+                          <label>{{ it('名称（字母/数字/下划线/连字符）') }}</label>
+                          <NInput v-model:value="h.name" placeholder="local-coder" />
+                        </div>
+                        <div class="f2">
+                          <label>{{ it('可执行文件（绝对路径）') }}</label>
+                          <NInput v-model:value="h.executable" placeholder="/opt/coder/bin/coder 或 D:/tools/coder.exe" />
+                        </div>
+                      </div>
+                      <label>{{ it('参数 argv（每行一个，按顺序传给可执行文件）') }}</label>
+                      <NInput v-model:value="h.argsText" type="textarea" :rows="3"
+                              :placeholder="it('每行一个参数，例如：') + '\nrun\n--output\njsonl'" />
+                      <div class="duo">
+                        <div class="f1">
+                          <label>{{ it('输入方式') }}</label>
+                          <NSelect v-model:value="h.input" :options="harnessInputOptions" />
+                        </div>
+                        <div class="f2">
+                          <label>{{ it('输出格式') }}</label>
+                          <NSelect v-model:value="h.output" :options="harnessOutputOptions" />
+                        </div>
+                        <div class="f1">
+                          <label>{{ it('超时（秒，1~86400）') }}</label>
+                          <NInputNumber v-model:value="h.timeout_seconds" :min="1" :max="86400" />
+                        </div>
+                      </div>
+                      <div class="duo">
+                        <div class="f1">
+                          <label>{{ it('模型身份（开启审查时必填）') }}</label>
+                          <NInput v-model:value="h.model_identity" placeholder="claude-sonnet-4-5" />
+                        </div>
+                        <div class="f2" style="display:flex; align-items:flex-end;">
+                          <label class="checkline" style="margin:0;">
+                            <NSwitch size="small" v-model:value="h.reports_usage" />
+                            <span style="font-size:12px">{{ it('终结事件报告可信用量（硬预算必需）') }}</span>
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <NButton size="small" @click="addHarnessRow">{{ it('+ 添加 Harness') }}</NButton>
+                    <NButton size="small" type="primary" :loading="harnessSaving"
+                             @click="saveHarnessRegistry">{{ it('保存 Harness 注册表') }}</NButton>
+                  </div>
+                </template>
+                <template v-else>
+                  <NInput v-model:value="harnessDraft" type="textarea" :rows="8"
+                          :placeholder="harnessExample" />
+                  <div style="display:flex; justify-content:flex-end; margin-top:8px;">
+                    <NButton size="small" type="primary" :loading="harnessSaving"
+                             @click="saveHarnessRegistry">{{ it('保存 Harness 注册表') }}</NButton>
+                  </div>
+                </template>
               </div>
 
               <div class="group-card" style="padding: 12px;">
@@ -4404,6 +4654,28 @@ const protocolOptions = computed(() => [
       </section>
     </div>
   </div>
+    <NModal v-model:show="harnessPickVisible" preset="card"
+            style="width: 560px; max-width: 92vw;"
+            :title="it('选择要添加的外部 CLI')">
+      <div class="hint" style="margin-bottom: 10px;">
+        {{ it('检测到多个本机 CLI。勾选需要注册的项目，确认后会填入表单（尚未保存）。') }}
+      </div>
+      <div v-for="row in harnessPickRows" :key="row.preset.name"
+           style="border:1px solid var(--line); border-radius:6px; padding:10px; margin-bottom:8px;">
+        <label class="checkline" style="margin:0;">
+          <NCheckbox v-model:checked="row.selected" />
+          <span style="font-weight:600;">{{ row.preset.label }}</span>
+          <NTag size="tiny" round type="info">{{ row.preset.version }}</NTag>
+        </label>
+        <div class="hint" style="margin-top:4px;">{{ row.preset.notes }}</div>
+      </div>
+      <template #footer>
+        <div style="display:flex; justify-content:flex-end; gap:8px;">
+          <NButton size="small" @click="harnessPickVisible = false">{{ it('取消') }}</NButton>
+          <NButton size="small" type="primary" @click="confirmHarnessPick">{{ it('添加选中项') }}</NButton>
+        </div>
+      </template>
+    </NModal>
 </template>
 <style scoped>
 .settings { padding: 0 20px; display: flex; flex-direction: column; gap: 14px; }

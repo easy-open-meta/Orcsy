@@ -201,7 +201,7 @@ footer{border-top:1px solid var(--line);padding:36px 0 44px;color:var(--faint);f
 <blockquote>
 <p>面向第一次接触 Orcsy
 的普通使用者：不需要懂编程，也能完成安装、接入项目、创建任务，并看懂看板上的每一条信息。</p>
-<p>适用版本：<strong>0.38.0</strong>　|　默认看板地址：<strong><a
+<p>适用版本：<strong>0.39.0</strong>　|　默认看板地址：<strong><a
 href="http://127.0.0.1:5116">http://127.0.0.1:5116</a></strong></p>
 <p><strong>一句话：把积压的任务交给 AI 开发小组，最终提交仍由你确认。</strong></p>
 </blockquote>
@@ -419,9 +419,9 @@ GLM、Kimi、OpenAI、通义千问等）；</li>
 </ul>
 <h4 id="安装步骤">安装步骤</h4>
 <ol type="1">
-<li>打开项目发布页，按机器架构下载安装包：<code>orcsy-setup-0.38.0-windows-amd64.exe</code>；ARM64
+<li>打开项目发布页，按机器架构下载安装包：<code>orcsy-setup-0.39.0-windows-amd64.exe</code>；ARM64
 机器可优先用原生
-<code>orcsy-setup-0.38.0-windows-arm64.exe</code>（amd64 包也能在 ARM64
+<code>orcsy-setup-0.39.0-windows-arm64.exe</code>（amd64 包也能在 ARM64
 Win11 上通过仿真安装运行）。
 <ul>
 <li>Gitee：<a
@@ -1920,8 +1920,12 @@ class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb14-1"><a href=
 <span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">model_identity</span><span class="kw">:</span><span class="at"> </span><span class="st">&quot;&quot;</span><span class="at">                 </span><span class="co"># 开启审查时必填</span></span>
 <span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">reports_usage</span><span class="kw">:</span><span class="at"> </span><span class="ch">false</span><span class="at">               # 硬预算开启时必须为 true</span></span></code></pre></div>
 <p>看板也可直接维护同一份注册表：设置 → 工具与网络 → Agent
-工具与访问权限 → 权限模式与环境 →「外部 Harness 注册表」，用 JSON
-编辑并保存，立即生效；空对象表示全部走内置 Agent。</p>
+工具与访问权限 → 权限模式与环境 →「外部 Harness
+注册表」，支持可视化添加/编辑（名称、可执行文件、argv、输入/输出、超时、模型身份与用量上报），也可切换
+JSON 编辑；保存后立即生效，空注册表表示全部走内置 Agent。「检测本机
+CLI」可自动探测 Claude Code / Codex CLI 并填入预设（Claude 含
+<code>Bash(python:*)</code> 放行；Codex 使用 <code>--approve-for-me</code> 与
+<code>~/.codex</code> 配置），检测到多个 CLI 时弹窗多选；确认后保存（安装版同样支持）。</p>
 <p>然后在项目设置「编码执行器」选择 external 与该 Harness。外部 Harness
 只在<strong>已启用 Git worktree 的代码任务</strong>上生效，PM/QA
 等只读角色仍走内置 Agent；它只负责改动工作区，不
@@ -1929,7 +1933,14 @@ commit/push，改了什么、能否合入由 Orcsy 重新计算。终结事件�
 <code>{"type":"result","status":"completed|blocked|error","summary":"..."}</code>；进度事件可选。开启审查但
 Harness 未提供
 <code>model_identity</code>、或开启硬预算但未提供可信用量时，预检会直接拒绝启动（fail
-closed）。真实 Claude Code 适配与真机验收尚未完成（M3）。</p>
+closed）。Claude Code 与 Codex CLI 的具名适配已完成并通过 Windows + Linux
+真机验收（M3）：真实任务可自行改码、跑单测，Orcsy 重算 diff
+后合入；停止、异常退出、未登录与断网均按 fail closed
+收口，CLI 只往 stderr 报错时关键原因会回填到任务备注。</p>
+<p>项目小组成员也可在「项目小组」名册中单独选择执行器与 Harness（留空继承项目）。
+项目不是 Git 仓库、含嵌套仓库（gitlink）、未启用每任务 worktree
+隔离、尚未注册 Harness，或成员角色不产出代码时，看板会禁用 external
+并显示具体原因。</p>
 <hr />
 <h3 id="10123-任务级事务沙盒可选">10.12.3 任务级事务沙盒（可选）</h3>
 <p>默认关闭。开启后仅对启用<strong>每任务 Git worktree</strong>
@@ -1939,16 +1950,15 @@ closed）。真实 Claude Code 适配与真机验收尚未完成（M3）。</p>
 文件到任务开始时的提交，删除未跟踪的代码文件；</li>
 <li>保留 <code>tasks/</code> 与
 <code>AGENT.md</code>，不误删任务队列与项目指引；</li>
-<li>记录本次任务启动的 <code>dev_server_*</code>
-服务（任务结束时由既有清理逻辑停止）；</li>
+<li>记录并清理本次任务启动的 <code>run_command</code> 进程组、<code>dev_server_*</code> 服务、浏览器与外部 Harness 进程；回滚后校验端口释放（POSIX 进程组 / Windows 进程树，后者尽力而为）；</li>
 <li>审查 / CI /
 质量门失败<strong>默认不回滚</strong>，成果保留供返工；</li>
-<li>回滚失败会保留现场并标记
-<code>transaction_rollback_failed</code>，交人工处理。</li>
+<li>回滚失败会保留 worktree/分支并标记
+<code>transaction_rollback_failed</code>，交人工处理；</li>
+<li>任务弹窗「运行记录」展开后可见事务状态/基线/隔离级别/进程端口计数；仍保留 worktree 时可点「回滚到此事务基线」人工回滚（仅看板登录会话，需二次确认，写审计）。</li>
 </ul>
-<p>数据库写入、外部
-API、宿主机全局临时文件以及任意命令在系统其他目录的副作用<strong>不在回滚范围</strong>；它不是完整
-OS 沙盒。配置在 <code>config.yaml</code> 的
+<p>强隔离仍由 <strong>Runner 容器</strong>（<code>run_command</code>/LSP）或「命令前缀沙箱」提供，事务只做清理，不是 OS 沙盒。数据库写入、外部
+API、宿主机全局临时文件以及任意命令在系统其他目录的副作用<strong>不在回滚范围</strong>。配置在 <code>config.yaml</code> 的
 <code>transactional_sandbox</code>，看板「高级执行」可开关并选择回滚触发条件。</p>
 <h3 id="1013-多模型-agent-项目小组project-team协同">10.13 多模型 Agent
 项目小组（Project Team）协同</h3>
@@ -2506,7 +2516,7 @@ localhost。</li>
 <li><strong>工具执行结果</strong>（完整结果文本，4KB 截断）。</li>
 </ul>
 <p>在任务详情 →「运行记录」→ 点击 run_id
-展开事件流即可逐条查看。事件字段已脱敏（API Key 等敏感值不出本地）。</p>
+展开事件流即可逐条查看。事件字段已脱敏（API Key 等敏感值不出本地）。若该 run 有事务记录，展开后还会显示事务状态、基线、隔离级别与「回滚到此事务基线」按钮（仍保留 worktree 时可用）。</p>
 <h3 id="1027-任务评论区与--成员征求意见">10.27 任务评论区与 @
 成员征求意见</h3>
 <p>每个任务都有一个评论区。打开任务详情，往下拉到「评论」：</p>
