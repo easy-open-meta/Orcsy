@@ -925,7 +925,10 @@ class AppState:
         for agent in self.agents.values():
             if getattr(agent, "active_roles", None):
                 raise ValueError("仍有任务正在执行，请先停止相关任务后再清理沙箱痕迹")
-        from .windows_sandbox import cleanup
+        try:
+            from .windows_sandbox import cleanup
+        except (ImportError, ValueError) as e:
+            raise ValueError("Windows 沙箱清理仅在 Windows 可用") from e
         report = cleanup(
             str(self.config.exec_sandbox.windows.profile or "OrcsySandbox"),
             localuser_name=str(
@@ -2735,10 +2738,14 @@ class AppState:
         configure_runtime_timeout(new_cfg.llm.timeout_seconds)
         from .lsp import configure_lsp
         configure_lsp(new_cfg.lsp)
-        # Windows 沙箱 ACL 台账目录（卸载清理跨重启依据）
-        from .windows_sandbox import configure_grants_dir
-        configure_grants_dir(
-            new_cfg.source_path.parent / "state" if new_cfg.source_path else None)
+        # Windows 沙箱 ACL 台账目录（卸载清理跨重启依据）；windows_sandbox 依赖
+        # ctypes.wintypes，仅 Windows 可导入，非 Windows 跳过
+        try:
+            from .windows_sandbox import configure_grants_dir
+            configure_grants_dir(
+                new_cfg.source_path.parent / "state" if new_cfg.source_path else None)
+        except (ImportError, ValueError):
+            pass
         # 镜像源运行时随配置重建（custom/disabled 可能变了；测速边车路径不变）
         self.mirror_runtime = mirror_runtime_for(new_cfg)
         # 技能库根目录随配置刷新（看板侧 agent 构建/技能列表共用）

@@ -1270,17 +1270,25 @@ def validate_windows_sandbox(raw: Any) -> WindowsSandboxConfig:
     if not isinstance(allow_raw, list) or len(allow_raw) > 100:
         raise ValueError("exec_sandbox.windows.network_allow 必须是不超过 100 条的字符串数组")
     network_allow: list[str] = []
-    from .windows_network import parse_allow_entry
+    # windows_network 依赖 ctypes.wintypes（仅 Windows 可导入）；非 Windows 上该节
+    # 不生效，跳过条目深校验，避免 Linux 加载配置时 ImportError
+    parse_entry = None
+    try:
+        from .windows_network import parse_allow_entry
+        parse_entry = parse_allow_entry
+    except (ImportError, ValueError):
+        pass
     for idx, item in enumerate(allow_raw, 1):
         text = str(item or "").strip()
         if not text or "\x00" in text:
             raise ValueError(
                 f"exec_sandbox.windows.network_allow[{idx}] 必须是非空 host[:port]")
-        try:
-            parse_allow_entry(text)
-        except ValueError as e:
-            raise ValueError(
-                f"exec_sandbox.windows.network_allow[{idx}] 不合法：{e}") from e
+        if parse_entry is not None:
+            try:
+                parse_entry(text)
+            except ValueError as e:
+                raise ValueError(
+                    f"exec_sandbox.windows.network_allow[{idx}] 不合法：{e}") from e
         network_allow.append(text)
     return WindowsSandboxConfig(
         enabled=enabled, profile=profile, grant_project_acl=grant_acl,
