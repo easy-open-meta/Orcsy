@@ -134,8 +134,10 @@ _FWP_UINT8 = 1
 _FWP_UINT16 = 2
 _FWP_UINT64 = 4
 _FWP_SID = 13
+_FWP_SECURITY_DESCRIPTOR = 14
 _FWP_V4_ADDR_MASK = 0x100
 _FWP_V6_ADDR_MASK = 0x101
+_SDDL_REVISION_1 = 1
 _FWP_MATCH_EQUAL = 0
 _FWP_ACTION_BLOCK = 0x1001   # 0x0001 | FWP_ACTION_FLAG_TERMINATING(0x1000)
 _FWP_ACTION_PERMIT = 0x1002  # 0x0002 | TERMINATING
@@ -269,6 +271,7 @@ class NetworkFilterSession:
             win_dll = getattr(ctypes, "WinDLL")
             self._wfp = win_dll("fwpuclnt", use_last_error=True)
             self._adv = win_dll("advapi32", use_last_error=True)
+            self._k32 = win_dll("kernel32", use_last_error=True)
             self._wfp.FwpmEngineOpen0.argtypes = [
                 wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p,
                 ctypes.POINTER(_FWPM_SESSION0), ctypes.POINTER(wintypes.HANDLE)]
@@ -282,19 +285,44 @@ class NetworkFilterSession:
             self._adv.ConvertStringSidToSidW.argtypes = [
                 wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p)]
             self._adv.ConvertStringSidToSidW.restype = wintypes.BOOL
+            self._k32.LocalFree.argtypes = [ctypes.c_void_p]
+            self._k32.LocalFree.restype = ctypes.c_void_p
         return self._wfp
 
     def _identity_condition(self) -> _FWPM_FILTER_CONDITION0:
-        sid = ctypes.c_void_p()
-        if not self._adv.ConvertStringSidToSidW(self.sid_str, ctypes.byref(sid)):
-            raise NetworkFilterError(f"无法转换身份 SID：{self.sid_str}")
-        self._refs.append(sid)
         cond = _FWPM_FILTER_CONDITION0()
-        cond.fieldKey = _guid(_COND_ALE_PACKAGE_ID if self.identity_kind == "package"
-                              else _COND_ALE_USER_ID)
         cond.matchType = _FWP_MATCH_EQUAL
-        cond.conditionValue.type = _FWP_SID
-        cond.conditionValue.value.ptr = sid
+        if self.identity_kind == "package":
+            # ALE_PACKAGE_ID 直接收 FWP_SID（AppContainer 包 SID）
+            self._adv.ConvertStringSidToSidW.restype = wintypes.BOOL
+            sid = ctypes.c_void_p()
+            if not self._adv.ConvertStringSidToSidW(self.sid_str, ctypes.byref(sid)):
+                raise NetworkFilterError(f"无法转换包 SID：{self.sid_str}")
+            self._refs.append(sid)
+            cond.fieldKey = _guid(_COND_ALE_PACKAGE_ID)
+            cond.conditionValue.type = _FWP_SID
+            cond.conditionValue.value.ptr = sid
+        else:
+            # ALE_USER_ID 收 FWP_SECURITY_DESCRIPTOR（不是 FWP_SID，实测 FWP_SID
+            # 报 FWP_E_TYPE_MISMATCH 0x80320027）。union 表示是 FWP_BYTE_BLOB*，
+            # data 指向一个自相关 SECURITY_DESCRIPTOR；DACL 授予该用户即匹配。
+            self._adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+                wintypes.LPCWSTR, wintypes.DWORD,
+                ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.DWORD)]
+            self._adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = wintypes.BOOL
+            sddl = f"D:(A;;GA;;;{self.sid_str})"
+            sd = ctypes.c_void_p()
+            sd_size = wintypes.DWORD()
+            if not self._adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    sddl, _SDDL_REVISION_1, ctypes.byref(sd), ctypes.byref(sd_size)):
+                raise NetworkFilterError(
+                    f"无法为 {self.sid_str} 构造安全描述符（SDDL 转换失败）")
+            self._refs.append(sd)
+            blob = _FWP_BYTE_BLOB(size=sd_size.value, data=sd)
+            self._refs.append(blob)
+            cond.fieldKey = _guid(_COND_ALE_USER_ID)
+            cond.conditionValue.type = _FWP_SECURITY_DESCRIPTOR
+            cond.conditionValue.value.ptr = ctypes.cast(ctypes.pointer(blob), ctypes.c_void_p)
         return cond
 
     def _rule_conditions(self, rule: ResolvedRule) -> list[_FWPM_FILTER_CONDITION0]:
@@ -398,6 +426,14 @@ class NetworkFilterSession:
                 self._wfp.FwpmEngineClose0(wintypes.HANDLE(self._engine))
             finally:
                 self._engine = 0
+        # ConvertStringSidToSidW / ConvertStringSecurityDescriptorToSecurityDescriptorW
+        # 用 LocalAlloc 分配，须 LocalFree 回收（Python 管理的内存结构不在此列）
+        for ref in self._refs:
+            if isinstance(ref, ctypes.c_void_p) and ref.value:
+                try:
+                    self._k32.LocalFree(ref)
+                except Exception:  # noqa: BLE001
+                    pass
         self._refs.clear()
 
     @property
