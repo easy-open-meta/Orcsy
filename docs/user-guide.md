@@ -1579,13 +1579,14 @@ When enabled, every Agent `run_command` subprocess is sanitized first:
 
 Boundary: on Windows without a command prefix this only performs **environment scrubbing**, not full sandboxing. The prefix is user-supplied; verify it works on your machine. Config section: `exec_sandbox`.
 
-On native Windows **without a Runner**, you can also enable **Windows native AppContainer sandbox (SEC-06)** in the same card:
+On native Windows **without a Runner**, you can also enable **Windows native sandbox (SEC-06)** in the same card:
 
-- AppContainer has no network capability by default and cannot read the current user's credential store, `%LOCALAPPDATA%`, or user profile unless explicitly granted. The project directory is granted Modify so project scripts can run;
+- Two isolation identities: **AppContainer SID** (default) or a **low-privilege local user** whose password is reset to a random value on every run (never stored). Both cannot read the current user's credential store, `%LOCALAPPDATA%`, or user profile unless explicitly granted. The project directory is granted Modify so project scripts can run;
 - If a toolchain lives in user AppData (for example uv's Python or nvm's Node), add that directory to **extra toolchain directories**; system directories plus the project's `.venv` / `node_modules/.bin` are added to PATH automatically;
 - Starting it requires `SeAssignPrimaryTokenPrivilege` (normally run Orcsy as administrator). If it cannot start, the command fails and is not executed (fail closed); it never silently falls back to the same user;
-- Temporary output goes to `%PUBLIC%\OrcsySandbox` and is deleted after each command. AppContainer ACLs on the project/toolchain directories remain; remove them with `icacls` after disabling;
-- Network is disabled by default. Use a Runner or prepare dependencies outside the sandbox when network access is needed.
+- Temporary output goes to `%PUBLIC%\OrcsySandbox` and is deleted after each command;
+- **Network policy** has three levels — *off* (default, no network), *full* (allow all), *allowlist* (per-domain/port rules enforced via Windows Filtering Platform). Allowlist entries use `host[:port]` where host is a domain, IP or CIDR; domains resolve once on the host at command start. Loopback is also controlled, so allow `127.0.0.1:port` explicitly for local services;
+- **Clean up sandbox traces** revokes the sandbox ACLs left on project/toolchain directories, removes the temp directory, the AppContainer profile and the low-privilege local user. Run it when no task is executing.
 
 ### 10.32 Code graph (optional)
 

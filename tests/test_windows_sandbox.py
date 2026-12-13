@@ -30,7 +30,10 @@ from orcsy.config import (
 from orcsy.process_guard import isolation_level
 from orcsy.tools import ToolContext
 from orcsy.tools_cmd import tool_run_command, windows_sandbox_enabled
-from orcsy.windows_sandbox import SandboxResult, delete_profile, run_as_appcontainer
+from orcsy.windows_sandbox import (
+    SandboxResult, cleanup, configure_grants_dir, delete_profile,
+    run_as_appcontainer,
+)
 
 
 def _profile() -> str:
@@ -61,6 +64,11 @@ def check_config() -> None:
         {"windows": {"grant_paths": [""]}},
         {"windows": {"job_memory_mb": -1}},
         {"windows": {"job_process_limit": 10001}},
+        {"windows": {"mode": "docker"}},
+        {"windows": {"localuser_name": "名字 with space"}},
+        {"windows": {"network_mode": "whitelist"}},
+        {"windows": {"network_allow": ["pypi.org:99999"]}},
+        {"windows": {"network_allow": ["bad host!"]}},
     ):
         try:
             validate_exec_sandbox(bad)
@@ -68,6 +76,19 @@ def check_config() -> None:
             pass
         else:
             raise AssertionError(f"应报错：{bad}")
+
+    # 新增字段：模式/本地用户/网络策略的校验与默认
+    cfg2 = validate_exec_sandbox({"windows": {
+        "enabled": True, "mode": "localuser", "localuser_name": "SbxUser",
+        "network_mode": "allowlist",
+        "network_allow": ["pypi.org:443", "10.0.0.0/8:80", "127.0.0.1:8000"],
+    }})
+    assert cfg2.windows.mode == "localuser"
+    assert cfg2.windows.localuser_name == "SbxUser"
+    assert cfg2.windows.network_mode == "allowlist"
+    assert cfg2.windows.network_allow == ["pypi.org:443", "10.0.0.0/8:80", "127.0.0.1:8000"]
+    assert validate_exec_sandbox(None).windows.mode == "appcontainer"
+    assert validate_exec_sandbox(None).windows.network_mode == "off"
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -164,11 +185,128 @@ def _integration() -> bool:
         shutil.rmtree(root, ignore_errors=True)
 
 
+def check_network_entries() -> None:
+    """网络白名单条目解析/解析为网段规则；域名解析失败 fail closed。"""
+    from orcsy.windows_network import parse_allow_entry, resolve_entries
+
+    assert parse_allow_entry("pypi.org:443").kind == "domain"
+    assert parse_allow_entry("pypi.org").port == 0
+    assert parse_allow_entry("127.0.0.1:8000").port == 8000
+    assert parse_allow_entry("10.0.0.0/8:80").kind == "cidr4"
+    assert parse_allow_entry("[2001:db8::1]:443").kind == "ipv6"
+    assert parse_allow_entry("2001:db8::1").kind == "ipv6"
+    assert parse_allow_entry("fe80::/10").kind == "cidr6"
+    for bad in ("", " ", "a b", "pypi.org:0", "pypi.org:99999", "*.x.com",
+                "10.0.0.0/33", "x..y.com"):
+        try:
+            parse_allow_entry(bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"应报错：{bad!r}")
+
+    rules = resolve_entries([
+        parse_allow_entry("127.0.0.1:8000"),
+        parse_allow_entry("10.0.0.0/8"),
+        parse_allow_entry("::1"),
+    ])
+    assert len(rules) == 3, rules
+    assert all(r.family in (4, 6) for r in rules)
+
+    # 域名解析失败必须 fail closed，不能静默跳过白名单条目
+    with mock.patch("orcsy.windows_network.socket.getaddrinfo",
+                    side_effect=OSError("no dns")):
+        try:
+            resolve_entries([parse_allow_entry("example.invalid:443")])
+        except ValueError as e:
+            assert "解析失败" in str(e), e
+        else:
+            raise AssertionError("域名解析失败应抛 ValueError")
+    print("④ 网络条目解析/网段规则/域名解析 fail closed ✅")
+
+
+def check_wfp_abi() -> None:
+    """ctypes 结构体布局与官方头文件一致（无管理员权限时也能验证 ABI）。"""
+    import ctypes
+    from orcsy.windows_network import (
+        _FWPM_ACTION0, _FWPM_FILTER0, _FWPM_FILTER_CONDITION0, _FWPM_SESSION0,
+        _FWP_VALUE0, _GUID,
+    )
+    # 期望值来自 mingw-w64 fwptypes.h/fwpmtypes.h 手工推算（x64）
+    assert ctypes.sizeof(_GUID) == 16
+    assert ctypes.sizeof(_FWPM_SESSION0) == 72
+    assert ctypes.sizeof(_FWP_VALUE0) == 16
+    assert ctypes.sizeof(_FWPM_FILTER_CONDITION0) == 40
+    assert ctypes.sizeof(_FWPM_ACTION0) == 20
+    assert ctypes.sizeof(_FWPM_FILTER0) == 200
+    print("⑤ WFP 结构体 ABI 尺寸（x64）与官方头文件一致 ✅")
+
+
+def _integration_network_and_localuser() -> None:
+    """真机（管理员）：WFP 过滤器下发/回收 + 低权限本地用户执行 + 卸载清理。"""
+    if os.name != "nt":
+        print("⑥ 跳过：非 Windows 不执行网络/本地用户/清理集成")
+        return
+    profile = _profile()
+    localuser = "OrcsySbxTest" + secrets.token_hex(3)
+    root = Path(tempfile.mkdtemp(prefix="orcsy-sbx-net-"))
+    project = root / "project"
+    project.mkdir()
+    (project / "ok.txt").write_text("project-visible", encoding="utf-8")
+    try:
+        # ① WFP 会话：拿真实 AppContainer SID 下 3 条过滤器。
+        #    CreateAppContainerProfile 只需管理员，不需要 SeAssignPrimaryTokenPrivilege
+        from orcsy.windows_network import (
+            NetworkFilterSession, parse_allow_entry, resolve_entries)
+        from orcsy.windows_sandbox import _ensure_profile
+        try:
+            _sid, sid_str = _ensure_profile(profile)
+        except Exception as e:  # noqa: BLE001
+            print("⑥ WFP 跳过：无法创建 AppContainer profile：", str(e)[:120])
+            sid_str = ""
+        if sid_str:
+            try:
+                rules = resolve_entries([parse_allow_entry("127.0.0.1:80")])
+                with NetworkFilterSession(sid_str, "package", rules, True) as sess:
+                    assert sess.filter_count == 3, sess.filter_count  # 2 block + 1 permit
+                print("⑥ WFP 动态会话：block×2 + permit×1 下发并回收 ✅")
+            except Exception as e:  # noqa: BLE001 — 非提权进程 FWP 拒绝访问，需管理员终端
+                print("⑥ WFP 跳过：", str(e)[:140])
+
+        # ② 低权限本地用户模式：CreateProcessWithLogonW，无需特权；whoami 显示沙箱用户
+        lcfg = WindowsSandboxConfig(enabled=True, profile=profile, mode="localuser",
+                                    localuser_name=localuser, network_mode="off")
+        res = run_as_appcontainer(
+            ["cmd.exe", "/d", "/c", "whoami"],
+            cwd=project, timeout=30, config=lcfg)
+        localuser_ran = not res.error
+        if res.error and ("管理员" in res.error or "权限" in res.error):
+            print("⑥ 跳过：本地用户模式需要管理员：", res.error[:120])
+        else:
+            assert not res.error, res.error
+            assert localuser.lower() in res.stdout.lower(), res.stdout
+            print("⑥ 低权限本地用户执行 whoami ✅")
+
+        # ③ 卸载清理：回收 ACL/临时目录/profile/本地用户
+        report = cleanup(profile=profile, localuser_name=localuser)
+        assert not report["errors"], report["errors"]
+        if localuser_ran:
+            assert report["localuser_deleted"] is True
+        print("⑥ 卸载清理：ACL/临时目录/profile/本地用户已回收 ✅")
+    finally:
+        delete_profile(profile)
+        cleanup(profile=profile, localuser_name=localuser)
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def main() -> int:
     check_config()
     check_fail_closed_branch()
     _integration()
-    print("\nWindows AppContainer 沙箱（SEC-06）自检完成 ✅")
+    check_network_entries()
+    check_wfp_abi()
+    _integration_network_and_localuser()
+    print("\nWindows 沙箱（SEC-06 完整版）自检完成 ✅")
     return 0
 
 

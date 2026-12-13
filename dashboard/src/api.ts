@@ -1008,7 +1008,7 @@ export interface AppStateT {
     env_deny_patterns: string[]
     env_allow: string[]
     command_prefix: string[]
-    /** Windows 原生 AppContainer 沙箱（SEC-06） */
+    /** Windows 原生沙箱（SEC-06） */
     windows?: {
       enabled: boolean
       profile: string
@@ -1016,6 +1016,10 @@ export interface AppStateT {
       grant_paths: string[]
       job_memory_mb: number
       job_process_limit: number
+      mode: string
+      localuser_name: string
+      network_mode: string
+      network_allow: string[]
     }
   }
   /** 代码图谱（CTX-01）：索引开关与上限 */
@@ -1383,6 +1387,14 @@ export const api = {
     }>,
   logout: () => post('/api/logout', {}),
   scan: () => post('/api/scan', {}),
+  /** 清理 Windows 沙箱痕迹（ACL/临时目录/AppContainer profile/低权限本地用户） */
+  execSandboxCleanup: () => post('/api/exec-sandbox/cleanup', {}) as Promise<{
+    ok: boolean
+    report?: {
+      supported: boolean; acls_removed: number; work_dirs_removed: number
+      profile_deleted: boolean; localuser_deleted: boolean; errors: string[]
+    }
+  }>,
   taskFull: (project: string, id: string) =>
     get(`/api/task?project=${encodeURIComponent(project)}&id=${encodeURIComponent(id)}`) as Promise<{
       ok: boolean

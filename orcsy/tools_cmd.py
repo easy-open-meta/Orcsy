@@ -629,7 +629,7 @@ def _run_command_via_windows_sandbox(
     ctx: ToolContext, command: list[str], timeout: int,
     verification_kind: str, tool_name: str,
 ) -> str:
-    """SEC-06：AppContainer 执行分支；不可用时 fail closed，绝不回退本地执行。"""
+    """SEC-06：Windows 沙箱执行分支；不可用时 fail closed，绝不回退本地执行。"""
     from .windows_sandbox import run_as_appcontainer
 
     sandbox = getattr(ctx, "sandbox", None)
@@ -647,12 +647,14 @@ def _run_command_via_windows_sandbox(
             ctx.run_recorder.event(
                 "security_event", action="windows_sandbox",
                 profile=str(getattr(win_cfg, "profile", "") or "OrcsySandbox"),
+                mode=str(getattr(win_cfg, "mode", "appcontainer") or "appcontainer"),
+                network=str(getattr(win_cfg, "network_mode", "off") or "off"),
                 pid=int(result.pid or 0), ok=not bool(result.error))
         except Exception:  # noqa: BLE001 — 台账旁路
             pass
     if result.error:
         _record_verification(ctx, verification_kind, tool_name, -1)
-        return ("错误：Windows AppContainer 沙箱不可用（" + result.error
+        return ("错误：Windows 沙箱不可用（" + result.error
                 + "）。已启用 Windows 沙箱，本次命令未执行；为避免静默降级为"
                 "同用户执行，请修复沙箱配置/以管理员权限运行 Orcsy，或改用 Runner。")
     if result.cancelled:

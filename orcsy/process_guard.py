@@ -24,7 +24,7 @@ _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def isolation_level(exec_sandbox: object | None = None) -> str:
-    """本次任务的隔离级别：runner / appcontainer / command_prefix / worktree。"""
+    """本次任务的隔离级别：runner / appcontainer / localuser / command_prefix / worktree。"""
     try:
         from .runner import get_runner
 
@@ -36,7 +36,8 @@ def isolation_level(exec_sandbox: object | None = None) -> str:
             and getattr(exec_sandbox, "enabled", False)):
         windows = getattr(exec_sandbox, "windows", None)
         if windows is not None and getattr(windows, "enabled", False):
-            return "appcontainer"
+            return ("localuser" if str(getattr(windows, "mode", "appcontainer"))
+                    == "localuser" else "appcontainer")
     if (exec_sandbox is not None
             and getattr(exec_sandbox, "enabled", False)
             and getattr(exec_sandbox, "command_prefix", None)):

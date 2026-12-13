@@ -1190,12 +1190,16 @@ def resolve_replan(global_cfg: ReplanConfig,
 
 @dataclass
 class WindowsSandboxConfig:
-    """Windows AppContainer 本地执行沙箱（SEC-06，默认关闭）。
+    """Windows 本地执行沙箱（SEC-06，默认关闭）。
 
-    仅在 Windows 原生、未配置 Runner 时生效；Runner 优先。AppContainer 默认
-    无网络能力，项目目录授予 Modify，工具链目录授予 Read+Execute。需要
+    仅在 Windows 原生、未配置 Runner 时生效；Runner 优先。两种隔离身份：
+    ``appcontainer``（默认）用 AppContainer SID 启动，无网络能力；
+    ``localuser`` 用低权限本地用户（每 run 重置随机密码）启动。
+    项目目录授予 Modify，工具链目录授予 Read+Execute。需要
     ``SeAssignPrimaryTokenPrivilege``（通常以管理员运行 Orcsy）；无法启用时
     fail closed，绝不回退为同用户直接执行。
+    网络三档：off（默认无网络）/ full（完全放行）/ allowlist（按域名/端口
+    经 WFP 过滤；域名在命令启动时由宿主解析一次）。
     """
 
     enabled: bool = False
@@ -1204,6 +1208,14 @@ class WindowsSandboxConfig:
     grant_paths: list[str] = field(default_factory=list)
     job_memory_mb: int = 0          # 0 = 不限制单进程内存
     job_process_limit: int = 0      # 0 = 不限制活动进程数
+    mode: str = "appcontainer"      # appcontainer | localuser
+    localuser_name: str = "OrcsySandboxUser"
+    network_mode: str = "off"       # off | full | allowlist
+    network_allow: list[str] = field(default_factory=list)  # host[:port]，host 支持域名/IP/CIDR
+
+
+WINDOWS_SANDBOX_MODES = ("appcontainer", "localuser")
+WINDOWS_SANDBOX_NETWORK_MODES = ("off", "full", "allowlist")
 
 
 def validate_windows_sandbox(raw: Any) -> WindowsSandboxConfig:
@@ -1240,11 +1252,43 @@ def validate_windows_sandbox(raw: Any) -> WindowsSandboxConfig:
             raise ValueError(
                 f"exec_sandbox.windows.{name} 必须在 0~{maximum} 之间")
         return value
+    mode = str(raw.get("mode") or "appcontainer").strip().lower()
+    if mode not in WINDOWS_SANDBOX_MODES:
+        raise ValueError(
+            f"exec_sandbox.windows.mode 只能是 {' / '.join(WINDOWS_SANDBOX_MODES)}"
+            f"（当前：{mode}）")
+    localuser_name = str(raw.get("localuser_name") or "OrcsySandboxUser").strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,19}", localuser_name):
+        raise ValueError(
+            "exec_sandbox.windows.localuser_name 只能包含字母/数字/._-，且不超过 20 字符")
+    network_mode = str(raw.get("network_mode") or "off").strip().lower()
+    if network_mode not in WINDOWS_SANDBOX_NETWORK_MODES:
+        raise ValueError(
+            f"exec_sandbox.windows.network_mode 只能是 "
+            f"{' / '.join(WINDOWS_SANDBOX_NETWORK_MODES)}（当前：{network_mode}）")
+    allow_raw = raw.get("network_allow", [])
+    if not isinstance(allow_raw, list) or len(allow_raw) > 100:
+        raise ValueError("exec_sandbox.windows.network_allow 必须是不超过 100 条的字符串数组")
+    network_allow: list[str] = []
+    from .windows_network import parse_allow_entry
+    for idx, item in enumerate(allow_raw, 1):
+        text = str(item or "").strip()
+        if not text or "\x00" in text:
+            raise ValueError(
+                f"exec_sandbox.windows.network_allow[{idx}] 必须是非空 host[:port]")
+        try:
+            parse_allow_entry(text)
+        except ValueError as e:
+            raise ValueError(
+                f"exec_sandbox.windows.network_allow[{idx}] 不合法：{e}") from e
+        network_allow.append(text)
     return WindowsSandboxConfig(
         enabled=enabled, profile=profile, grant_project_acl=grant_acl,
         grant_paths=paths,
         job_memory_mb=_limit("job_memory_mb", 0, 262144),
         job_process_limit=_limit("job_process_limit", 0, 10000),
+        mode=mode, localuser_name=localuser_name,
+        network_mode=network_mode, network_allow=network_allow,
     )
 
 
@@ -3828,6 +3872,10 @@ def save_config(cfg: AppConfig) -> None:
                 "grant_paths": list(cfg.exec_sandbox.windows.grant_paths),
                 "job_memory_mb": cfg.exec_sandbox.windows.job_memory_mb,
                 "job_process_limit": cfg.exec_sandbox.windows.job_process_limit,
+                "mode": cfg.exec_sandbox.windows.mode,
+                "localuser_name": cfg.exec_sandbox.windows.localuser_name,
+                "network_mode": cfg.exec_sandbox.windows.network_mode,
+                "network_allow": list(cfg.exec_sandbox.windows.network_allow),
             },
         },
         "transactional_sandbox": {

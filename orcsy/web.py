@@ -275,6 +275,7 @@ _POST_AUDIT_ACTIONS = {
     "/api/task/reorder": "task.reorder",
     "/api/task/stop": "task.stop",
     "/api/task/rollback": "task.rollback",
+    "/api/exec-sandbox/cleanup": "settings.sandbox_cleanup",
     "/api/task/review/disposition": "task.review_disposition",
     "/api/task/delete": "task.delete",
     "/api/task/delete-batch": "task.delete_batch",
@@ -911,6 +912,25 @@ class AppState:
             raise ValueError("project 与 id 不能为空")
         return transaction_info(self.agents, project, task_id,
                                 str(params.get("run_id") or ""))
+
+    def cleanup_windows_sandbox(self, data: dict, *, actor: str = "") -> dict:
+        """清理 Windows 沙箱痕迹（仅看板登录会话；API Key 不可代操作）。
+
+        回收沙箱在项目/工具链目录上的 ACL、删除临时目录、AppContainer
+        profile 与低权限本地用户。执行中任务仍引用这些授权，故拒绝在
+        有任务执行时清理。
+        """
+        if str(actor or "").startswith("api_key:"):
+            raise ValueError("沙箱清理仅允许看板登录会话，API Key 不可代操作")
+        for agent in self.agents.values():
+            if getattr(agent, "active_roles", None):
+                raise ValueError("仍有任务正在执行，请先停止相关任务后再清理沙箱痕迹")
+        from .windows_sandbox import cleanup
+        report = cleanup(
+            str(self.config.exec_sandbox.windows.profile or "OrcsySandbox"),
+            localuser_name=str(
+                self.config.exec_sandbox.windows.localuser_name or "OrcsySandboxUser"))
+        return {"ok": not report.get("errors"), "report": report}
 
     def rollback_task_transaction(self, data: dict, *, actor: str = "") -> dict:
         """人工回滚任务事务（仅看板登录会话；API Key 不可代操作）。"""
@@ -1811,6 +1831,20 @@ class AppState:
                 "env_deny_patterns": list(self.config.exec_sandbox.env_deny_patterns),
                 "env_allow": list(self.config.exec_sandbox.env_allow),
                 "command_prefix": list(self.config.exec_sandbox.command_prefix),
+                # Windows 沙箱块必须完整外发：此前漏出导致设置页草稿永远回退
+                # 默认（enabled=false），任意保存都会把已开启的沙箱静默关掉
+                "windows": {
+                    "enabled": self.config.exec_sandbox.windows.enabled,
+                    "profile": self.config.exec_sandbox.windows.profile,
+                    "grant_project_acl": self.config.exec_sandbox.windows.grant_project_acl,
+                    "grant_paths": list(self.config.exec_sandbox.windows.grant_paths),
+                    "job_memory_mb": self.config.exec_sandbox.windows.job_memory_mb,
+                    "job_process_limit": self.config.exec_sandbox.windows.job_process_limit,
+                    "mode": self.config.exec_sandbox.windows.mode,
+                    "localuser_name": self.config.exec_sandbox.windows.localuser_name,
+                    "network_mode": self.config.exec_sandbox.windows.network_mode,
+                    "network_allow": list(self.config.exec_sandbox.windows.network_allow),
+                },
             },
             "lsp_cfg": {
                 "enabled": self.config.lsp.enabled,
@@ -2701,6 +2735,10 @@ class AppState:
         configure_runtime_timeout(new_cfg.llm.timeout_seconds)
         from .lsp import configure_lsp
         configure_lsp(new_cfg.lsp)
+        # Windows 沙箱 ACL 台账目录（卸载清理跨重启依据）
+        from .windows_sandbox import configure_grants_dir
+        configure_grants_dir(
+            new_cfg.source_path.parent / "state" if new_cfg.source_path else None)
         # 镜像源运行时随配置重建（custom/disabled 可能变了；测速边车路径不变）
         self.mirror_runtime = mirror_runtime_for(new_cfg)
         # 技能库根目录随配置刷新（看板侧 agent 构建/技能列表共用）
@@ -4089,6 +4127,9 @@ class WebHandler(BaseHTTPRequestHandler):
                 self._json(self.state.stop_task(body))
             elif path == "/api/task/rollback":
                 self._json(self.state.rollback_task_transaction(
+                    body, actor=getattr(self, "_audit_actor", "")))
+            elif path == "/api/exec-sandbox/cleanup":
+                self._json(self.state.cleanup_windows_sandbox(
                     body, actor=getattr(self, "_audit_actor", "")))
             elif path == "/api/task/review/disposition":
                 self._json(self.state.review_issue_disposition(
