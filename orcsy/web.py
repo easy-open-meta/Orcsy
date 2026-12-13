@@ -792,14 +792,33 @@ class AppState:
 
         不启动任何 server；版本探测走 ``<bin> --version``。按需端点——
         不塞进 /api/state（5s 轮询会反复探测 PATH/子进程）。
+
+        注意：探测在 **App 进程所在环境**执行。配置了 Runner 时 language
+        server 实际在 Runner 容器内启动，此结果可能与 Runner 实际环境不一致
+        （响应里带 runner_configured 供前端/用户判读）。
         """
         try:
             from .lsp import format_runtime_matrix, lsp_runtime_matrix
             rows = lsp_runtime_matrix()
         except Exception as e:  # noqa: BLE001 — 探测失败不能拖垮看板
             log.warning("LSP 运行时矩阵探测失败", exc_info=True)
-            return {"ok": False, "rows": [], "text": "", "message": f"探测失败：{e}"}
-        return {"ok": True, "rows": rows, "text": format_runtime_matrix(rows)}
+            return {"ok": False, "rows": [], "text": "",
+                    "runner_configured": False, "context": "app",
+                    "message": f"探测失败：{e}"}
+        runner_configured = False
+        try:
+            from .runner import get_runner
+            runner_configured = get_runner() is not None
+        except Exception:  # noqa: BLE001 — 探测旁路
+            pass
+        text = format_runtime_matrix(rows)
+        if runner_configured:
+            text = ("⚠ 已配置 Runner：language server 实际在 Runner 容器内启动，"
+                    "以下为 App 进程环境的探测结果，可能与 Runner 实际环境不一致。\n"
+                    + text)
+        return {"ok": True, "rows": rows, "text": text,
+                "runner_configured": runner_configured,
+                "context": "runner" if runner_configured else "app"}
 
     def system_endpoints(self) -> dict:
         """手机连接向导：枚举本机可达的看板访问地址（局域网直连/公网域名/回环）。

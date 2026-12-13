@@ -85,6 +85,10 @@ LSP server 是子进程，会读取项目并可能执行项目相关逻辑。
   不再只说「请确认已安装」。
 - **只读端点** `GET /api/lsp/matrix`（按需；不塞进 `/api/state`，避免 5s 轮询反复
   探测 PATH/子进程）。看板「高级执行」展示未做，按需再补。
+- **检测上下文的限制**：探测在 **App 进程所在环境**执行。配置了 Runner 时
+  language server 实际在 Runner 容器内启动，App 侧结果可能与 Runner 实际环境
+  不一致——响应带 `runner_configured` / `context` 字段，文本首行给出警示。
+  要精确反映 Runner 环境，需在 Runner 协议上补一个探测方法（未做）。
 - 验收：`tests/test_lsp.py::check_runtime_matrix`（矩阵覆盖全部后缀语言、缺失
   检测、不支持语言、server/runtime 同名不重复、版本探测只认退出码 0、文本渲染）。
 
