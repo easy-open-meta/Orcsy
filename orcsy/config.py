@@ -2922,6 +2922,47 @@ def resolve_project_team_members(
     return out
 
 
+def iter_project_review_conflicts(
+    global_llm: LLMConfig,
+    review_cfg: ReviewConfig,
+    profiles: dict[str, AgentProfileConfig],
+    global_tools: ToolsConfig,
+    project: ProjectConfig,
+) -> list[str]:
+    """项目内审查模型互斥冲突清单（空列表 = 无冲突）。
+
+    与运行期守卫（agent.py 构造时逐成员比对）同源：除项目级生效任务模型外，
+    小组每个启用成员的生效任务模型（全局 → 项目 → 预设 → 成员 继承链）也逐一
+    比对——成员撞名会让该成员审查在运行期被跳过，保存/看板必须同源拦截。
+    审查未配置模型或开关未生效时无冲突可言，返回空。
+    """
+    eff_review = resolve_review_llm(review_cfg, project.review_llm,
+                                    context=f"项目 {project.name} 的 review_llm")
+    if eff_review is None or not review_enabled_for(review_cfg, project):
+        return []
+    checks: list[tuple[str, LLMConfig | None]] = [
+        (f"项目 {project.name} 的 review",
+         resolve_llm(global_llm, project.llm,
+                     context=f"项目 {project.name} 的 llm")),
+    ]
+    for mid, m in resolve_project_team_members(
+            project, profiles, global_llm, global_tools).items():
+        checks.append((f"项目 {project.name} 成员 {mid} 的 review", m["llm"]))
+    conflicts: list[str] = []
+    for ctx, task_llm in checks:
+        try:
+            assert_review_model_distinct(task_llm, eff_review, context=ctx)
+        except ValueError as e:
+            conflicts.append(str(e))
+    return conflicts
+
+
+def _load_log():
+    """加载期日志器（惰性导入：config 处于依赖底层，避免模块级循环导入）。"""
+    from .logging_setup import get_logger
+    return get_logger("config")
+
+
 def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
     """解析 YAML 配置文件为 AppConfig，缺失字段回退到默认值。
 
@@ -3477,6 +3518,16 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
         if p_review_llm is not None and review_enabled_for(review_cfg, projects[-1]):
             assert_review_model_distinct(
                 p_task_llm, p_review_llm, context=f"项目 {p_name} 的 review")
+            # 成员级互斥（2026-12-13）：成员生效模型与审查模型撞名时运行期会
+            # 跳过该成员审查。加载期只记 error 不拒启——0.40.x 及更早版本可加载
+            # 的旧配置升级后不能因此起不来；看板各保存入口一律拒绝（同名冲突
+            # 修复前无法保存任何相关配置），看板项目卡片同步给出 warning。
+            # （项目级撞名在上面已拒启，此处只会剩成员级冲突。）
+            for msg in iter_project_review_conflicts(
+                    llm, review_cfg, agent_profiles, tools, projects[-1]):
+                _load_log().error(
+                    "审查模型互斥（成员级）：%s（该成员审查将被跳过；请调整其任务模型"
+                    "或审查模型，看板保存相关配置时会强制拦截）", msg)
 
     storage_raw = raw.get("storage_targets") or {}
     if not isinstance(storage_raw, dict):

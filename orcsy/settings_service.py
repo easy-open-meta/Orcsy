@@ -43,11 +43,8 @@ from .config import (
     ToolsConfig,
     UpdateConfig,
     WebConfig,
-    assert_review_model_distinct,
+    iter_project_review_conflicts,
     parse_alerts_config,
-    resolve_llm,
-    resolve_review_llm,
-    review_enabled_for,
     validate_agent_profiles,
     validate_allowed_hosts,
     validate_commands_map,
@@ -186,7 +183,7 @@ def save_settings(state: AppState, data: dict) -> dict:
             raise ValueError("llm.retry_cooldown_seconds 应为 0~3600 秒（0 = 内置退避）")
         from .llm import configure_runtime_timeout
         configure_runtime_timeout(ts)
-        state.config.llm = LLMConfig(
+        new_llm = LLMConfig(
             provider=provider,
             api_key=api_key, api_key_ref=api_key_ref,
             base_url=base_url, model=model,
@@ -201,6 +198,15 @@ def save_settings(state: AppState, data: dict) -> dict:
             extra_body=extra_body,
             tool_protocol=protocol,  # type: ignore[arg-type]
         )
+        # 全局任务模型变更也可能撞名审查模型（项目/成员经继承链生效）：
+        # 与 review 节同口径全项目复检，失败不替换现值（防半写）
+        for p in state.config.projects:
+            conflicts = iter_project_review_conflicts(
+                new_llm, state.config.review, state.config.agent_profiles,
+                state.config.tools, p)
+            if conflicts:
+                raise ValueError("\n".join(conflicts))
+        state.config.llm = new_llm
     state.config.scheduler = SchedulerConfig(
         interval_seconds=interval, max_parallel_agents=parallel,
         run_once=state.config.scheduler.run_once,
@@ -739,14 +745,14 @@ def save_settings(state: AppState, data: dict) -> dict:
                 "verify_repro", state.config.review.verify_repro)),
         )
         # 全项目互斥复检：审查模型与任一启用审查项目的生效任务模型撞名即拒绝
+        # （含小组各启用成员的生效模型——成员经 全局→项目→预设→成员 继承链取值，
+        # 撞名会让该成员审查在运行期被静默跳过，必须在保存期拦住）
         for p in state.config.projects:
-            eff_review = resolve_review_llm(new_review, p.review_llm,
-                                            context=f"项目 {p.name} 的 review_llm")
-            if eff_review is not None and review_enabled_for(new_review, p):
-                assert_review_model_distinct(
-                    resolve_llm(state.config.llm, p.llm,
-                                context=f"项目 {p.name} 的 llm"),
-                    eff_review, context=f"项目 {p.name} 的 review")
+            conflicts = iter_project_review_conflicts(
+                state.config.llm, new_review, state.config.agent_profiles,
+                state.config.tools, p)
+            if conflicts:
+                raise ValueError("\n".join(conflicts))
         state.config.review = new_review  # 复检全过才落盘
 
     # 子代理并发预算：分块保存，只带 subagent 的请求生效；
@@ -841,6 +847,13 @@ def save_settings(state: AppState, data: dict) -> dict:
                             f"预设 '{m.profile}' 正被项目 '{p.name}' 的小组成员 '{m.id}' 引用，"
                             f"请先在项目设置中解绑该预设后再删除。"
                         )
+        # 预设模型变更经成员继承链可能撞名审查模型：与 review 节同口径全项目复检
+        for p in state.config.projects:
+            conflicts = iter_project_review_conflicts(
+                state.config.llm, state.config.review, new_profs,
+                state.config.tools, p)
+            if conflicts:
+                raise ValueError("\n".join(conflicts))
         state.config.agent_profiles = new_profs
 
     # 存储目标注册表（分块保存；敏感字段三态：缺失保持/空清除/非空换新）

@@ -153,8 +153,8 @@ from .config import (
     AppConfig,
     ProjectConfig,
     ProjectTeamConfig,
-    assert_review_model_distinct,
     ci_to_yaml,
+    iter_project_review_conflicts,
     quality_to_yaml,
     normalize_llm_override,
     normalize_review_llm,
@@ -1962,15 +1962,10 @@ class AppState:
         cfg = self.config.review
         eff_llm = resolve_review_llm(cfg, p.review_llm,
                                      context=f"项目 {p.name} 的 review_llm")
-        warning = ""
-        if eff_llm is not None and review_enabled_for(cfg, p):
-            try:
-                assert_review_model_distinct(
-                    resolve_llm(self.config.llm, p.llm,
-                                context=f"项目 {p.name} 的 llm"),
-                    eff_llm, context=f"项目 {p.name} 的 review")
-            except ValueError as e:
-                warning = str(e)
+        # 互斥冲突提示（与保存/加载校验同源判定）：项目级之外还含小组各启用
+        # 成员的生效模型——成员撞名时该成员审查被运行期守卫跳过，这里须亮出来
+        warning = "\n".join(iter_project_review_conflicts(
+            self.config.llm, cfg, self.config.agent_profiles, self.config.tools, p))
         return {
             "enabled_effective": review_enabled_for(cfg, p),
             "model_configured": eff_llm is not None,
@@ -2687,13 +2682,13 @@ class AppState:
             if not allowed_cmd:
                 raise ValueError(f"合入前重测命令不允许：{reason}")
         # 审查模型互斥校验（R4）：配置了审查模型且开关生效时，与该项目生效
-        # 任务模型同名即拒绝保存（400，前端红字提示同一文案）
-        eff_review_llm = resolve_review_llm(self.config.review, review_llm,
-                                            context=f"项目 {name} 的 review_llm")
-        if eff_review_llm is not None and review_enabled_for(self.config.review, draft):
-            assert_review_model_distinct(
-                resolve_llm(self.config.llm, llm, context=f"项目 {name} 的 llm"),
-                eff_review_llm, context=f"项目 {name} 的 review")
+        # 任务模型同名即拒绝保存（400，前端红字提示同一文案）；含小组各启用
+        # 成员的生效模型——成员撞名会让该成员审查在运行期被静默跳过
+        conflicts = iter_project_review_conflicts(
+            self.config.llm, self.config.review, self.config.agent_profiles,
+            self.config.tools, draft)
+        if conflicts:
+            raise ValueError("\n".join(conflicts))
         return draft
 
     def _save_config(self, cfg: AppConfig) -> None:

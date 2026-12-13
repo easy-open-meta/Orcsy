@@ -8,6 +8,9 @@
 
 ## [0.41.0] — 2026-12-13
 
+### 修复
+- **审查模型与成员任务模型撞名时审查被静默跳过**：此前模型互斥校验（R4）只比对项目级生效任务模型，小组成员经「全局 → 项目 → 预设 → 成员」继承链得到的模型与审查模型同名时，配置保存全部通过、运行期跳过该成员审查且只写 warning 日志，表现为「审查没生效」。现保存期四个入口（项目保存、全局 review 节、全局 llm 节、agent_profiles 预设节）一律拒绝并点名冲突成员；手改 `config.yaml` 的成员级撞名加载时只告警不拒启（避免旧配置升级后起不来），启动日志 error + 看板项目卡片审查块 warning 同步点名；运行期守卫行为不变（仍为最后兜底，绝不执行同模型审查）。
+
 ### 新增
 - **Windows AppContainer 本地执行沙箱（SEC-06 MVP）**：Windows 原生且未配置 Runner 时，Agent `run_command` 可用 AppContainer profile + SID 启动；项目目录授予 Modify，工具链目录/`grant_paths` 授予 Read+Execute；默认无网络能力，用户凭据库与 `%LOCALAPPDATA%` 未授权不可读；Job Object 绑定并终止进程树（可配单进程内存/活动进程上限）；临时输出在 `%PUBLIC%\OrcsySandbox` 并自动清理。需要 `SeAssignPrimaryTokenPrivilege`（通常管理员），不可用时 fail closed，绝不回退同用户。看板「高级执行」可配置；剩余网络策略、本地用户模式、profile/ACL 卸载清理。
 
