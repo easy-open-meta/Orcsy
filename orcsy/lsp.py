@@ -17,6 +17,9 @@ Runner, the local App process starts the server (trusted local use only).
 from __future__ import annotations
 
 import os
+import re
+import shutil
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -57,6 +60,173 @@ _SYMBOL_KINDS = {
 
 _CONFIG: Any = None
 _LOCK = threading.Lock()
+
+# ---- 运行时版本矩阵（SEC-05 收尾）-----------------------------------------
+#
+# 每种语言需要哪个 language server、依赖什么运行时、怎么探测版本、缺失时怎么
+# 装。server 名取自 multilspy 各 language_servers 实现实际启动的二进制，避免凭
+# 记忆写错；`runtimes` 是启动前置条件（缺任一即不可用）。
+LSP_RUNTIME_MATRIX: dict[str, dict[str, Any]] = {
+    "python": {
+        "server": "jedi-language-server",
+        "runtimes": [],
+        "hint": "multilspy 自带 jedi-language-server 依赖，装了 multilspy 即可用",
+    },
+    "typescript": {
+        "server": "typescript-language-server",
+        "runtimes": ["node", "npm"],
+        "hint": "需 Node.js；multilspy 首次启动会用 npm 把 typescript-language-server 装进自身 node_modules",
+    },
+    "javascript": {
+        "server": "typescript-language-server",
+        "runtimes": ["node", "npm"],
+        "hint": "与 typescript 共用 typescript-language-server，需 Node.js",
+    },
+    "go": {
+        "server": "gopls",
+        "runtimes": ["go"],
+        "hint": "需 Go 工具链并安装 gopls（go install golang.org/x/tools/gopls@latest）",
+    },
+    "rust": {
+        "server": "rust-analyzer",
+        "runtimes": [],
+        "hint": "需 rust-analyzer 可执行文件在 PATH（rustup component add rust-analyzer）",
+    },
+    "java": {
+        "server": "java",
+        "runtimes": ["java"],
+        "hint": "multilspy 用 Eclipse JDT LS，需 JDK（java 在 PATH）",
+    },
+    "csharp": {
+        "server": "dotnet",
+        "runtimes": ["dotnet"],
+        "hint": "multilspy 用 OmniSharp，需 .NET SDK（dotnet 在 PATH）",
+    },
+    "cpp": {
+        "server": "clangd",
+        "runtimes": [],
+        "hint": "需 clangd 在 PATH（LLVM/Clang 工具链）",
+    },
+    "php": {
+        "server": "intelephense",
+        "runtimes": ["node"],
+        "hint": "需 Node.js 与 intelephense（npm i -g intelephense）",
+    },
+    "ruby": {
+        "server": "solargraph",
+        "runtimes": ["ruby"],
+        "hint": "需 Ruby 与 solargraph（gem install solargraph）",
+    },
+    "kotlin": {
+        "server": "java",
+        "runtimes": ["java"],
+        "hint": "multilspy 用 kotlin-language-server，需 JDK（java 在 PATH）",
+    },
+    "dart": {
+        "server": "dart",
+        "runtimes": ["dart"],
+        "hint": "需 Dart SDK（dart 在 PATH）",
+    },
+    "elixir": {
+        "server": "elixir-ls",
+        "runtimes": [],
+        "hint": "需 elixir-ls 可执行文件在 PATH",
+    },
+}
+
+_VERSION_RE = re.compile(r"(\d+(?:\.\d+){1,3})")
+
+
+def _probe_version(binary: str, timeout: float = 3.0) -> str:
+    """跑版本子命令抓版本号；探测失败返回空串（绝不抛异常）。
+
+    参数形式各工具不一（``--version`` / ``version`` / ``-version`` / ``-v``），
+    只有**退出码 0** 的输出才采信——否则会把 "unknown flag" 之类的报错当版本。
+    """
+    if not shutil.which(binary):
+        return ""
+    for args in (["--version"], ["version"], ["-version"], ["-v"]):
+        try:
+            proc = subprocess.run([binary, *args], capture_output=True,
+                                  timeout=timeout, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        if proc.returncode != 0:
+            continue  # 该形式不被支持（报错不是版本），换下一种
+        text = (proc.stdout or b"").decode("utf-8", "replace") + \
+               (proc.stderr or b"").decode("utf-8", "replace")
+        m = _VERSION_RE.search(text)
+        if m:
+            return m.group(1)
+        if text.strip():
+            return text.strip().splitlines()[0][:40]
+    return ""
+
+
+def lsp_runtime_matrix(languages: list[str] | None = None) -> list[dict[str, Any]]:
+    """逐语言检测 language server / 运行时是否就绪与版本（只读探测）。
+
+    不启动任何 server、不改环境；版本探测走 ``<bin> --version``（3s 超时）。
+    返回每语言一条：available / server / server_version / runtimes（逐个
+    是否在 PATH + 版本）/ missing（缺失项）/ hint（安装指引）。
+    """
+    keys = list(languages) if languages else list(LSP_RUNTIME_MATRIX)
+    out: list[dict[str, Any]] = []
+    probe_cache: dict[str, str] = {}
+    for lang in keys:
+        spec = LSP_RUNTIME_MATRIX.get(lang)
+        if spec is None:
+            out.append({"language": lang, "available": False,
+                        "server": "", "server_version": "",
+                        "runtimes": [], "missing": ["unsupported"],
+                        "hint": f"multilspy 不支持语言 {lang}"})
+            continue
+        server = str(spec["server"])
+        missing: list[str] = []
+        runtimes: list[dict[str, Any]] = []
+        for rt in spec.get("runtimes") or []:
+            found = shutil.which(rt) is not None
+            if rt not in probe_cache:
+                probe_cache[rt] = _probe_version(rt)
+            runtimes.append({"name": rt, "found": found,
+                             "version": probe_cache[rt] if found else ""})
+            if not found:
+                missing.append(rt)
+        if shutil.which(server) is None and server not in missing:
+            missing.append(server)
+        if server not in probe_cache:
+            probe_cache[server] = _probe_version(server)
+        out.append({
+            "language": lang,
+            "available": not missing,
+            "server": server,
+            "server_version": probe_cache.get(server, "") if not missing else "",
+            "runtimes": runtimes,
+            "missing": missing,
+            "hint": str(spec.get("hint") or ""),
+        })
+    return out
+
+
+def format_runtime_matrix(rows: list[dict[str, Any]]) -> str:
+    """矩阵转可读文本（诊断输出 / Agent 提示用）。"""
+    if not rows:
+        return "LSP 运行时矩阵为空。"
+    lines = ["LSP 运行时矩阵："]
+    for row in rows:
+        mark = "✅" if row.get("available") else "❌"
+        ver = row.get("server_version") or ""
+        rt = "、".join(
+            f"{r['name']}{(' ' + r['version']) if r.get('version') else ''}"
+            for r in row.get("runtimes") or []) or "无"
+        line = (f"- {mark} {row['language']}：server={row.get('server')}"
+                f"{(' ' + ver) if ver else ''}；运行时={rt}")
+        if not row.get("available"):
+            line += f"；缺失={'、'.join(row.get('missing') or [])}"
+            if row.get("hint"):
+                line += f"（{row['hint']}）"
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def configure_lsp(cfg: Any = None) -> None:
@@ -159,8 +329,17 @@ class LspSession:
                 ctx = server.start_server()
                 ctx.__enter__()
             except Exception as e:  # noqa: BLE001 — server/runtime missing
+                # 启动失败时带上矩阵检测结果：缺哪个二进制/运行时、怎么装
+                detail = ""
+                try:
+                    rows = lsp_runtime_matrix([language])
+                except Exception:  # noqa: BLE001 — 诊断旁路
+                    rows = []
+                if rows and not rows[0].get("available"):
+                    detail = (f"；矩阵检测缺失：{'、'.join(rows[0].get('missing') or [])}"
+                              f"（{rows[0].get('hint')}）")
                 raise LspError(
-                    f"LSP {language} 启动失败（{type(e).__name__}: {e}）；"
+                    f"LSP {language} 启动失败（{type(e).__name__}: {e}）{detail}；"
                     "请确认对应 language server 已安装并在 PATH 中") from e
             self._servers[language] = (server, ctx)
             return server

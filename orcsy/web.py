@@ -787,6 +787,20 @@ class AppState:
             return {"ok": False, "presets": [], "message": f"探测失败：{e}"}
         return {"ok": True, "presets": presets}
 
+    def lsp_matrix(self) -> dict:
+        """LSP 运行时版本矩阵（只读探测）：逐语言 server/运行时就绪与版本。
+
+        不启动任何 server；版本探测走 ``<bin> --version``。按需端点——
+        不塞进 /api/state（5s 轮询会反复探测 PATH/子进程）。
+        """
+        try:
+            from .lsp import format_runtime_matrix, lsp_runtime_matrix
+            rows = lsp_runtime_matrix()
+        except Exception as e:  # noqa: BLE001 — 探测失败不能拖垮看板
+            log.warning("LSP 运行时矩阵探测失败", exc_info=True)
+            return {"ok": False, "rows": [], "text": "", "message": f"探测失败：{e}"}
+        return {"ok": True, "rows": rows, "text": format_runtime_matrix(rows)}
+
     def system_endpoints(self) -> dict:
         """手机连接向导：枚举本机可达的看板访问地址（局域网直连/公网域名/回环）。
 
@@ -3882,6 +3896,8 @@ class WebHandler(BaseHTTPRequestHandler):
                 summary=self._query_params().get("summary") in ("1", "true")))
         elif path == "/api/harness/presets":
             self._json(self.state.harness_presets())
+        elif path == "/api/lsp/matrix":
+            self._json(self.state.lsp_matrix())
         elif path == "/api/logs":
             # 轻量日志尾部：移动端摘要轮询省略 log_tail（省流量），日志区展开期间
             # 用本端点单独拉取（只回 60KB 日志，不带全量 state），实时性不打折

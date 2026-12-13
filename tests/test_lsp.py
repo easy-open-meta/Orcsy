@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -17,11 +18,63 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", "")
 
 from orcsy.config import LspConfig
-from orcsy.lsp import configure_lsp
+from orcsy.lsp import (LSP_RUNTIME_MATRIX, _LANG_BY_SUFFIX, _probe_version,
+                       configure_lsp, format_runtime_matrix, lsp_runtime_matrix)
 from orcsy.tools import ToolContext, dispatch_tool
 
 
+def check_runtime_matrix() -> None:
+    """LSP 运行时版本矩阵（SEC-05 收尾）：覆盖度 / 检测 / 版本探测。"""
+    # 矩阵必须覆盖所有能由后缀识别的语言，且每条都有 server 与安装指引
+    langs = set(_LANG_BY_SUFFIX.values())
+    assert langs <= set(LSP_RUNTIME_MATRIX), sorted(langs - set(LSP_RUNTIME_MATRIX))
+    for lang, spec in LSP_RUNTIME_MATRIX.items():
+        assert spec.get("server"), f"{lang} 缺 server"
+        assert spec.get("hint"), f"{lang} 缺安装指引"
+
+    # 缺失二进制 → available=False 且 missing 点名；不支持的语言 → unsupported
+    with mock.patch("orcsy.lsp.shutil.which", return_value=None):
+        rows = lsp_runtime_matrix(["go"])
+    assert rows[0]["available"] is False and "gopls" in rows[0]["missing"], rows[0]
+    assert "go" in rows[0]["missing"], rows[0]  # 运行时也缺
+    assert rows[0]["hint"], rows[0]
+
+    with mock.patch("orcsy.lsp.shutil.which", return_value=None):
+        bad = lsp_runtime_matrix(["brainfuck"])
+    assert bad[0]["available"] is False and bad[0]["missing"] == ["unsupported"], bad[0]
+
+    # server 与 runtime 同名时不重复列缺失（java/kotlin）
+    with mock.patch("orcsy.lsp.shutil.which", return_value=None):
+        java = lsp_runtime_matrix(["java"])[0]
+    assert java["missing"].count("java") == 1, java["missing"]
+
+    # 版本探测只采信退出码 0 的输出（报错不是版本）
+    ok = mock.Mock(returncode=0, stdout=b"gopls v0.24.0\n", stderr=b"")
+    with mock.patch("orcsy.lsp.shutil.which", return_value="C:/x/gopls"), \
+            mock.patch("orcsy.lsp.subprocess.run", return_value=ok):
+        assert _probe_version("gopls") == "0.24.0"
+    failed = mock.Mock(returncode=2, stdout=b"", stderr=b"unknown flag: --version")
+    with mock.patch("orcsy.lsp.shutil.which", return_value="C:/x/gopls"), \
+            mock.patch("orcsy.lsp.subprocess.run", return_value=failed):
+        assert _probe_version("gopls") == ""  # 全形式失败 → 空，不把报错当版本
+    with mock.patch("orcsy.lsp.shutil.which", return_value=None):
+        assert _probe_version("nope") == ""
+
+    # 文本渲染：就绪 ✅ / 缺失 ❌ 且带缺失项与指引
+    text = format_runtime_matrix([
+        {"language": "python", "available": True, "server": "jedi-language-server",
+         "server_version": "0.41.3", "runtimes": [], "missing": [], "hint": ""},
+        {"language": "go", "available": False, "server": "gopls",
+         "server_version": "", "runtimes": [{"name": "go", "found": False, "version": ""}],
+         "missing": ["go", "gopls"], "hint": "装 gopls"},
+    ])
+    assert "✅ python" in text and "❌ go" in text, text
+    assert "缺失=go、gopls" in text and "装 gopls" in text, text
+    print("LSP 运行时版本矩阵：覆盖 / 检测 / 版本探测 ✅")
+
+
 def main() -> int:
+    check_runtime_matrix()
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         (root / "a.py").write_text(

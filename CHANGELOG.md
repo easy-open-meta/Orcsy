@@ -14,6 +14,7 @@
 ### 新增
 - **Windows 原生本地沙箱（SEC-06）**：Windows 原生且未配置 Runner 时，Agent `run_command` 用 AppContainer SID（默认）或低权限本地用户（每次运行重置随机密码，不落盘）启动；项目目录授予 Modify，工具链目录/`grant_paths` 授予 Read+Execute；用户凭据库与 `%LOCALAPPDATA%` 未授权不可读；Job Object 绑定并终止进程树（可配单进程内存/活动进程上限）；临时输出在 `%PUBLIC%\OrcsySandbox` 并自动清理。网络三档：`off`（默认无网络）/ `full`（完全放行）/ `allowlist`（域名/端口经 WFP 过滤，条目 `host[:port]` 支持域名/IP/CIDR，域名由宿主启动时解析一次，动态会话自动回收）。看板「高级执行」可配置并有「清理沙箱痕迹」一键回收 ACL/临时目录/AppContainer profile/本地用户（跨重启 ACL 台账）。需要 `SeAssignPrimaryTokenPrivilege`（通常管理员），不可用时 fail closed，绝不回退同用户。GUID/结构体布局已与 microsoft/windows-rs 官方常量逐一核对。
 - **看板 Windows 沙箱配置块补外发**：此前 `exec_sandbox.windows` 未随 `/api/state` 外发，设置页草稿永远回退默认（enabled=false），任意保存都会把已开启的沙箱静默关掉；现已完整外发并回填。
+- **LSP 运行时版本矩阵（SEC-05 收尾）**：新增 `LSP_RUNTIME_MATRIX`，逐语言声明 language server 二进制、运行时前置条件与安装指引（server 名取自 multilspy 各实现实际启动的二进制）；`lsp_runtime_matrix()` 只读探测 server/运行时是否就绪与版本（`shutil.which` + 版本子命令 3s 超时，不启动任何 server），版本探测只采信退出码 0 的输出（否则会把 `unknown flag` 之类的报错当版本）。LSP 启动失败报错现在附带「矩阵检测缺失项 + 安装指引」，不再只说「请确认已安装」；新增只读端点 `GET /api/lsp/matrix`（按需，不进 `/api/state` 以免 5s 轮询反复探测）。
 
 ## [0.40.1] — 2026-12-13
 
