@@ -393,7 +393,7 @@ A task that is executing cannot change status from the task dialog (keeping the 
 Click **Save model settings**. The top bar will show the current model, for example:
 
 ```
-v0.22.0 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml
+v0.41.0 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml
 ```
 
 If it says **api_key not configured**, the key was not saved. Go back and check.

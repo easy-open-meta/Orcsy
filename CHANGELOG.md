@@ -6,15 +6,17 @@
 
 ## [Unreleased]
 
-## [0.41.0] — 2026-12-13
+## [0.41.0] — 2026-12-14
 
 ### 修复
 - **审查模型与成员任务模型撞名时审查被静默跳过**：此前模型互斥校验（R4）只比对项目级生效任务模型，小组成员经「全局 → 项目 → 预设 → 成员」继承链得到的模型与审查模型同名时，配置保存全部通过、运行期跳过该成员审查且只写 warning 日志，表现为「审查没生效」。现保存期四个入口（项目保存、全局 review 节、全局 llm 节、agent_profiles 预设节）一律拒绝并点名冲突成员；手改 `config.yaml` 的成员级撞名加载时只告警不拒启（避免旧配置升级后起不来），启动日志 error + 看板项目卡片审查块 warning 同步点名；运行期守卫行为不变（仍为最后兜底，绝不执行同模型审查）。
+- **非 Windows 平台不导入依赖 `ctypes.wintypes` 的沙箱模块**：SEC-06 收尾新增的跨平台导入点（配置校验 `network_allow`、看板注入沙箱台账目录）在 Linux 上会 ImportError 导致加载配置/启动看板失败；现已改为按平台跳过，非 Windows 上 `network_allow` 只做基础非空校验，`/api/exec-sandbox/cleanup` 返回明确提示而非 500。
+- **LSP 版本探测把报错当版本**：`gopls --version` / `go --version` 这类不支持的参数形式，其报错输出会被当成版本号写进矩阵；现只采信**退出码 0** 的输出，并依次尝试 `--version` / `version` / `-version` / `-v`。
 
 ### 新增
-- **Windows 原生本地沙箱（SEC-06）**：Windows 原生且未配置 Runner 时，Agent `run_command` 用 AppContainer SID（默认）或低权限本地用户（每次运行重置随机密码，不落盘）启动；项目目录授予 Modify，工具链目录/`grant_paths` 授予 Read+Execute；用户凭据库与 `%LOCALAPPDATA%` 未授权不可读；Job Object 绑定并终止进程树（可配单进程内存/活动进程上限）；临时输出在 `%PUBLIC%\OrcsySandbox` 并自动清理。网络三档：`off`（默认无网络）/ `full`（完全放行）/ `allowlist`（域名/端口经 WFP 过滤，条目 `host[:port]` 支持域名/IP/CIDR，域名由宿主启动时解析一次，动态会话自动回收）。看板「高级执行」可配置并有「清理沙箱痕迹」一键回收 ACL/临时目录/AppContainer profile/本地用户（跨重启 ACL 台账）。需要 `SeAssignPrimaryTokenPrivilege`（通常管理员），不可用时 fail closed，绝不回退同用户。GUID/结构体布局已与 microsoft/windows-rs 官方常量逐一核对。
+- **Windows 原生本地沙箱（SEC-06）**：Windows 原生且未配置 Runner 时，Agent `run_command` 用 AppContainer SID（默认）或低权限本地用户（每次运行重置随机密码，不落盘）启动；项目目录授予 Modify，工具链目录/`grant_paths` 授予 Read+Execute；用户凭据库与 `%LOCALAPPDATA%` 未授权不可读；Job Object 绑定并终止进程树（可配单进程内存/活动进程上限）；临时输出在 `%PUBLIC%\OrcsySandbox` 并自动清理。网络三档：`off`（默认无网络）/ `full`（完全放行）/ `allowlist`（域名/端口经 WFP 过滤，条目 `host[:port]` 支持域名/IP/CIDR，域名由宿主启动时解析一次，动态会话自动回收）。看板「高级执行」可配置并有「清理沙箱痕迹」一键回收 ACL/临时目录/AppContainer profile/本地用户（跨重启 ACL 台账）。需要 `SeAssignPrimaryTokenPrivilege`（通常管理员），不可用时 fail closed，绝不回退同用户；本机组策略未授予该特权时可改用 `localuser` 模式（走 `CreateProcessWithLogonW`，免特权）。WFP 的 GUID、结构体布局已与 microsoft/windows-rs 官方常量逐一核对，权重编码与 `ALE_USER_ID` 值类型经真机实测修正。
 - **看板 Windows 沙箱配置块补外发**：此前 `exec_sandbox.windows` 未随 `/api/state` 外发，设置页草稿永远回退默认（enabled=false），任意保存都会把已开启的沙箱静默关掉；现已完整外发并回填。
-- **LSP 运行时版本矩阵（SEC-05 收尾）**：新增 `LSP_RUNTIME_MATRIX`，逐语言声明 language server 二进制、运行时前置条件与安装指引（server 名取自 multilspy 各实现实际启动的二进制）；`lsp_runtime_matrix()` 只读探测 server/运行时是否就绪与版本（`shutil.which` + 版本子命令 3s 超时，不启动任何 server），版本探测只采信退出码 0 的输出（否则会把 `unknown flag` 之类的报错当版本）。LSP 启动失败报错现在附带「矩阵检测缺失项 + 安装指引」，不再只说「请确认已安装」；新增只读端点 `GET /api/lsp/matrix`（按需，不进 `/api/state` 以免 5s 轮询反复探测）。
+- **LSP 运行时版本矩阵（SEC-05 收尾）**：新增 `LSP_RUNTIME_MATRIX`，逐语言声明 language server 二进制、运行时前置条件与安装指引（server 名取自 multilspy 各实现实际启动的二进制）；`lsp_runtime_matrix()` 只读探测 server/运行时是否就绪与版本（`shutil.which` + 版本子命令 3s 超时，不启动任何 server）。LSP 启动失败报错现在附带「矩阵检测缺失项 + 安装指引」，不再只说「请确认已安装」；新增只读端点 `GET /api/lsp/matrix`（按需，不进 `/api/state` 以免 5s 轮询反复探测），响应带 `runner_configured`/`context` 标注探测上下文——配置了 Runner 时 server 实际在 Runner 容器内启动，App 侧结果可能与之不一致。
 
 ## [0.40.1] — 2026-12-13
 
