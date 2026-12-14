@@ -227,6 +227,60 @@ projects:
     print("load_config 互斥校验（冲突拒启/项目关闭放行/未配置放行） ✅")
 
 
+def check_load_member_conflict_warns() -> None:
+    # 成员级撞名：加载只告警不拒启（0.40.x 及更早可加载的旧配置升级兼容）；
+    # 看板保存入口一律拒绝（见 test_review_web_api.py ⑥）
+    with tempfile.TemporaryDirectory() as tmp:
+        p = _write_config(Path(tmp) / "config.yaml", """
+llm:
+  api_key: sk-task
+  model: worker-y
+review:
+  llm:
+    api_key: sk-rev
+    model: reviewer-x
+projects:
+  - name: a
+    path: .
+    team:
+      enabled: true
+      members:
+        - id: backend
+          llm:
+            model: REVIEWER-X
+        - id: qa
+""")
+        cfg = load_config(p, require_api_key=False)  # 成员级撞名不拒启
+        team = cfg.projects[0].team
+        assert team is not None and len(team.members) == 2
+
+        # 项目级撞名与成员级撞名叠加：仍按项目级拒启（既有行为不松动）
+        p2 = _write_config(Path(tmp) / "config2.yaml", """
+llm:
+  api_key: sk-task
+  model: worker-y
+review:
+  llm:
+    api_key: sk-rev
+    model: worker-y
+projects:
+  - name: a
+    path: .
+    team:
+      enabled: true
+      members:
+        - id: backend
+          llm:
+            model: worker-y
+""")
+        try:
+            load_config(p2, require_api_key=False)
+            raise AssertionError("项目级撞名仍应拒启")
+        except ValueError as e:
+            assert "不能与任务模型相同" in str(e), f"错误文案不符：{e}"
+    print("load_config 成员级互斥（告警放行 / 项目级仍拒启） ✅")
+
+
 def check_load_rejects_bad_values() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         for bad, needle in (
@@ -276,6 +330,7 @@ def main() -> None:
     check_load_roundtrip()
     check_legacy_config_defaults()
     check_load_rejects_conflict()
+    check_load_member_conflict_warns()
     check_load_rejects_bad_values()
     print("\nreview 配置全部自检通过 ✅")
 

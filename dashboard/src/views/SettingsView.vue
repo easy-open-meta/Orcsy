@@ -670,6 +670,33 @@ const subagentLiveLimit = computed<number | null>(() => {
 
 // ---- 子代理并发预算保存：只带 subagent 键（后端分块保存，其余分区不受影响），
 // 与工具/命令/权限等大包解耦；后端同步进程级配额池，无需重启 ----
+async function cleanupWindowsSandbox(): Promise<void> {
+  const dialog = (window as any).$dialog
+  dialog?.warning({
+    title: it('清理沙箱痕迹'),
+    content: it('将回收项目/工具链目录上的沙箱授权 ACL、删除临时目录、AppContainer profile 与低权限本地用户账户。请确认当前没有任务正在执行（进行中的命令仍引用这些授权）。'),
+    positiveText: it('清理'),
+    negativeText: it('取消'),
+    onPositiveClick: async () => {
+      try {
+        const res: any = await api.execSandboxCleanup()
+        const r = res.report || {}
+        if (r.errors && r.errors.length) {
+          message()?.(tFmt('清理完成，但有 {p0} 项失败：{p1}', {
+            p0: r.errors.length, p1: r.errors.slice(0, 3).join('；'),
+          }), 'warning')
+        } else {
+          message()?.(tFmt('已清理：ACL {p0} 条、临时目录 {p1} 个、profile {p2}、本地用户 {p3}', {
+            p0: r.acls_removed ?? 0, p1: r.work_dirs_removed ?? 0,
+            p2: r.profile_deleted ? it('已删除') : it('未创建/未删除'),
+            p3: r.localuser_deleted ? it('已删除') : it('未创建/未删除'),
+          }), 'success')
+        }
+      } catch (e: any) { message()?.(e.message, 'error') }
+    },
+  })
+}
+
 async function saveConc(): Promise<void> {
   try {
     await api.config({ subagent: { max_parallel: subagentDraft.max_parallel, adaptive: subagentDraft.adaptive } })
@@ -778,6 +805,16 @@ const execSandboxDraft = reactive({
   scrub_env: true,
   env_allow: '',
   command_prefix: '',
+  win_enabled: false,
+  win_profile: 'OrcsySandbox',
+  win_grant_acl: true,
+  win_grant_paths: '',
+  win_job_memory_mb: 0,
+  win_job_process_limit: 0,
+  win_mode: 'appcontainer',
+  win_localuser_name: 'OrcsySandboxUser',
+  win_network_mode: 'off',
+  win_network_allow: '',
 })
 const txSandboxDraft = reactive({
   enabled: false,
@@ -1485,6 +1522,16 @@ watch(() => store.state, (s) => {
   execSandboxDraft.scrub_env = sandbox?.scrub_env ?? true
   execSandboxDraft.env_allow = (sandbox?.env_allow ?? []).join('\n')
   execSandboxDraft.command_prefix = (sandbox?.command_prefix ?? []).join(' ')
+  execSandboxDraft.win_enabled = sandbox?.windows?.enabled ?? false
+  execSandboxDraft.win_profile = sandbox?.windows?.profile ?? 'OrcsySandbox'
+  execSandboxDraft.win_grant_acl = sandbox?.windows?.grant_project_acl ?? true
+  execSandboxDraft.win_grant_paths = (sandbox?.windows?.grant_paths ?? []).join('\n')
+  execSandboxDraft.win_job_memory_mb = sandbox?.windows?.job_memory_mb ?? 0
+  execSandboxDraft.win_job_process_limit = sandbox?.windows?.job_process_limit ?? 0
+  execSandboxDraft.win_mode = sandbox?.windows?.mode ?? 'appcontainer'
+  execSandboxDraft.win_localuser_name = sandbox?.windows?.localuser_name ?? 'OrcsySandboxUser'
+  execSandboxDraft.win_network_mode = sandbox?.windows?.network_mode ?? 'off'
+  execSandboxDraft.win_network_allow = (sandbox?.windows?.network_allow ?? []).join('\n')
   const tx = s.transactional_sandbox_cfg
   txSandboxDraft.enabled = tx?.enabled ?? false
   txSandboxDraft.rollback_on = [...(tx?.rollback_on
@@ -2514,6 +2561,20 @@ async function saveTools(): Promise<void> {
           .split(/[\n,;]+/).map(s => s.trim()).filter(Boolean),
         command_prefix: execSandboxDraft.command_prefix
           .split(/\s+/).map(s => s.trim()).filter(Boolean),
+        windows: {
+          enabled: execSandboxDraft.win_enabled,
+          profile: execSandboxDraft.win_profile.trim() || 'OrcsySandbox',
+          grant_project_acl: execSandboxDraft.win_grant_acl,
+          grant_paths: execSandboxDraft.win_grant_paths
+            .split(/[\n,;]+/).map(s => s.trim()).filter(Boolean),
+          job_memory_mb: execSandboxDraft.win_job_memory_mb ?? 0,
+          job_process_limit: execSandboxDraft.win_job_process_limit ?? 0,
+          mode: execSandboxDraft.win_mode,
+          localuser_name: execSandboxDraft.win_localuser_name.trim() || 'OrcsySandboxUser',
+          network_mode: execSandboxDraft.win_network_mode,
+          network_allow: execSandboxDraft.win_network_allow
+            .split(/[\n,;]+/).map(s => s.trim()).filter(Boolean),
+        },
       },
       code_graph: {
         enabled: codeGraphDraft.enabled,
@@ -4195,6 +4256,60 @@ const protocolOptions = computed(() => [
                     <NSwitch v-model:value="execSandboxDraft.scrub_env" />
                     <span>{{ it('净化敏感环境变量（关闭则只套命令前缀）') }}</span>
                   </label>
+
+                  <div style="border-top: 1px solid var(--line); margin: 12px 0 8px;"></div>
+                  <label class="checkline stack" style="margin: 0;">
+                    <div style="display:flex;align-items:center;gap:8px">
+                      <NSwitch v-model:value="execSandboxDraft.win_enabled" />
+                      <span style="font-weight: 600; font-size: 13px; color: var(--text);">{{ it('Windows 原生沙箱（SEC-06）') }}</span>
+                    </div>
+                    <span class="hint" style="margin-top: 6px;">{{ it('仅在 Windows 原生、未配置 Runner 时生效；Runner 优先。两种隔离身份：AppContainer SID 或低权限本地用户（每 run 重置随机密码）；默认无网络，不能读取当前用户凭据库/AppData（除非显式授权）；无法启用时 fail closed，不会静默回退为同用户执行。通常需要以管理员运行 Orcsy。') }}</span>
+                  </label>
+                  <template v-if="execSandboxDraft.win_enabled">
+                    <div class="frow" style="margin-top: 8px;">
+                      <div class="f1"><label>{{ it('隔离身份') }}</label>
+                        <NSelect v-model:value="execSandboxDraft.win_mode" size="small" :options="[
+                          { label: it('AppContainer'), value: 'appcontainer' },
+                          { label: it('低权限本地用户'), value: 'localuser' },
+                        ]" /></div>
+                      <div class="f1"><label>{{ it('网络策略') }}</label>
+                        <NSelect v-model:value="execSandboxDraft.win_network_mode" size="small" :options="[
+                          { label: it('无网络（默认）'), value: 'off' },
+                          { label: it('完全放行'), value: 'full' },
+                          { label: it('域名/端口白名单'), value: 'allowlist' },
+                        ]" /></div>
+                    </div>
+                    <div class="frow" style="margin-top: 8px;">
+                      <div class="f1"><label>{{ it('AppContainer profile 名') }}</label>
+                        <NInput v-model:value="execSandboxDraft.win_profile" placeholder="OrcsySandbox" /></div>
+                      <div class="f1" v-if="execSandboxDraft.win_mode === 'localuser'"><label>{{ it('低权限本地用户名') }}</label>
+                        <NInput v-model:value="execSandboxDraft.win_localuser_name" placeholder="OrcsySandboxUser" /></div>
+                    </div>
+                    <div class="frow" style="margin-top: 8px;">
+                      <div class="f1"><label>{{ it('工具链额外授权目录（每行一个，Read+Execute）') }}</label>
+                        <NInput v-model:value="execSandboxDraft.win_grant_paths" type="textarea" :rows="2"
+                                placeholder="C:\Python312" /></div>
+                    </div>
+                    <div v-if="execSandboxDraft.win_network_mode === 'allowlist'" class="frow" style="margin-top: 8px;">
+                      <div class="f1"><label>{{ it('网络白名单（每行 host[:port]，host 支持域名/IP/CIDR）') }}</label>
+                        <NInput v-model:value="execSandboxDraft.win_network_allow" type="textarea" :rows="3"
+                                placeholder="pypi.org:443&#10;127.0.0.1:8000" />
+                        <span class="hint">{{ it('域名在命令启动时由宿主解析一次；沙箱内自行 DNS 查询需另放行 DNS 服务器:53。回环连接同样受控，本机服务需显式放行 127.0.0.1:port。') }}</span></div>
+                    </div>
+                    <div class="frow" style="margin-top: 8px;">
+                      <div class="f1"><label>{{ it('单进程内存上限（MB，0 = 不限制）') }}</label>
+                        <NInputNumber v-model:value="execSandboxDraft.win_job_memory_mb" :min="0" :max="262144" /></div>
+                      <div class="f1"><label>{{ it('活动进程数上限（0 = 不限制）') }}</label>
+                        <NInputNumber v-model:value="execSandboxDraft.win_job_process_limit" :min="0" :max="10000" /></div>
+                    </div>
+                    <label class="checkline" style="margin-top: 6px;">
+                      <NSwitch v-model:value="execSandboxDraft.win_grant_acl" />
+                      <span>{{ it('自动给项目目录授予 Modify（关闭则需自行预授权）') }}</span>
+                    </label>
+                    <div style="margin-top: 10px;">
+                      <NButton size="small" type="warning" ghost @click="cleanupWindowsSandbox">{{ it('清理沙箱痕迹') }}</NButton>
+                    </div>
+                  </template>
                 </template>
 
                 <div style="border-top: 1px solid var(--line); margin: 10px 0;"></div>

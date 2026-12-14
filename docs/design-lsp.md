@@ -54,9 +54,47 @@ LSP server 是子进程，会读取项目并可能执行项目相关逻辑。
 - workspace symbols 返回 function
 - `lsp.enabled=false` 返回明确提示，不崩溃
 
-## 6. 后续
+## 6. 运行时版本矩阵（SEC-05 收尾，2026-12-14）
 
-- 已完成：Docker 部署下 LSP 进程在 Runner 内启动
-- TypeScript/Go/Rust 等 server 的镜像安装与版本矩阵
+`orcsy/lsp.py` 的 `LSP_RUNTIME_MATRIX` 声明每种语言的 server 二进制、运行时前置
+条件、安装指引（server 名取自 multilspy 各 `language_servers` 实现实际启动的
+二进制，非记忆值）：
+
+| 语言 | server | 运行时前置 | 备注 |
+| --- | --- | --- | --- |
+| python | `jedi-language-server` | — | multilspy 自带依赖 |
+| typescript / javascript | `typescript-language-server` | node、npm | 首次启动由 multilspy 用 npm 装进自身 node_modules |
+| go | `gopls` | go | `go install golang.org/x/tools/gopls@latest` |
+| rust | `rust-analyzer` | — | `rustup component add rust-analyzer` |
+| java / kotlin | `java`（Eclipse JDT LS / kotlin-language-server） | java | 需 JDK |
+| csharp | `dotnet`（OmniSharp） | dotnet | 需 .NET SDK |
+| cpp | `clangd` | — | LLVM/Clang 工具链 |
+| php | `intelephense` | node | `npm i -g intelephense` |
+| ruby | `solargraph` | ruby | `gem install solargraph` |
+| dart | `dart` | dart | Dart SDK |
+| elixir | `elixir-ls` | — | 需可执行文件在 PATH |
+
+- `lsp_runtime_matrix(languages=None)`：逐语言只读探测（`shutil.which` + 版本子
+  命令，3s 超时），返回 `available / server / server_version / runtimes /
+  missing / hint`。**不启动任何 server**。
+- 版本探测只采信**退出码 0** 的输出，依次尝试 `--version` / `version` /
+  `-version` / `-v`——否则会把 "unknown flag" 之类的报错当版本（`gopls`/`go`
+  用不带横线的 `version`）。
+- `format_runtime_matrix(rows)`：转可读文本（诊断/Agent 提示）。
+- **启动失败报错接入矩阵**：`_server()` 失败时附「矩阵检测缺失：…（安装指引）」，
+  不再只说「请确认已安装」。
+- **只读端点** `GET /api/lsp/matrix`（按需；不塞进 `/api/state`，避免 5s 轮询反复
+  探测 PATH/子进程）。看板「高级执行」展示未做，按需再补。
+- **检测上下文的限制**：探测在 **App 进程所在环境**执行。配置了 Runner 时
+  language server 实际在 Runner 容器内启动，App 侧结果可能与 Runner 实际环境
+  不一致——响应带 `runner_configured` / `context` 字段，文本首行给出警示。
+  要精确反映 Runner 环境，需在 Runner 协议上补一个探测方法（未做）。
+- 验收：`tests/test_lsp.py::check_runtime_matrix`（矩阵覆盖全部后缀语言、缺失
+  检测、不支持语言、server/runtime 同名不重复、版本探测只认退出码 0、文本渲染）。
+
+## 7. 后续
+
+- 已完成：Docker 部署下 LSP 进程在 Runner 内启动；运行时版本矩阵 + 检测 + 端点。
+- 未做：镜像内各语言 server 预装（当前按需安装）、LSP 运行时按需下载管理器（P2）。
 - LSP 结果缓存、文件监听、增量失效
 - diagnostics / code actions（当前不做）

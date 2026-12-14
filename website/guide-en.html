@@ -202,7 +202,7 @@ footer{border-top:1px solid var(--line);padding:36px 0 44px;color:var(--faint);f
 <p>For first-time, non-technical users: install Orcsy, connect a
 project, create tasks, and understand every part of the dashboard —
 without needing to write code.</p>
-<p>Version: <strong>0.40.0</strong>　|　Default dashboard: <strong><a
+<p>Version: <strong>0.41.0</strong>　|　Default dashboard: <strong><a
 href="http://127.0.0.1:5116">http://127.0.0.1:5116</a></strong></p>
 <p><strong>In one line: let an AI dev team clear your backlog — you approve every commit.</strong></p>
 </blockquote>
@@ -467,8 +467,8 @@ required, but then you lose automatic commit/merge).</li>
 <h4 id="steps">Steps</h4>
 <ol type="1">
 <li>Download the installer for your architecture:
-<code>orcsy-setup-0.40.0-windows-amd64.exe</code>, or the native
-<code>orcsy-setup-0.40.0-windows-arm64.exe</code> on ARM64 machines (the
+<code>orcsy-setup-0.41.0-windows-amd64.exe</code>, or the native
+<code>orcsy-setup-0.41.0-windows-arm64.exe</code> on ARM64 machines (the
 amd64 build also installs and runs on ARM64 Windows 11 via emulation).
 <ul>
 <li>Gitee: <a
@@ -931,7 +931,7 @@ change.</strong></li>
 <h3 id="55-save">5.5 Save</h3>
 <p>Click <strong>Save model settings</strong>. The top bar will show the
 current model, for example:</p>
-<pre><code>v0.22.0 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml</code></pre>
+<pre><code>v0.41.0 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml</code></pre>
 <p>If it says <strong>api_key not configured</strong>, the key was not
 saved. Go back and check.</p>
 <hr />
@@ -3522,6 +3522,17 @@ variables were removed.</li>
 <strong>environment scrubbing</strong>, not full sandboxing. The prefix
 is user-supplied; verify it works on your machine. Config section:
 <code>exec_sandbox</code>.</p>
+<p>On native Windows <strong>without a Runner</strong>, the same card can
+enable the <strong>Windows native AppContainer sandbox (SEC-06)</strong>:
+AppContainer has no network capability by default and cannot read the
+current user's credential store, <code>%LOCALAPPDATA%</code>, or user
+profile unless explicitly granted. The project directory gets Modify;
+extra toolchain directories can be granted Read+Execute. Starting it
+usually requires administrator rights
+(<code>SeAssignPrimaryTokenPrivilege</code>); if unavailable the command
+fails closed and is not executed, never silently falling back to the same
+user. Temporary output lives under <code>%PUBLIC%\OrcsySandbox</code> and
+is removed after the command; network is disabled by default.</p>
 <h3 id="1032-code-graph-optional">10.32 Code graph (optional)</h3>
 <p>Settings → Tools &amp; Network → Agent tools &amp; access →
 Permissions &amp; environment → <strong>Advanced execution</strong> →

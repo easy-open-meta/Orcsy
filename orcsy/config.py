@@ -1189,6 +1189,118 @@ def resolve_replan(global_cfg: ReplanConfig,
 
 
 @dataclass
+class WindowsSandboxConfig:
+    """Windows 本地执行沙箱（SEC-06，默认关闭）。
+
+    仅在 Windows 原生、未配置 Runner 时生效；Runner 优先。两种隔离身份：
+    ``appcontainer``（默认）用 AppContainer SID 启动，无网络能力；
+    ``localuser`` 用低权限本地用户（每 run 重置随机密码）启动。
+    项目目录授予 Modify，工具链目录授予 Read+Execute。需要
+    ``SeAssignPrimaryTokenPrivilege``（通常以管理员运行 Orcsy）；无法启用时
+    fail closed，绝不回退为同用户直接执行。
+    网络三档：off（默认无网络）/ full（完全放行）/ allowlist（按域名/端口
+    经 WFP 过滤；域名在命令启动时由宿主解析一次）。
+    """
+
+    enabled: bool = False
+    profile: str = "OrcsySandbox"
+    grant_project_acl: bool = True
+    grant_paths: list[str] = field(default_factory=list)
+    job_memory_mb: int = 0          # 0 = 不限制单进程内存
+    job_process_limit: int = 0      # 0 = 不限制活动进程数
+    mode: str = "appcontainer"      # appcontainer | localuser
+    localuser_name: str = "OrcsySandboxUser"
+    network_mode: str = "off"       # off | full | allowlist
+    network_allow: list[str] = field(default_factory=list)  # host[:port]，host 支持域名/IP/CIDR
+
+
+WINDOWS_SANDBOX_MODES = ("appcontainer", "localuser")
+WINDOWS_SANDBOX_NETWORK_MODES = ("off", "full", "allowlist")
+
+
+def validate_windows_sandbox(raw: Any) -> WindowsSandboxConfig:
+    if raw is None:
+        return WindowsSandboxConfig()
+    if not isinstance(raw, dict):
+        raise ValueError("exec_sandbox.windows 必须是字典")
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ValueError("exec_sandbox.windows.enabled 必须是布尔值")
+    profile = str(raw.get("profile") or "OrcsySandbox").strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", profile):
+        raise ValueError(
+            "exec_sandbox.windows.profile 只能包含字母/数字/._-，且不超过 64 字符")
+    grant_acl = raw.get("grant_project_acl", True)
+    if not isinstance(grant_acl, bool):
+        raise ValueError("exec_sandbox.windows.grant_project_acl 必须是布尔值")
+    paths_raw = raw.get("grant_paths", [])
+    if not isinstance(paths_raw, list) or len(paths_raw) > 50:
+        raise ValueError("exec_sandbox.windows.grant_paths 必须是不超过 50 条的字符串数组")
+    paths: list[str] = []
+    for idx, item in enumerate(paths_raw, 1):
+        text = str(item or "").strip()
+        if not text or "\x00" in text:
+            raise ValueError(
+                f"exec_sandbox.windows.grant_paths[{idx}] 必须是非空路径")
+        paths.append(text)
+
+    def _limit(name: str, default: int, maximum: int) -> int:
+        value = raw.get(name, default)
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"exec_sandbox.windows.{name} 必须是整数")
+        if value < 0 or value > maximum:
+            raise ValueError(
+                f"exec_sandbox.windows.{name} 必须在 0~{maximum} 之间")
+        return value
+    mode = str(raw.get("mode") or "appcontainer").strip().lower()
+    if mode not in WINDOWS_SANDBOX_MODES:
+        raise ValueError(
+            f"exec_sandbox.windows.mode 只能是 {' / '.join(WINDOWS_SANDBOX_MODES)}"
+            f"（当前：{mode}）")
+    localuser_name = str(raw.get("localuser_name") or "OrcsySandboxUser").strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,19}", localuser_name):
+        raise ValueError(
+            "exec_sandbox.windows.localuser_name 只能包含字母/数字/._-，且不超过 20 字符")
+    network_mode = str(raw.get("network_mode") or "off").strip().lower()
+    if network_mode not in WINDOWS_SANDBOX_NETWORK_MODES:
+        raise ValueError(
+            f"exec_sandbox.windows.network_mode 只能是 "
+            f"{' / '.join(WINDOWS_SANDBOX_NETWORK_MODES)}（当前：{network_mode}）")
+    allow_raw = raw.get("network_allow", [])
+    if not isinstance(allow_raw, list) or len(allow_raw) > 100:
+        raise ValueError("exec_sandbox.windows.network_allow 必须是不超过 100 条的字符串数组")
+    network_allow: list[str] = []
+    # windows_network 依赖 ctypes.wintypes（仅 Windows 可导入）；非 Windows 上该节
+    # 不生效，跳过条目深校验，避免 Linux 加载配置时 ImportError
+    parse_entry = None
+    try:
+        from .windows_network import parse_allow_entry
+        parse_entry = parse_allow_entry
+    except (ImportError, ValueError):
+        pass
+    for idx, item in enumerate(allow_raw, 1):
+        text = str(item or "").strip()
+        if not text or "\x00" in text:
+            raise ValueError(
+                f"exec_sandbox.windows.network_allow[{idx}] 必须是非空 host[:port]")
+        if parse_entry is not None:
+            try:
+                parse_entry(text)
+            except ValueError as e:
+                raise ValueError(
+                    f"exec_sandbox.windows.network_allow[{idx}] 不合法：{e}") from e
+        network_allow.append(text)
+    return WindowsSandboxConfig(
+        enabled=enabled, profile=profile, grant_project_acl=grant_acl,
+        grant_paths=paths,
+        job_memory_mb=_limit("job_memory_mb", 0, 262144),
+        job_process_limit=_limit("job_process_limit", 0, 10000),
+        mode=mode, localuser_name=localuser_name,
+        network_mode=network_mode, network_allow=network_allow,
+    )
+
+
+@dataclass
 class ExecSandboxConfig:
     """最小权限执行层（SEC-03）：Agent 命令的环境净化 + 可选外壳前缀。
 
@@ -1196,6 +1308,8 @@ class ExecSandboxConfig:
     SECRET/PASSWORD/CREDENTIAL/AUTH），保留系统必需变量与显式 env.vars。
     command_prefix：可选 argv 前缀（如 bwrap/firejail），用于真正的网络/文件
     隔离；Windows 无内置隔离，未配置前缀时仅做环境净化。
+    windows：Windows AppContainer 本地沙箱（SEC-06）；Runner 优先，未配置
+    Runner 时才使用，无法启用时 fail closed。
     """
 
     enabled: bool = False
@@ -1205,6 +1319,7 @@ class ExecSandboxConfig:
     ])
     env_allow: list[str] = field(default_factory=list)
     command_prefix: list[str] = field(default_factory=list)
+    windows: WindowsSandboxConfig = field(default_factory=WindowsSandboxConfig)
 
 
 def validate_exec_sandbox(raw: Any) -> ExecSandboxConfig:
@@ -1243,9 +1358,11 @@ def validate_exec_sandbox(raw: Any) -> ExecSandboxConfig:
             or any(not isinstance(arg, str) or not arg.strip() or "\x00" in arg
                    for arg in prefix_raw)):
         raise ValueError("exec_sandbox.command_prefix 必须是非空字符串 argv 数组")
+    windows = validate_windows_sandbox(raw.get("windows"))
     return ExecSandboxConfig(enabled=enabled, scrub_env=scrub,
                              env_deny_patterns=patterns, env_allow=allow,
-                             command_prefix=[str(a) for a in prefix_raw])
+                             command_prefix=[str(a) for a in prefix_raw],
+                             windows=windows)
 
 
 def validate_operation_policy(raw: Any) -> OperationPolicyConfig:
@@ -2857,6 +2974,47 @@ def resolve_project_team_members(
     return out
 
 
+def iter_project_review_conflicts(
+    global_llm: LLMConfig,
+    review_cfg: ReviewConfig,
+    profiles: dict[str, AgentProfileConfig],
+    global_tools: ToolsConfig,
+    project: ProjectConfig,
+) -> list[str]:
+    """项目内审查模型互斥冲突清单（空列表 = 无冲突）。
+
+    与运行期守卫（agent.py 构造时逐成员比对）同源：除项目级生效任务模型外，
+    小组每个启用成员的生效任务模型（全局 → 项目 → 预设 → 成员 继承链）也逐一
+    比对——成员撞名会让该成员审查在运行期被跳过，保存/看板必须同源拦截。
+    审查未配置模型或开关未生效时无冲突可言，返回空。
+    """
+    eff_review = resolve_review_llm(review_cfg, project.review_llm,
+                                    context=f"项目 {project.name} 的 review_llm")
+    if eff_review is None or not review_enabled_for(review_cfg, project):
+        return []
+    checks: list[tuple[str, LLMConfig | None]] = [
+        (f"项目 {project.name} 的 review",
+         resolve_llm(global_llm, project.llm,
+                     context=f"项目 {project.name} 的 llm")),
+    ]
+    for mid, m in resolve_project_team_members(
+            project, profiles, global_llm, global_tools).items():
+        checks.append((f"项目 {project.name} 成员 {mid} 的 review", m["llm"]))
+    conflicts: list[str] = []
+    for ctx, task_llm in checks:
+        try:
+            assert_review_model_distinct(task_llm, eff_review, context=ctx)
+        except ValueError as e:
+            conflicts.append(str(e))
+    return conflicts
+
+
+def _load_log():
+    """加载期日志器（惰性导入：config 处于依赖底层，避免模块级循环导入）。"""
+    from .logging_setup import get_logger
+    return get_logger("config")
+
+
 def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
     """解析 YAML 配置文件为 AppConfig，缺失字段回退到默认值。
 
@@ -3412,6 +3570,16 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
         if p_review_llm is not None and review_enabled_for(review_cfg, projects[-1]):
             assert_review_model_distinct(
                 p_task_llm, p_review_llm, context=f"项目 {p_name} 的 review")
+            # 成员级互斥（2026-12-13）：成员生效模型与审查模型撞名时运行期会
+            # 跳过该成员审查。加载期只记 error 不拒启——0.40.x 及更早版本可加载
+            # 的旧配置升级后不能因此起不来；看板各保存入口一律拒绝（同名冲突
+            # 修复前无法保存任何相关配置），看板项目卡片同步给出 warning。
+            # （项目级撞名在上面已拒启，此处只会剩成员级冲突。）
+            for msg in iter_project_review_conflicts(
+                    llm, review_cfg, agent_profiles, tools, projects[-1]):
+                _load_log().error(
+                    "审查模型互斥（成员级）：%s（该成员审查将被跳过；请调整其任务模型"
+                    "或审查模型，看板保存相关配置时会强制拦截）", msg)
 
     storage_raw = raw.get("storage_targets") or {}
     if not isinstance(storage_raw, dict):
@@ -3705,6 +3873,18 @@ def save_config(cfg: AppConfig) -> None:
             "env_deny_patterns": list(cfg.exec_sandbox.env_deny_patterns),
             "env_allow": list(cfg.exec_sandbox.env_allow),
             "command_prefix": list(cfg.exec_sandbox.command_prefix),
+            "windows": {
+                "enabled": cfg.exec_sandbox.windows.enabled,
+                "profile": cfg.exec_sandbox.windows.profile,
+                "grant_project_acl": cfg.exec_sandbox.windows.grant_project_acl,
+                "grant_paths": list(cfg.exec_sandbox.windows.grant_paths),
+                "job_memory_mb": cfg.exec_sandbox.windows.job_memory_mb,
+                "job_process_limit": cfg.exec_sandbox.windows.job_process_limit,
+                "mode": cfg.exec_sandbox.windows.mode,
+                "localuser_name": cfg.exec_sandbox.windows.localuser_name,
+                "network_mode": cfg.exec_sandbox.windows.network_mode,
+                "network_allow": list(cfg.exec_sandbox.windows.network_allow),
+            },
         },
         "transactional_sandbox": {
             "enabled": cfg.transactional_sandbox.enabled,

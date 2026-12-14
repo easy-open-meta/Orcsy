@@ -302,6 +302,14 @@ def apply_command_sandbox(ctx: ToolContext, command: list[str]) -> list[str]:
     return prefix + list(command)
 
 
+def windows_sandbox_enabled(sandbox: object | None) -> bool:
+    """SEC-06：Windows 原生 AppContainer 沙箱是否生效（Runner 优先，另行判断）。"""
+    if os.name != "nt" or sandbox is None or not getattr(sandbox, "enabled", False):
+        return False
+    win = getattr(sandbox, "windows", None)
+    return bool(win is not None and getattr(win, "enabled", False))
+
+
 def _resolve_new_install(command: list[str]) -> list[str]:
     """命令在本进程 PATH 找不到时，到常见安装目录里找（裸名与 .exe/.cmd/.bat）。
 
@@ -537,6 +545,10 @@ def tool_run_command(ctx: ToolContext, args: dict) -> str:
     # 新装工具（本进程 PATH 快照里没有）自动到常见安装目录解析
     command = _resolve_new_install(command)
     original_cmd0 = Path(command[0]).name if command else ""
+    # SEC-06：Windows 原生无 Runner 时用 AppContainer；失败必须 fail closed。
+    if windows_sandbox_enabled(getattr(ctx, "sandbox", None)):
+        return _run_command_via_windows_sandbox(
+            ctx, command, timeout, verification_kind, tool_name)
     command = apply_command_sandbox(ctx, command)
     log.debug("run_command: %s (cwd=%s)", command, ctx.root)
     try:
@@ -611,6 +623,49 @@ def _format_command_output(code: int, stdout_text: str, stderr_text: str) -> str
                 "阶段二B 改国内镜像直下（如 Go 用 https://golang.google.cn/dl/，"
                 "无需代理）。改配置后重试即可，不要盲目重复同一条命令。")
     return f"退出码 {code}\n{out or '（无输出）'}"
+
+
+def _run_command_via_windows_sandbox(
+    ctx: ToolContext, command: list[str], timeout: int,
+    verification_kind: str, tool_name: str,
+) -> str:
+    """SEC-06：Windows 沙箱执行分支；不可用时 fail closed，绝不回退本地执行。"""
+    from .windows_sandbox import run_as_appcontainer
+
+    sandbox = getattr(ctx, "sandbox", None)
+    win_cfg = getattr(sandbox, "windows", None)
+    result = run_as_appcontainer(
+        command,
+        cwd=ctx.root,
+        env=_augmented_env(ctx),
+        timeout=timeout,
+        stop_event=getattr(ctx, "stop_event", None),
+        config=win_cfg,
+    )
+    if ctx.run_recorder is not None:
+        try:
+            ctx.run_recorder.event(
+                "security_event", action="windows_sandbox",
+                profile=str(getattr(win_cfg, "profile", "") or "OrcsySandbox"),
+                mode=str(getattr(win_cfg, "mode", "appcontainer") or "appcontainer"),
+                network=str(getattr(win_cfg, "network_mode", "off") or "off"),
+                pid=int(result.pid or 0), ok=not bool(result.error))
+        except Exception:  # noqa: BLE001 — 台账旁路
+            pass
+    if result.error:
+        _record_verification(ctx, verification_kind, tool_name, -1)
+        return ("错误：Windows 沙箱不可用（" + result.error
+                + "）。已启用 Windows 沙箱，本次命令未执行；为避免静默降级为"
+                "同用户执行，请修复沙箱配置/以管理员权限运行 Orcsy，或改用 Runner。")
+    if result.cancelled:
+        _record_verification(ctx, verification_kind, tool_name, -1)
+        raise TaskStopped()
+    if result.timed_out:
+        _record_verification(ctx, verification_kind, tool_name, -1)
+        out = result.stdout + (("\n[stderr]\n" + result.stderr) if result.stderr else "")
+        return f"错误：命令超时（>{timeout}s）\n{out[:MAX_OUTPUT_CHARS]}"
+    _record_verification(ctx, verification_kind, tool_name, result.code)
+    return _format_command_output(result.code, result.stdout, result.stderr)
 
 
 def _run_command_via_runner(ctx: ToolContext, command: list[str], timeout: int,
@@ -763,4 +818,5 @@ __all__ = [
     "scan_tool_env",
     "tool_run_command",
     "unregister_child_proc",
+    "windows_sandbox_enabled",
 ]

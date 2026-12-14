@@ -14,8 +14,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.config import (AppConfig, LLMConfig, ProjectConfig, ReviewConfig,
-                          UpdateConfig, load_config, resolve_review_llm)
+from orcsy.config import (AppConfig, LLMConfig, ProjectConfig, ProjectTeamConfig,
+                          ReviewConfig, TeamMemberConfig, UpdateConfig,
+                          load_config, resolve_review_llm)
 from orcsy.scheduler import Scheduler
 from orcsy.web import AppState, mask_secret
 
@@ -24,14 +25,15 @@ REV_KEY = "{{SECRET_8vbnwvq2}}"
 
 
 def _make_state(tmp: Path, *, review_llm: LLMConfig | None = None,
-                project_llm: dict | None = None) -> AppState:
+                project_llm: dict | None = None,
+                team: ProjectTeamConfig | None = None) -> AppState:
     tmp.mkdir(parents=True, exist_ok=True)
     root = tmp / "proj"
     root.mkdir(exist_ok=True)
     cfg = AppConfig(
         llm=LLMConfig(api_key=TASK_KEY, base_url="http://localhost:9", model="worker-y"),
         review=ReviewConfig(llm=review_llm),
-        projects=[ProjectConfig(name="p1", path=root, llm=project_llm)],
+        projects=[ProjectConfig(name="p1", path=root, llm=project_llm, team=team)],
         source_path=tmp / "config.yaml",
         # 关闭启动自动更新检查：否则每个 AppState 都会起一个网络 daemon 线程，
         # 进程退出时与 OpenSSL finalize 竞争，偶发 SIGSEGV（断言均通过）。
@@ -240,12 +242,111 @@ def check_settings_save_review() -> None:
     print("⑤ 全局 review 节保存（三态密钥/全项目互斥复检/清除绑定） ✅")
 
 
+def check_member_model_conflict() -> None:
+    """成员级互斥（2026-12-13 修复）：成员任务模型与审查模型同名——四个保存
+    入口全部拒绝，手改 yaml 加载告警不拒启，看板项目卡片给出 warning。"""
+    with tempfile.TemporaryDirectory() as tmp:
+        team = ProjectTeamConfig(enabled=True, members=[
+            # backend 显式绑了与审查模型同名的成员模型
+            TeamMemberConfig(id="backend", enabled=True, llm={"model": "reviewer-x"}),
+            # qa 无覆盖：经 全局→项目 继承 worker-y，与审查模型不冲突
+            TeamMemberConfig(id="qa", enabled=True),
+        ])
+        state = _make_state(Path(tmp),
+                            review_llm=LLMConfig(api_key=REV_KEY, base_url="http://localhost:9",
+                                                 model="reviewer-x"),
+                            team=team)
+        root = str(Path(tmp) / "proj")
+
+        # ① 看板项目卡片 warning 点名冲突成员（运行期「该成员跳过审查」不再静默）
+        warning = state.full_state()["projects"][0]["review"]["warning"]
+        assert "成员 backend" in warning and "不能与任务模型相同" in warning, warning
+        assert "成员 qa" not in warning, warning
+
+        # ② 项目保存：成员模型撞名 → 400（旧的只查项目级模型的口径会放行）
+        try:
+            state._project_payload({
+                "name": "p1", "path": root,
+                "team": {"enabled": True, "members": [
+                    {"id": "backend", "llm": {"model": "REVIEWER-X"}},
+                    {"id": "qa"},
+                ]},
+            }, original_name="p1")
+            raise AssertionError("成员模型撞名应拒绝保存")
+        except ValueError as e:
+            assert "成员 backend" in str(e) and "不能与任务模型相同" in str(e), e
+
+        # ③ 全局 review 节保存：先把撞名的成员模型改掉（状态回到无冲突），
+        # 再把审查模型改成与成员模型同名 → 全项目复检拒绝
+        #    （项目级任务模型 worker-y 不撞，证明拦它的是成员级检查）
+        state.config.projects[0].team.members[0].llm = {"model": "member-m"}
+        assert state.full_state()["projects"][0]["review"]["warning"] == ""
+        try:
+            state.save_settings({"review": {"llm": {"model": "Member-M"}}})
+            raise AssertionError("与成员模型同名的审查模型应被拒绝（大小写归一）")
+        except ValueError as e:
+            assert "成员 backend" in str(e) and "不能与任务模型相同" in str(e), e
+            assert state.config.review.llm.model == "reviewer-x", "失败不得半写"
+
+        # ④ 全局 llm 节保存：任务模型改成审查模型同名 → 拒绝（qa 经继承生效）
+        try:
+            state.save_settings({"llm": {
+                "provider": "openai", "base_url": "http://localhost:9",
+                "model": "reviewer-x", "api_key": TASK_KEY,
+            }})
+            raise AssertionError("全局任务模型撞名审查模型应被拒绝")
+        except ValueError as e:
+            assert "不能与任务模型相同" in str(e), e
+            assert state.config.llm.model == "worker-y", "失败不得半写"
+
+        # ⑤ agent_profiles 节保存：预设模型改成审查模型同名，引用它的成员撞名 → 拒绝
+        state.config.projects[0].team.members[1].profile = "fast"
+        try:
+            state.save_settings({"agent_profiles": {
+                "fast": {"role": "qa", "llm": {"model": "reviewer-x"}},
+            }})
+            raise AssertionError("预设模型撞名审查模型应被拒绝")
+        except ValueError as e:
+            assert "成员 qa" in str(e) and "不能与任务模型相同" in str(e), e
+        # 改成不撞名的模型 → 正常保存
+        state.save_settings({"agent_profiles": {
+            "fast": {"role": "qa", "llm": {"model": "fast-model"}},
+        }})
+        assert state.config.agent_profiles["fast"].llm["model"] == "fast-model"
+    print("⑥ 成员级互斥：卡片 warning + 项目/审查/全局模型/预设四个保存入口均拒绝 ✅")
+
+
+def check_load_member_conflict_warns() -> None:
+    """手改 yaml 的成员级撞名：加载只告警不拒启（旧配置升级兼容），看板亮 warning。"""
+    with tempfile.TemporaryDirectory() as tmp:
+        proj = Path(tmp) / "proj"
+        proj.mkdir()
+        cfg_file = Path(tmp) / "config.yaml"
+        cfg_file.write_text(
+            "llm:\n  api_key: k\n  model: worker-y\n"
+            "review:\n  llm:\n    api_key: k\n    model: reviewer-x\n"
+            "projects:\n  - name: p1\n    path: " + str(proj).replace("\\", "/") + "\n"
+            "    team:\n      enabled: true\n      members:\n"
+            "        - id: backend\n          llm:\n            model: reviewer-x\n"
+            "        - id: qa\n",
+            encoding="utf-8")
+        cfg = load_config(cfg_file, require_api_key=False)  # 不拒启
+        assert cfg.projects[0].team is not None
+        state = AppState(cfg, Scheduler(cfg), log_path=str(Path(tmp) / "orcsy.log"))
+        warning = state.full_state()["projects"][0]["review"]["warning"]
+        assert "成员 backend" in warning and "不能与任务模型相同" in warning, warning
+        assert "成员 qa" not in warning, warning
+    print("⑦ 手改 yaml 成员级撞名：加载告警放行 + 看板 warning ✅")
+
+
 def main() -> int:
     check_project_payload_roundtrip()
     check_payload_rejects_same_model()
     check_full_state_review_block()
     check_toggle_project_roundtrip()
     check_settings_save_review()
+    check_member_model_conflict()
+    check_load_member_conflict_warns()
     print("\nreview Web 层全部自检通过 ✅")
     return 0
 

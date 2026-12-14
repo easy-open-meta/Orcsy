@@ -1,7 +1,7 @@
 # Orcsy 未来开发路线图（Development Roadmap）
 
 > 状态：**规划与演进蓝图**
-> 初始制定版本：**v0.21.0**　|　当前版本：**v0.40.0**
+> 初始制定版本：**v0.21.0**　|　当前版本：**v0.41.0**
 > 核心演进主线：**从「单兵执行」到「多角色项目小队协同」，再到「具备自愈、长期团队记忆与智能演进的工业级无人研发组织」**。
 >
 > **当前优先级（2026-11-28 重估）**：V1 R1~R6、Phase 1/2 的角色扩展、冲突自愈与 DAG，
@@ -46,7 +46,7 @@
 > （P1）与 LSP 运行时下载（P2）不在本轮范围。
 > **2026-12-09 新增需求（2026-12-10 定 P2）**：新增
 > [`design-task-sources.md`](design-task-sources.md)：批量添加（M1 已于 2026-12-12 实现）+
-> 禅道（REST API v1）/ Azure DevOps 任务源，**排 P2**，目标 0.40.0+；M1 批量添加
+> 禅道（REST API v1）/ Azure DevOps 任务源，**排 P2**，目标 0.41.0+；M1 批量添加
 > 已交付，M2~M6 合计 14~18 人日，不阻塞 1.0，详见 §8.7。0.38.0 已交付的
 > 外部告警、分层循环护栏、任务看门狗与配置热重载补登记到 §8.2。
 > **1.0 门槛剩余 S4 生产金丝雀与 S5 发布工程**，
@@ -385,6 +385,7 @@ SEC-01 收尾也已完成（进程/端口台账、自动清理、人工回滚入
 审查可靠性三档（证据契约、申诉复核、人工逐条裁决、返工验证门禁）也已完成，见
 §8 P1 审查可靠性行与 [`design-review-agent.md`](design-review-agent.md) §11。
 **2026-12-12 发版**：0.40.0 已发布（审查证据/申诉复核/人工裁决/返工门禁、任务源 M1 批量添加与 MD 导入、手动停止任务可视化重新入队）。下一项为 **SEC-06（Windows 无 Docker 沙箱，条件启动）** 或 P2 任务源 M2（Task Source 抽象）。
+**2026-12-13 发版**：0.40.1 已发布（嵌套仓库/单仓多项目技术栈探测，Ruby/Flutter/Swift/Scala/Elixir/Kotlin/Android 识别）。**0.41.0 分支准备**：SEC-06 Windows AppContainer MVP 已实现（项目/工具链 ACL、用户凭据隔离、无网络默认、Job Object、fail closed、看板配置），待发版。
 
 **2026-12-04 重排**：按「先可信、再效能、后体验」重排。P0 收敛为三项可信工作：
 确定性质量门（VAL-01，与阶段② CI 门禁合并）、写操作/命令风险分级（SEC-02）、
@@ -407,12 +408,12 @@ ECO-01/02 为 P1；CTX-03、VAL-02、ORC-02、OBS-02 为 P2。逐项分析见 §
 | P0 · 人机协同 ✅ 已实现 | 任务级人类审批门（#12） | **已实现**（2026-11-30）：三态 `requires_human_approval` + 全局开关 `task_approval.enabled`（默认关），任务标注 > 全局开关；领取前挂起为 `awaiting_approval`（零 token、零 worktree）；同意/拒绝意见必填，API Key 不可代批；**批准凭证只放行一次**，返工/重新入队/编辑后重新审批；超时 `block / reject / remind`。见 [`design-task-comments-approval.md`](design-task-comments-approval.md) §3.2 |
 | P0 · 人机协同 ✅ 已实现 | 项目群聊与 @指派（#13） | **已实现**（2026-12-03，随 0.37.0 发布）：项目卡片群组化；项目级群聊日志（`tasks/.chat/project.jsonl`）；消息 → 建任务，`@成员` 写入 `assignee` 定向指派（其余成员不可接取，底层 `_select_member_for_task` 零改动）；不 @ 走 PM 拆单；`/进度 @成员` 查进度。见 [`design-project-chat.md`](design-project-chat.md) |
 | P0 · 风险审批 ✅ 已交付 | 合入前风险分级审批（阶段②） | Phase 0+1 与 Phase 2A/2B/2C 已随 0.36.0 交付：看板单人审批、GitLab/GitHub 审批工单、飞书/钉钉审批实例轮询、email 白名单 + 持久化 quorum + 签名回调/面板；2D 内置账号/RBAC 排入 1.x。设计见 [`design-risk-approval-phase2.md`](design-risk-approval-phase2.md) |
-| **P0 · 质量门 ✅ 已实现（未发版）** | 阶段② 确定性质量门 + CI 门禁 + 结构化 AI 审核（VAL-01） | **已实现**（2026-12-04）：项目级 `ci`（默认关）在任务 worktree 的已提交成果上按序执行 lint/类型/构建/测试，必需步骤失败跳过 AI 审查走返工；`quality_gate`（VAL-01，默认关）检查幻觉依赖、未处理异步、重复块、复杂度跳变与明文密钥泄露，工作区模式（未自动提交）也生效，重要问题阻断；审查问题三分类 + 未处置重要问题强制不通过。结果入 runlog（`ci.json` / `quality.json`）。见 [`design-quality-gates.md`](design-quality-gates.md) |
-| **P0 · 安全执行 🚧 后端已实现** | 写操作与命令风险分级执行（SEC-02） | **后端已实现**（2026-12-04）：全局 `operation_policy`（默认关）六档风险 + allow/ask/deny；deny 优先、内置高危命令始终拒绝；commit/merge 默认 ask、deploy 默认 deny，`full_access` 不绕过；风险与决策入 RunLog；看板「权限模式与环境」可编辑六档规则与 deny glob。风险档至少含：只读、测试、本地写入、提交、合并、部署；策略配置可版本化导出。见 [`design-operation-risk.md`](design-operation-risk.md) |
-| **P0 · 安全执行 🚧 后端已实现** | 命令不可信与最小权限执行层（SEC-03） | **后端已实现**（2026-12-05）：Agent `run_command` 净化敏感环境变量（KEY/TOKEN/SECRET/PASSWORD/CREDENTIAL/AUTH，系统必需变量与 `env_allow` 保留）；可配置 `command_prefix` 套 bwrap/firejail 等外部沙箱；净化/前缀写入 RunLog `security_event`。Windows 未配前缀时仅环境净化，不宣称完全沙箱；看板「高级执行」可配置。见 [`design-exec-sandbox.md`](design-exec-sandbox.md) |
-| **P0 · 凭据安全 ✅ 已实现（未发版）** | OS 凭据库 + `api_key_ref` 迁移（SEC-04） | **已实现**（2026-12-06）：`keyring`（Windows Credential Manager / macOS Keychain / Linux Secret Service）优先，headless 降级 0600 `secrets.json` 或 `ORCSY_SECRET_BACKEND=env`；全局/审查/项目/预设/小组成员 Key 启动时自动迁移，config.yaml 只存 ref；看板保存直接写凭据库，`/api/state` 只出掩码与后端状态。**不替代 Runner**，解决的是静态泄露而非 Agent 身份。见 [`design-credential-security.md`](design-credential-security.md) |
-| **P0 · 执行隔离 ✅ 已实现（持续验证）** | 单个共享 Runner + LSP-in-Runner（SEC-05） | Docker Compose 固定一个 `orcsy-runner`，不按任务多开；Runner 只挂 `/projects`，`/data` 为空 tmpfs；`run_command` 与 LSP（multilspy）均走 Runner；Runner 不可用 fail closed。看板「高级执行」展示 Runner 健康（15s 缓存）；Runner 内 LSP 查询串行化并 30 分钟空闲回收。剩余：LSP 运行时版本矩阵 |
-| P1 · Windows 原生隔离 🚧 未实现 | 无 Docker 场景的本地低权限执行沙箱（SEC-06） | Windows 原生下若关闭 Runner，Agent 与 App 同用户，OS 凭据库不能阻止其读取；需低权限用户/AppContainer/Job Object + 文件 ACL，隔离 `%LOCALAPPDATA%` 与用户凭据库。工作量大，非默认路径 |
+| **P0 · 质量门 ✅ 已交付（0.38.0）** | 阶段② 确定性质量门 + CI 门禁 + 结构化 AI 审核（VAL-01） | **已实现**（2026-12-04，**已随 0.38.0 发布**）：项目级 `ci`（默认关）在任务 worktree 的已提交成果上按序执行 lint/类型/构建/测试，必需步骤失败跳过 AI 审查走返工；`quality_gate`（VAL-01，默认关）检查幻觉依赖、未处理异步、重复块、复杂度跳变与明文密钥泄露，工作区模式（未自动提交）也生效，重要问题阻断；审查问题三分类 + 未处置重要问题强制不通过。结果入 runlog（`ci.json` / `quality.json`）。见 [`design-quality-gates.md`](design-quality-gates.md) |
+| **P0 · 安全执行 ✅ 已交付（0.38.0）** | 写操作与命令风险分级执行（SEC-02） | **已实现**（2026-12-04，**已随 0.38.0 发布**）：全局 `operation_policy`（默认关）六档风险 + allow/ask/deny；deny 优先、内置高危命令始终拒绝；commit/merge 默认 ask、deploy 默认 deny，`full_access` 不绕过；风险与决策入 RunLog；看板「权限模式与环境」可编辑六档规则与 deny glob。风险档至少含：只读、测试、本地写入、提交、合并、部署；策略配置可版本化导出。见 [`design-operation-risk.md`](design-operation-risk.md) |
+| **P0 · 安全执行 ✅ 已交付（0.38.0）** | 命令不可信与最小权限执行层（SEC-03） | **已实现**（2026-12-05，**已随 0.38.0 发布**；Windows 原生隔离见 P1 SEC-06）：Agent `run_command` 净化敏感环境变量（KEY/TOKEN/SECRET/PASSWORD/CREDENTIAL/AUTH，系统必需变量与 `env_allow` 保留）；可配置 `command_prefix` 套 bwrap/firejail 等外部沙箱；净化/前缀写入 RunLog `security_event`。见 [`design-exec-sandbox.md`](design-exec-sandbox.md) |
+| **P0 · 凭据安全 ✅ 已交付（0.38.0）** | OS 凭据库 + `api_key_ref` 迁移（SEC-04） | **已实现**（2026-12-06，**已随 0.38.0 发布**）：`keyring`（Windows Credential Manager / macOS Keychain / Linux Secret Service）优先，headless 降级 0600 `secrets.json` 或 `ORCSY_SECRET_BACKEND=env`；全局/审查/项目/预设/小组成员 Key 启动时自动迁移，config.yaml 只存 ref；看板保存直接写凭据库，`/api/state` 只出掩码与后端状态。**不替代 Runner**，解决的是静态泄露而非 Agent 身份。见 [`design-credential-security.md`](design-credential-security.md) |
+| **P0 · 执行隔离 ✅ 已实现** | 单个共享 Runner + LSP-in-Runner（SEC-05） | Docker Compose 固定一个 `orcsy-runner`，不按任务多开；Runner 只挂 `/projects`，`/data` 为空 tmpfs；`run_command` 与 LSP（multilspy）均走 Runner；Runner 不可用 fail closed。看板「高级执行」展示 Runner 健康（15s 缓存）；Runner 内 LSP 查询串行化并 30 分钟空闲回收。**2026-12-14 补齐 LSP 运行时版本矩阵**（`LSP_RUNTIME_MATRIX` 逐语言 server/运行时/安装指引 + 只读检测与版本探测 + `GET /api/lsp/matrix` + 启动失败报错接入矩阵；见 [`design-lsp.md`](design-lsp.md) §6）。镜像内各语言 server 预装与「LSP 运行时按需下载管理器」仍按 P2 |
+| P1 · Windows 原生隔离 ✅ 已实现 | 无 Docker 场景的本地低权限执行沙箱（SEC-06） | **已实现（2026-12-13 MVP，2026-12-14 收尾）**：Windows 原生、未配置 Runner 时用 AppContainer SID 或低权限本地用户（每 run 重置随机密码）启动 `run_command`；项目目录授予 Modify，工具链目录/`grant_paths` 授予 Read+Execute；用户凭据库与 `%LOCALAPPDATA%` 未授权不可读；Job Object 绑定进程树（可配内存/活动进程上限），输出走 `%PUBLIC%\OrcsySandbox` 并在命令结束清理；网络三档 off/full/allowlist（域名/端口经 WFP 过滤，动态会话自动回收，GUID/ABI 已与官方头文件核证）；看板「高级执行」可配置并有「清理沙箱痕迹」一键回收 ACL/临时目录/profile/本地用户。需要 `SeAssignPrimaryTokenPrivilege`（通常管理员），不可用时 fail closed，绝不回退同用户。见 [`design-exec-sandbox.md`](design-exec-sandbox.md) §6 |
 | P1 · 安全执行 ✅ 已实现 | 事务性沙盒（SEC-01） | **MVP 已实现**（2026-12-05，默认关）：任务级事务记录 worktree 基线；任务取消/执行异常可按配置回滚文件（reset + clean，保留 tasks/AGENT.md）、记录临时服务；事务 ID/回滚结果入 RunLog 与 `transaction.json`。**2026-12-12 收尾**：新增进程/端口台账（`run_command` 进程组、`dev_server_*`、浏览器、外部 Harness、Runner 内命令），commit/rollback 时终止并校验端口释放；POSIX `start_new_session`+`killpg`，Windows `taskkill /T`（best effort）；事务记录持久化 work_root/branch/isolation/run_id，支持 `GET /api/task/transaction` 预览与 `POST /api/task/rollback` 人工回滚（看板运行记录内按钮、审计、RunLog `transaction_manual_rollback`）；修复 `rollback_failed` 仍删 worktree 的 bug；无法建立事务时写 `transaction_skipped` 原因。强隔离仍复用 Runner 容器 / `command_prefix`，**不新增每任务容器/命名空间**。见 [`design-transaction-sandbox.md`](design-transaction-sandbox.md) |
 | P1 · 上下文成本 ✅ 已实现 | 代码图谱索引与搜索范围锁定（CTX-01） | **已实现（v2）**（2026-12-06）：多语言符号（Python/JS/TS/Vue/Go/Rust/C#/Java/Kotlin/C/C++/PHP/Ruby/Swift/Scala/Dart 等）、类方法作用域、本地导入依赖图、mtime/size 增量磁盘缓存与项目级覆盖；`code_map` 支持 `imports/dependents`；其他常见源码后缀先进入路径索引。见 [`design-code-graph.md`](design-code-graph.md) |
 | P1 · 上下文成本 ✅ 已实现 | 稳定前缀与 KV Cache 友好提示词（CTX-02） | **已实现（v2）**（2026-12-06）：通用输出/结束协议前置，`# 角色` 之前形成跨项目共享前缀；`prompt_cache` 记录 prefix/shared hash；用量页展示缓存命中率；新增固定基准（500 行指南下 96.68%，目标 ≥95%）。见 [`design-prompt-cache.md`](design-prompt-cache.md) |
@@ -700,7 +701,7 @@ Windows 无 Docker 是否正式支持；LSP 下载源与签名策略；是否引
 ### 8.7 新增需求（2026-12-09，P2）：批量添加与第三方 DevOps 任务源
 
 > 设计稿：[`design-task-sources.md`](design-task-sources.md)（状态：**待评审**，
-> 尚未开始编码，目标 0.40.0+）。本节只登记范围、优先级与边界；未决项取值以设计
+> 尚未开始编码，目标 0.41.0+）。本节只登记范围、优先级与边界；未决项取值以设计
 > 文档 §11 的确认结果为准。
 
 **背景与目标**：现有任务来源只有手写任务文件与单个仓库 Issues 导入。新增两类：

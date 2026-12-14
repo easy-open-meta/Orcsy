@@ -201,7 +201,7 @@ footer{border-top:1px solid var(--line);padding:36px 0 44px;color:var(--faint);f
 <blockquote>
 <p>面向第一次接触 Orcsy
 的普通使用者：不需要懂编程，也能完成安装、接入项目、创建任务，并看懂看板上的每一条信息。</p>
-<p>适用版本：<strong>0.40.0</strong>　|　默认看板地址：<strong><a
+<p>适用版本：<strong>0.41.0</strong>　|　默认看板地址：<strong><a
 href="http://127.0.0.1:5116">http://127.0.0.1:5116</a></strong></p>
 <p><strong>一句话：把积压的任务交给 AI 开发小组，最终提交仍由你确认。</strong></p>
 </blockquote>
@@ -419,9 +419,9 @@ GLM、Kimi、OpenAI、通义千问等）；</li>
 </ul>
 <h4 id="安装步骤">安装步骤</h4>
 <ol type="1">
-<li>打开项目发布页，按机器架构下载安装包：<code>orcsy-setup-0.40.0-windows-amd64.exe</code>；ARM64
+<li>打开项目发布页，按机器架构下载安装包：<code>orcsy-setup-0.41.0-windows-amd64.exe</code>；ARM64
 机器可优先用原生
-<code>orcsy-setup-0.40.0-windows-arm64.exe</code>（amd64 包也能在 ARM64
+<code>orcsy-setup-0.41.0-windows-arm64.exe</code>（amd64 包也能在 ARM64
 Win11 上通过仿真安装运行）。
 <ul>
 <li>Gitee：<a
@@ -840,7 +840,7 @@ Anthropic 兼容服务选 <code>anthropic</code></td>
 </ul>
 <h3 id="55-保存">5.5 保存</h3>
 <p>点「保存模型配置」。顶部标题下方会显示当前模型，例如：</p>
-<pre><code>v0.22.0 · 模型 deepseek-chat（openai） · 配置 C:\Users\你\AppData\Roaming\Orcsy\config.yaml</code></pre>
+<pre><code>v0.41.0 · 模型 deepseek-chat（openai） · 配置 C:\Users\你\AppData\Roaming\Orcsy\config.yaml</code></pre>
 <p>如果显示「未配置 api_key」，说明密钥没保存成功，回到设置页检查。</p>
 <hr />
 <h2 id="6-接入你的第一个项目">6. 接入你的第一个项目</h2>
@@ -2823,6 +2823,13 @@ OS 级沙箱；真正的隔离请配合 10.31
 </ul>
 <p>边界：Windows
 未配置命令前缀时只做<strong>环境变量净化</strong>，不是完整沙箱；命令前缀由使用者提供，需自行确认在本机可用。配置节：<code>exec_sandbox</code>。</p>
+<p>Windows 原生且<strong>未配置 Runner</strong> 时，可在同一张卡片开启「Windows 原生
+AppContainer 沙箱（SEC-06）」：AppContainer 默认无网络能力，不能读取当前用户凭据库、
+<code>%LOCALAPPDATA%</code> 或用户目录（未显式授权时）；项目目录授予
+Modify，工具链目录用「工具链额外授权目录」补充 Read+Execute。启动通常需要管理员权限
+（<code>SeAssignPrimaryTokenPrivilege</code>）；无法启用时命令直接失败且不执行
+（fail closed），不会静默回退为同用户。临时输出在
+<code>%PUBLIC%\OrcsySandbox</code>，命令结束删除；网络默认关闭。</p>
 <h3 id="1032-代码图谱可选">10.32 代码图谱（可选）</h3>
 <p>设置 → 工具与网络 → Agent 工具与访问权限 → 权限模式与环境
 →「高级执行」→「代码图谱」，默认关闭。</p>

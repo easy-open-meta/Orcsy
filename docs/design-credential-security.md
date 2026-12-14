@@ -1,6 +1,6 @@
 # 凭据安全与执行隔离组合设计
 
-> 状态：**阶段 1/2 已落地（P0），阶段 3/4 待评估**｜2026-12-06
+> 状态：**阶段 1/2 已落地（P0），阶段 3 AppContainer MVP 已实现（P1），阶段 4 待评估**｜2026-12-13
 > 关联：[roadmap.md](roadmap.md) §8、[design-lsp.md](design-lsp.md)、[architecture.md](architecture.md)
 > 结论：凭据加密与 Runner 隔离解决的是两类不同问题，不能互相替代；Orcsy 采用
 > **OS 凭据库 + 单个共享 Runner + Windows 可选本地沙箱 + LSP 运行时管理** 的组合。
@@ -253,12 +253,13 @@ Docker 模式不下载 Windows 运行时；LSP 在 Linux Runner 内使用镜像�
 - LSP server 版本/安装检查（运行时矩阵仍在 P2）
 - 单共享 Runner 的并发/内存/空闲回收验证（已加 30 分钟空闲回收）
 
-### 阶段 3：Windows 无 Docker 沙箱（P1，4~8 周，可选）
+### 阶段 3：Windows 无 Docker 沙箱（P1，MVP 已实现 2026-12-13）
 
-- 低权限用户/AppContainer/Job Object
-- 文件 ACL 与凭据库隔离
-- 网络/写入策略
-- 与 SecretStore/Runner 的降级路径
+- **MVP**：AppContainer profile + SID + `CreateProcessAsUser`，Job Object 终止进程树；
+  项目目录 Modify、工具链目录/`grant_paths` Read+Execute；默认无网络；用户凭据库与
+  `%LOCALAPPDATA%` 未授权不可读；临时输出在 `%PUBLIC%\OrcsySandbox` 并清理；需要
+  管理员权限，失败时 fail closed。见 [`design-exec-sandbox.md`](design-exec-sandbox.md) §6。
+- **剩余**：低权限本地用户模式、网络按域名/端口策略、AppContainer profile/ACL 卸载清理。
 
 ### 阶段 4：LSP 运行时管理器（P2，4~8 周，可选）
 

@@ -4,7 +4,7 @@ English | [简体中文](用户指南.md)
 
 > For first-time, non-technical users: install Orcsy, connect a project, create tasks, and understand every part of the dashboard — without needing to write code.
 >
-> Version: **0.40.0**　|　Default dashboard: **http://127.0.0.1:5116**
+> Version: **0.41.0**　|　Default dashboard: **http://127.0.0.1:5116**
 >
 > **In one line: let an AI dev team clear your backlog — you approve every commit.**
 >
@@ -158,7 +158,7 @@ When it works, it:
 
 #### Steps
 
-1. Download the installer for your architecture: `orcsy-setup-0.40.0-windows-amd64.exe`, or the native `orcsy-setup-0.40.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
+1. Download the installer for your architecture: `orcsy-setup-0.41.0-windows-amd64.exe`, or the native `orcsy-setup-0.41.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
    - Gitee: <https://gitee.com/java-and-net/Orcsy/releases>
    - GitHub: <https://github.com/easy-open-meta/Orcsy/releases>
 2. Double-click it. If Windows SmartScreen appears, click **More info** → **Run anyway**.
@@ -393,7 +393,7 @@ A task that is executing cannot change status from the task dialog (keeping the 
 Click **Save model settings**. The top bar will show the current model, for example:
 
 ```
-v0.22.0 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml
+v0.41.0 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml
 ```
 
 If it says **api_key not configured**, the key was not saved. Go back and check.
@@ -1578,6 +1578,15 @@ When enabled, every Agent `run_command` subprocess is sanitized first:
 - When variables are removed or a command prefix is applied, a `security_event` RunLog event records it, including which variables were removed.
 
 Boundary: on Windows without a command prefix this only performs **environment scrubbing**, not full sandboxing. The prefix is user-supplied; verify it works on your machine. Config section: `exec_sandbox`.
+
+On native Windows **without a Runner**, you can also enable **Windows native sandbox (SEC-06)** in the same card:
+
+- Two isolation identities: **AppContainer SID** (default) or a **low-privilege local user** whose password is reset to a random value on every run (never stored). Both cannot read the current user's credential store, `%LOCALAPPDATA%`, or user profile unless explicitly granted. The project directory is granted Modify so project scripts can run;
+- If a toolchain lives in user AppData (for example uv's Python or nvm's Node), add that directory to **extra toolchain directories**; system directories plus the project's `.venv` / `node_modules/.bin` are added to PATH automatically;
+- Starting it requires `SeAssignPrimaryTokenPrivilege` (normally run Orcsy as administrator). If it cannot start, the command fails and is not executed (fail closed); it never silently falls back to the same user;
+- Temporary output goes to `%PUBLIC%\OrcsySandbox` and is deleted after each command;
+- **Network policy** has three levels — *off* (default, no network), *full* (allow all), *allowlist* (per-domain/port rules enforced via Windows Filtering Platform). Allowlist entries use `host[:port]` where host is a domain, IP or CIDR; domains resolve once on the host at command start. Loopback is also controlled, so allow `127.0.0.1:port` explicitly for local services;
+- **Clean up sandbox traces** revokes the sandbox ACLs left on project/toolchain directories, removes the temp directory, the AppContainer profile and the low-privilege local user. Run it when no task is executing.
 
 ### 10.32 Code graph (optional)
 

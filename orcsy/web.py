@@ -153,8 +153,8 @@ from .config import (
     AppConfig,
     ProjectConfig,
     ProjectTeamConfig,
-    assert_review_model_distinct,
     ci_to_yaml,
+    iter_project_review_conflicts,
     quality_to_yaml,
     normalize_llm_override,
     normalize_review_llm,
@@ -275,6 +275,7 @@ _POST_AUDIT_ACTIONS = {
     "/api/task/reorder": "task.reorder",
     "/api/task/stop": "task.stop",
     "/api/task/rollback": "task.rollback",
+    "/api/exec-sandbox/cleanup": "settings.sandbox_cleanup",
     "/api/task/review/disposition": "task.review_disposition",
     "/api/task/delete": "task.delete",
     "/api/task/delete-batch": "task.delete_batch",
@@ -786,6 +787,39 @@ class AppState:
             return {"ok": False, "presets": [], "message": f"探测失败：{e}"}
         return {"ok": True, "presets": presets}
 
+    def lsp_matrix(self) -> dict:
+        """LSP 运行时版本矩阵（只读探测）：逐语言 server/运行时就绪与版本。
+
+        不启动任何 server；版本探测走 ``<bin> --version``。按需端点——
+        不塞进 /api/state（5s 轮询会反复探测 PATH/子进程）。
+
+        注意：探测在 **App 进程所在环境**执行。配置了 Runner 时 language
+        server 实际在 Runner 容器内启动，此结果可能与 Runner 实际环境不一致
+        （响应里带 runner_configured 供前端/用户判读）。
+        """
+        try:
+            from .lsp import format_runtime_matrix, lsp_runtime_matrix
+            rows = lsp_runtime_matrix()
+        except Exception as e:  # noqa: BLE001 — 探测失败不能拖垮看板
+            log.warning("LSP 运行时矩阵探测失败", exc_info=True)
+            return {"ok": False, "rows": [], "text": "",
+                    "runner_configured": False, "context": "app",
+                    "message": f"探测失败：{e}"}
+        runner_configured = False
+        try:
+            from .runner import get_runner
+            runner_configured = get_runner() is not None
+        except Exception:  # noqa: BLE001 — 探测旁路
+            pass
+        text = format_runtime_matrix(rows)
+        if runner_configured:
+            text = ("⚠ 已配置 Runner：language server 实际在 Runner 容器内启动，"
+                    "以下为 App 进程环境的探测结果，可能与 Runner 实际环境不一致。\n"
+                    + text)
+        return {"ok": True, "rows": rows, "text": text,
+                "runner_configured": runner_configured,
+                "context": "runner" if runner_configured else "app"}
+
     def system_endpoints(self) -> dict:
         """手机连接向导：枚举本机可达的看板访问地址（局域网直连/公网域名/回环）。
 
@@ -911,6 +945,28 @@ class AppState:
             raise ValueError("project 与 id 不能为空")
         return transaction_info(self.agents, project, task_id,
                                 str(params.get("run_id") or ""))
+
+    def cleanup_windows_sandbox(self, data: dict, *, actor: str = "") -> dict:
+        """清理 Windows 沙箱痕迹（仅看板登录会话；API Key 不可代操作）。
+
+        回收沙箱在项目/工具链目录上的 ACL、删除临时目录、AppContainer
+        profile 与低权限本地用户。执行中任务仍引用这些授权，故拒绝在
+        有任务执行时清理。
+        """
+        if str(actor or "").startswith("api_key:"):
+            raise ValueError("沙箱清理仅允许看板登录会话，API Key 不可代操作")
+        for agent in self.agents.values():
+            if getattr(agent, "active_roles", None):
+                raise ValueError("仍有任务正在执行，请先停止相关任务后再清理沙箱痕迹")
+        try:
+            from .windows_sandbox import cleanup
+        except (ImportError, ValueError) as e:
+            raise ValueError("Windows 沙箱清理仅在 Windows 可用") from e
+        report = cleanup(
+            str(self.config.exec_sandbox.windows.profile or "OrcsySandbox"),
+            localuser_name=str(
+                self.config.exec_sandbox.windows.localuser_name or "OrcsySandboxUser"))
+        return {"ok": not report.get("errors"), "report": report}
 
     def rollback_task_transaction(self, data: dict, *, actor: str = "") -> dict:
         """人工回滚任务事务（仅看板登录会话；API Key 不可代操作）。"""
@@ -1811,6 +1867,20 @@ class AppState:
                 "env_deny_patterns": list(self.config.exec_sandbox.env_deny_patterns),
                 "env_allow": list(self.config.exec_sandbox.env_allow),
                 "command_prefix": list(self.config.exec_sandbox.command_prefix),
+                # Windows 沙箱块必须完整外发：此前漏出导致设置页草稿永远回退
+                # 默认（enabled=false），任意保存都会把已开启的沙箱静默关掉
+                "windows": {
+                    "enabled": self.config.exec_sandbox.windows.enabled,
+                    "profile": self.config.exec_sandbox.windows.profile,
+                    "grant_project_acl": self.config.exec_sandbox.windows.grant_project_acl,
+                    "grant_paths": list(self.config.exec_sandbox.windows.grant_paths),
+                    "job_memory_mb": self.config.exec_sandbox.windows.job_memory_mb,
+                    "job_process_limit": self.config.exec_sandbox.windows.job_process_limit,
+                    "mode": self.config.exec_sandbox.windows.mode,
+                    "localuser_name": self.config.exec_sandbox.windows.localuser_name,
+                    "network_mode": self.config.exec_sandbox.windows.network_mode,
+                    "network_allow": list(self.config.exec_sandbox.windows.network_allow),
+                },
             },
             "lsp_cfg": {
                 "enabled": self.config.lsp.enabled,
@@ -1962,15 +2032,10 @@ class AppState:
         cfg = self.config.review
         eff_llm = resolve_review_llm(cfg, p.review_llm,
                                      context=f"项目 {p.name} 的 review_llm")
-        warning = ""
-        if eff_llm is not None and review_enabled_for(cfg, p):
-            try:
-                assert_review_model_distinct(
-                    resolve_llm(self.config.llm, p.llm,
-                                context=f"项目 {p.name} 的 llm"),
-                    eff_llm, context=f"项目 {p.name} 的 review")
-            except ValueError as e:
-                warning = str(e)
+        # 互斥冲突提示（与保存/加载校验同源判定）：项目级之外还含小组各启用
+        # 成员的生效模型——成员撞名时该成员审查被运行期守卫跳过，这里须亮出来
+        warning = "\n".join(iter_project_review_conflicts(
+            self.config.llm, cfg, self.config.agent_profiles, self.config.tools, p))
         return {
             "enabled_effective": review_enabled_for(cfg, p),
             "model_configured": eff_llm is not None,
@@ -2687,13 +2752,13 @@ class AppState:
             if not allowed_cmd:
                 raise ValueError(f"合入前重测命令不允许：{reason}")
         # 审查模型互斥校验（R4）：配置了审查模型且开关生效时，与该项目生效
-        # 任务模型同名即拒绝保存（400，前端红字提示同一文案）
-        eff_review_llm = resolve_review_llm(self.config.review, review_llm,
-                                            context=f"项目 {name} 的 review_llm")
-        if eff_review_llm is not None and review_enabled_for(self.config.review, draft):
-            assert_review_model_distinct(
-                resolve_llm(self.config.llm, llm, context=f"项目 {name} 的 llm"),
-                eff_review_llm, context=f"项目 {name} 的 review")
+        # 任务模型同名即拒绝保存（400，前端红字提示同一文案）；含小组各启用
+        # 成员的生效模型——成员撞名会让该成员审查在运行期被静默跳过
+        conflicts = iter_project_review_conflicts(
+            self.config.llm, self.config.review, self.config.agent_profiles,
+            self.config.tools, draft)
+        if conflicts:
+            raise ValueError("\n".join(conflicts))
         return draft
 
     def _save_config(self, cfg: AppConfig) -> None:
@@ -2706,6 +2771,14 @@ class AppState:
         configure_runtime_timeout(new_cfg.llm.timeout_seconds)
         from .lsp import configure_lsp
         configure_lsp(new_cfg.lsp)
+        # Windows 沙箱 ACL 台账目录（卸载清理跨重启依据）；windows_sandbox 依赖
+        # ctypes.wintypes，仅 Windows 可导入，非 Windows 跳过
+        try:
+            from .windows_sandbox import configure_grants_dir
+            configure_grants_dir(
+                new_cfg.source_path.parent / "state" if new_cfg.source_path else None)
+        except (ImportError, ValueError):
+            pass
         # 镜像源运行时随配置重建（custom/disabled 可能变了；测速边车路径不变）
         self.mirror_runtime = mirror_runtime_for(new_cfg)
         # 技能库根目录随配置刷新（看板侧 agent 构建/技能列表共用）
@@ -3842,6 +3915,8 @@ class WebHandler(BaseHTTPRequestHandler):
                 summary=self._query_params().get("summary") in ("1", "true")))
         elif path == "/api/harness/presets":
             self._json(self.state.harness_presets())
+        elif path == "/api/lsp/matrix":
+            self._json(self.state.lsp_matrix())
         elif path == "/api/logs":
             # 轻量日志尾部：移动端摘要轮询省略 log_tail（省流量），日志区展开期间
             # 用本端点单独拉取（只回 60KB 日志，不带全量 state），实时性不打折
@@ -4094,6 +4169,9 @@ class WebHandler(BaseHTTPRequestHandler):
                 self._json(self.state.stop_task(body))
             elif path == "/api/task/rollback":
                 self._json(self.state.rollback_task_transaction(
+                    body, actor=getattr(self, "_audit_actor", "")))
+            elif path == "/api/exec-sandbox/cleanup":
+                self._json(self.state.cleanup_windows_sandbox(
                     body, actor=getattr(self, "_audit_actor", "")))
             elif path == "/api/task/review/disposition":
                 self._json(self.state.review_issue_disposition(
