@@ -3932,6 +3932,12 @@ class WebHandler(BaseHTTPRequestHandler):
                 self._json(self.state.replan_history(self._query_params()))
             except (ValueError, OSError) as e:
                 self._json({"ok": False, "message": str(e)}, 400)
+        elif path == "/api/eval/template":
+            try:
+                from .templates import load_text
+                self._json({"ok": True, "template": load_text("eval.yaml")})
+            except (ValueError, OSError, RuntimeError) as e:
+                self._json({"ok": False, "message": str(e)}, 400)
         elif path == "/api/eval/preview":
             try:
                 self._json(self.state.eval_preview(self._query_params()))

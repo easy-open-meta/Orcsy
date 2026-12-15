@@ -127,11 +127,32 @@ def check_export() -> None:
     print("③ 工件导出：报告/清单/schema/策略/提示词/校验和 ✅")
 
 
+def check_starter_template() -> None:
+    # ECO-03：随附起步清单必须能直接通过 load_manifest 校验（防格式漂移）。
+    from orcsy.templates import TEMPLATES_DIR
+    text = (TEMPLATES_DIR / "eval.yaml").read_text(encoding="utf-8")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "eval.yaml"
+        path.write_text(text, encoding="utf-8")
+        manifest = load_manifest(path)
+    assert manifest.name == "demo-eval" and manifest.version == 1
+    assert manifest.baseline, "起步样例必须自带占位基线"
+    assert len(manifest.tasks) == 2, "起步样例应恰有 2 个填好的示例任务"
+    for task in manifest.tasks:
+        assert task.kind in ("bugfix", "tests", "review", "feature")
+        assert task.split in ("blind", "heldout")
+        assert task.acceptance and all(
+            all(isinstance(x, str) and x.strip() for x in cmd)
+            for cmd in task.acceptance)
+    print("④ 起步清单模板：随附样例直接通过清单校验（ECO-03） ✅")
+
+
 def main() -> int:
     check_report()
     check_failed_acceptance_and_guard()
     check_export()
-    print("\n盲测评测资产与工件导出（ECO-01/02）全部自检通过 ✅")
+    check_starter_template()
+    print("\n盲测评测资产与工件导出（ECO-01/02）与起步清单模板（ECO-03）全部自检通过 ✅")
     return 0
 
 

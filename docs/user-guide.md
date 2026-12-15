@@ -1659,6 +1659,8 @@ tasks:
       - [npm, test]
 ```
 
+The evaluation page offers a **Copy starter template** button: it copies the built-in starter manifest (with scope notes and placeholder slots) to the clipboard. Save it as `eval.yaml` in the project root and edit from there.
+
 Workflow:
 
 1. Choose the project and manifest path → **Preview manifest** to check the baseline, task count and blind/heldout split;
@@ -1666,6 +1668,8 @@ Workflow:
 3. Success = task outcome `done` + all acceptance commands pass + review verdict is not `fail`; the report includes blind/heldout groups, manual revision/waiting time and a per-task reason;
 4. **Download report JSON** saves the full report; **Export artifact bundle** downloads a zip (report, manifest, tool schema, policy snapshot, prompts, traces, reproduction notes and checksums);
 5. Acceptance commands are constrained by the project command allowlist, run without a shell, and time out after 600 seconds per command. A failed acceptance command does not fail report generation; it only marks that task as failed.
+
+**Run it twice**: conclusions require the same manifest to be fully executed at least 2 times — one pass and one failure counts as a failure. Rule out intermittent factors (network jitter, caching, flaky tests) before changing prompts or tools.
 
 CLI equivalent:
 

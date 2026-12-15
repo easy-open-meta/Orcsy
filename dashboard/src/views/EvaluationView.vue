@@ -49,6 +49,17 @@ async function preview(): Promise<void> {
   finally { loading.value = false }
 }
 
+// 复制起步清单模板（ECO-03）：写进剪贴板后由用户存为项目根 eval.yaml。
+async function copyTemplate(): Promise<void> {
+  try {
+    const r = await api.evalTemplate()
+    await window.navigator.clipboard.writeText(r.template)
+    window.$message?.(t('模板已复制，保存为项目根目录的 eval.yaml 即可'))
+  } catch {
+    window.$message?.(t('复制失败'))
+  }
+}
+
 async function poll(jobId: string): Promise<void> {
   try {
     const r = await api.evalJob(jobId)
@@ -128,6 +139,10 @@ onUnmounted(stopPolling)
       <template #header><i class="ms">science</i> {{ t('盲测评测') }}</template>
       <div class="hint" style="margin-bottom:10px">
         {{ t('选择项目内的评测清单（如 eval.yaml），在后台执行验收命令并生成报告。验收命令受项目命令白名单约束；报告可查看，工件包可导出。') }}
+      </div>
+      <div class="hint" style="margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <NButton size="small" tertiary @click="copyTemplate">{{ t('复制起步模板') }}</NButton>
+        <span>{{ t('同一清单至少完整执行 2 次再下结论：一过一败按失败处理，先排查间歇性因素再改提示词或工具。') }}</span>
       </div>
       <div class="efrow">
         <div class="ef1"><label>{{ t('项目') }}</label>

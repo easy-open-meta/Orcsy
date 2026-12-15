@@ -1,0 +1,93 @@
+# Orcsy 盲测评测起步清单（ECO-03 随附样例）
+#
+# 快速上手：
+#   1. 复制本文件到被测项目根目录并改名为 eval.yaml（看板「评测」页提供
+#      「复制起步模板」按钮）；
+#   2. 把 baseline 换成冻结基线 commit（在被测项目执行 git rev-parse HEAD）；
+#   3. 按下方示例与占位槽填任务，凑够 10 个黄金样例即可起步；
+#   4. 看板「评测」页选择项目 →「预览清单」→「生成报告」；或 CLI：
+#      orcsy eval --manifest eval.yaml --out report.json --export bundle/
+#
+# 口径红线：
+#   - blind 用来调参/迭代；heldout 完全留出、不得参与任何调参——
+#     heldout 任务标 tuning_used: true 会被直接拒绝加载；
+#   - acceptance 是「不经 shell 的 argv 数组」，逐条全部通过才算成功，
+#     单条 600 秒超时，并受项目命令白名单约束；
+#   - 结论以同一清单至少完整执行 2 次为准：一过一败按失败处理，
+#     先排查间歇性因素（网络抖动、缓存、不稳定测试）再改提示词或工具。
+
+name: demo-eval            # 清单名（报告与工件包里引用）
+version: 1
+baseline: REPLACE_WITH_YOUR_BASELINE_COMMIT   # 必填：被测项目的冻结基线 commit
+project: ""                # 可选：被测项目路径；留空由看板/CLI --project 指定
+# manual_success_rate: 0.6      # 可选：人工流程对照成功率
+# manual_revision_minutes: 30   # 可选：人工修订总耗时（分钟）
+
+tasks:
+  # —— 填好的示例 1：bug 修复（blind，参与调参）——
+  - id: fix-null-crash
+    kind: bugfix                 # bugfix / tests / review / feature
+    split: blind                 # blind / heldout
+    task_id: P1-fix-null-crash   # Orcsy 任务 ID（读 tasks/ 或 tasks/done/ 结果）
+    acceptance:
+      - [python, -m, pytest, tests/test_null.py, -q]
+    manual_revision_minutes: 10  # 可选：本任务人工修订耗时（分钟）
+    waiting_minutes: 5           # 可选：本任务等待耗时（分钟）
+
+  # —— 填好的示例 2：补测试（heldout，完全留出）——
+  - id: add-regression-tests
+    kind: tests
+    split: heldout
+    task_id: P1-add-regression-tests
+    acceptance:
+      - [npm, test, --silent]
+
+  # —— 占位槽 ×8：取消注释并改成你的任务，与上面 2 个示例凑满 10 个黄金样例 ——
+  # - id: feature-export-csv
+  #   kind: feature
+  #   split: blind
+  #   task_id: P1-feature-export-csv
+  #   acceptance:
+  #     - [npm, run, build]
+  # - id: review-api-contract
+  #   kind: review
+  #   split: blind
+  #   task_id: P1-review-api-contract
+  #   acceptance:
+  #     - [python, -m, pytest, tests/test_api.py, -q]
+  # - id: fix-404-route
+  #   kind: bugfix
+  #   split: blind
+  #   task_id: P1-fix-404-route
+  #   acceptance:
+  #     - [npm, test, --silent]
+  # - id: tests-login-flow
+  #   kind: tests
+  #   split: blind
+  #   task_id: P1-tests-login-flow
+  #   acceptance:
+  #     - [python, -m, pytest, tests/test_login.py, -q]
+  # - id: feature-dark-mode
+  #   kind: feature
+  #   split: heldout
+  #   task_id: P1-feature-dark-mode
+  #   acceptance:
+  #     - [npm, run, build]
+  # - id: review-schema-migration
+  #   kind: review
+  #   split: heldout
+  #   task_id: P1-review-schema-migration
+  #   acceptance:
+  #     - [python, -m, pytest, tests/test_migration.py, -q]
+  # - id: fix-rounding-error
+  #   kind: bugfix
+  #   split: blind
+  #   task_id: P1-fix-rounding-error
+  #   acceptance:
+  #     - [python, -m, pytest, tests/test_math.py, -q]
+  # - id: tests-upload-limit
+  #   kind: tests
+  #   split: heldout
+  #   task_id: P1-tests-upload-limit
+  #   acceptance:
+  #     - [npm, test, --silent]

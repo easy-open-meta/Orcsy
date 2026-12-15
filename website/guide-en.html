@@ -3628,6 +3628,7 @@ class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb17-1"><a href=
 <span id="cb17-17"><a href="#cb17-17" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">tuning_used</span><span class="kw">:</span><span class="at"> </span><span class="ch">false</span><span class="at">       # must be false for heldout</span></span>
 <span id="cb17-18"><a href="#cb17-18" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">acceptance</span><span class="kw">:</span></span>
 <span id="cb17-19"><a href="#cb17-19" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="kw">- [</span><span class="at">npm</span><span class="kw">,</span><span class="at"> test</span><span class="kw">]</span></span></code></pre></div>
+<p>The evaluation page offers a <strong>Copy starter template</strong> button: it copies the built-in starter manifest (with scope notes and placeholder slots) to the clipboard. Save it as <code>eval.yaml</code> in the project root and edit from there.</p>
 <p>Workflow:</p>
 <ol type="1">
 <li>Choose the project and manifest path → <strong>Preview
@@ -3648,6 +3649,7 @@ allowlist, run without a shell, and time out after 600 seconds per
 command. A failed acceptance command does not fail report generation; it
 only marks that task as failed.</li>
 </ol>
+<p><strong>Run it twice</strong>: conclusions require the same manifest to be fully executed at least 2 times — one pass and one failure counts as a failure. Rule out intermittent factors (network jitter, caching, flaky tests) before changing prompts or tools.</p>
 <p>CLI equivalent:</p>
 <div class="sourceCode" id="cb18"><pre
 class="sourceCode bash"><code class="sourceCode bash"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> eval <span class="at">--manifest</span> eval.yaml <span class="at">--out</span> report.json <span class="at">--export</span> bundle/</span></code></pre></div>

@@ -2905,6 +2905,7 @@ class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb17-1"><a href=
 <span id="cb17-17"><a href="#cb17-17" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">tuning_used</span><span class="kw">:</span><span class="at"> </span><span class="ch">false</span><span class="at">       # heldout 必须为 false</span></span>
 <span id="cb17-18"><a href="#cb17-18" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">acceptance</span><span class="kw">:</span></span>
 <span id="cb17-19"><a href="#cb17-19" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="kw">- [</span><span class="at">npm</span><span class="kw">,</span><span class="at"> test</span><span class="kw">]</span></span></code></pre></div>
+<p>看板评测页提供「复制起步模板」按钮：复制内置起步清单（含口径注释与占位槽）后，保存为项目根目录的 <code>eval.yaml</code>，在此基础上修改即可。</p>
 <p>使用流程：</p>
 <ol type="1">
 <li>选择项目与清单路径 →「预览清单」，核对基线、任务数和 blind/heldout
@@ -2919,6 +2920,7 @@ schema、策略快照、提示词、轨迹、复现说明与校验和）；</li>
 <li>验收命令受项目命令白名单约束、不经 shell，单条命令 600
 秒超时；验收失败不会让报告生成失败，只会把该任务记为未通过。</li>
 </ol>
+<p><strong>多次运行</strong>：结论以同一清单至少完整执行 2 次为准——一过一败按失败处理，先排查间歇性因素（网络抖动、缓存、不稳定测试），再考虑修改提示词或工具。</p>
 <p>CLI 也可生成：</p>
 <div class="sourceCode" id="cb18"><pre
 class="sourceCode bash"><code class="sourceCode bash"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="ex">orcsy</span> eval <span class="at">--manifest</span> eval.yaml <span class="at">--out</span> report.json <span class="at">--export</span> bundle/</span></code></pre></div>

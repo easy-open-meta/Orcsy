@@ -1425,6 +1425,9 @@ export const api = {
     return get(`/api/runs?${qs.toString()}`) as Promise<{ ok: boolean; runs: RunSummaryT[] }>
   },
   /** 某角色的用量明细（与「按 Agent 角色用量」聚合行同源同口径） */
+  /** 起步评测清单模板（ECO-03）：复制后保存为项目根目录的 eval.yaml */
+  evalTemplate: (): Promise<{ ok: boolean; template: string }> =>
+    get('/api/eval/template') as Promise<{ ok: boolean; template: string }>,
   evalPreview: (project: string, path: string) =>
     get(`/api/eval/preview?project=${encodeURIComponent(project)}`
         + `&path=${encodeURIComponent(path)}`) as Promise<{
