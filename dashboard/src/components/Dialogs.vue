@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { NButton, NCheckbox, NInput, NInputNumber, NModal, NSelect, NSpin, NSwitch, NTag, useDialog, useMessage } from 'naive-ui'
 import { computed, nextTick, onMounted, reactive, ref, shallowRef, watch } from 'vue'
-import { api, ConflictError, type BatchCreateItemT, type BatchCreateResultT, type DirListing, type ModelInfo, type PermissionMode, type RunDetailT, type RunSummaryT, type TaskApprovalT, type TaskDepT, type TaskTransactionInfoT, type TeamMemberT } from '../api'
+import { api, ConflictError, type BatchCreateItemT, type BatchCreateResultT, type DirListing, type ModelInfo, type PermissionMode, type RunDetailT, type RunSummaryT, type TaskApprovalT, type TaskDepT, type TaskSourcePreviewItemT, type TaskSourceScopeT, type TaskSourceSyncResultT, type TaskTransactionInfoT, type TeamMemberT } from '../api'
 import { PRI_COLOR } from '../theme'
 import { isMobile, viewportHeight } from '../mobile'
 import { miIcon } from '../mi'
@@ -23,6 +23,35 @@ Object.assign(message, messageApi)
 ;(window as any).$dialog = useDialog() as any
 
 // ---------- 项目对话框 ----------
+interface TaskSourceDraft {
+  id: string
+  type: string
+  label: string
+  enabled: boolean
+  base_url: string
+  credential: string            // 明文只进草稿：留空=保持已存引用
+  credential_configured: boolean
+  saved: boolean                // 已保存来源：id 不可改
+  scope_object: string          // 禅道对象：task / story / bug（ADO 不使用）
+  scope_project: string
+  statuses_text: string
+  types_text: string
+  area_path: string
+  iteration_path: string
+  assigned_to: string
+  interval_min: number
+  limit: number
+  require_human_approval: boolean
+  api_version: string
+  // 运行期 UI 状态（不入配置）
+  testing: boolean
+  test_result: string
+  test_ok: boolean | null
+  loading_scopes: boolean
+  scopes: TaskSourceScopeT[]
+  scope_error: string
+}
+
 interface TeamMemberDraft {
   id: string
   profile: string
@@ -56,6 +85,8 @@ const pDraft = reactive({
   use_repo: false, repo_url: '', repo_token: '', repo_user: '', repo_pass: '',
   repo_provider: '' as '' | 'github' | 'gitee' | 'gitlab' | 'gitea',
   repo_auto_pull: 0,
+  // 第三方任务源（M5）：列表编辑，凭据留空保持已存引用
+  task_sources: [] as TaskSourceDraft[],
   // 项目级工具开关覆盖：use_tools 关=跟随全局；开=tools 里的逐项布尔全量覆盖
   use_tools: false, tools: {} as Record<string, boolean>,
   // 项目级访问权限覆盖：'' = 跟随全局 permissions.mode
@@ -522,6 +553,8 @@ watch(() => ui.projectDlg, (dlg) => {
   repoPassTouched.value = false
   pDraft.repo_provider = (pr?.provider as '' | 'github' | 'gitee' | 'gitlab' | 'gitea') ?? ''
   pDraft.repo_auto_pull = pr?.auto_pull_interval ? Math.round(pr.auto_pull_interval / 60) : 0
+  // 第三方任务源（公开形态 → 编辑草稿；凭据只回「已配置」标记，不回填明文/引用）
+  pDraft.task_sources = (p?.task_sources ?? []).map(s => taskSourceToDraft(s))
   // 工具开关覆盖：项目已有覆盖用其值；否则以当前全局生效值打底（开覆盖即所见即所得）
   // finish 只是展示行（常开且禁用），不进覆盖 map
   const pt = p?.tools ?? null
@@ -915,6 +948,265 @@ function qualityExcludeList(): string[] {
   return pDraft.quality_exclude.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean)
 }
 
+// ---- 第三方任务源（M5）：项目设置里的来源列表编辑 ----
+
+function _tsListText(v: unknown): string {
+  if (Array.isArray(v)) return v.map(x => String(x)).join(', ')
+  return v === undefined || v === null ? '' : String(v)
+}
+
+function _tsSplitList(text: string): string[] {
+  return String(text || '').split(/[,，;；\n]+/).map(x => x.trim()).filter(Boolean)
+}
+
+function taskSourceToDraft(s: Record<string, any>): TaskSourceDraft {
+  const filters = (s.filters && typeof s.filters === 'object') ? s.filters : {}
+  const pull = (s.pull && typeof s.pull === 'object') ? s.pull : {}
+  const scope = (s.scope && typeof s.scope === 'object') ? s.scope as Record<string, any> : {}
+  return {
+    id: String(s.id ?? ''),
+    type: String(s.type ?? ''),
+    label: String(s.label ?? ''),
+    enabled: s.enabled !== false,
+    base_url: String(s.base_url ?? ''),
+    credential: '',
+    credential_configured: !!s.credential_configured,
+    saved: true,
+    scope_object: String(scope.object ?? 'task') || 'task',
+    scope_project: String(scope.execution_id ?? scope.product_id ?? scope.project_id ?? scope.project ?? ''),
+    statuses_text: _tsListText(filters.statuses),
+    types_text: _tsListText(filters.types ?? filters.work_item_types),
+    area_path: String(filters.area_path ?? ''),
+    iteration_path: String(filters.iteration_path ?? ''),
+    assigned_to: String(filters.assigned_to ?? ''),
+    interval_min: pull.interval_seconds ? Math.round(Number(pull.interval_seconds) / 60) : 0,
+    limit: Number(pull.limit ?? 100) || 100,
+    require_human_approval: !!(s.mapping && (s.mapping as any).require_human_approval),
+    api_version: String((s.options && typeof s.options === 'object') ? (s.options as any).api_version ?? '' : ''),
+    testing: false, test_result: '', test_ok: null,
+    loading_scopes: false, scopes: [], scope_error: '',
+  }
+}
+
+function addTaskSource(): void {
+  const type = store.state?.task_source_types?.[0]?.type ?? 'azure_devops'
+  const prefix = type === 'zentao' ? 'zt' : 'ado'
+  const used = new Set(pDraft.task_sources.map(s => s.id))
+  let i = 1
+  while (used.has(`${prefix}-${i}`)) i++
+  pDraft.task_sources.push({
+    id: `${prefix}-${i}`, type, label: '', enabled: true, base_url: '',
+    credential: '', credential_configured: false, saved: false,
+    scope_object: 'task', scope_project: '',
+    statuses_text: '', types_text: '', area_path: '', iteration_path: '',
+    assigned_to: '', interval_min: 0, limit: 100, require_human_approval: false, api_version: '',
+    testing: false, test_result: '', test_ok: null, loading_scopes: false, scopes: [], scope_error: '',
+  })
+}
+
+// 草稿 → 后端清洗用的 payload（保存与测试/列项目共用；credential 单独传）
+function taskSourcePayload(s: TaskSourceDraft): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    id: s.id.trim(), type: s.type, label: s.label.trim() || s.id.trim(),
+    enabled: s.enabled, base_url: s.base_url.trim(),
+  }
+  const filters: Record<string, unknown> = {}
+  const statuses = _tsSplitList(s.statuses_text)
+  if (statuses.length) filters.statuses = statuses
+  if (s.type === 'zentao') {
+    // 禅道：task 按执行（execution_id）拉取；story/bug 按产品（product_id）拉取
+    const obj = s.scope_object || 'task'
+    const scope: Record<string, unknown> = { object: obj }
+    if (s.scope_project.trim()) {
+      if (obj === 'task') scope.execution_id = s.scope_project.trim()
+      else scope.product_id = s.scope_project.trim()
+    }
+    out.scope = scope
+    if (s.assigned_to.trim()) filters.assigned_to = s.assigned_to.trim()
+  } else {
+    if (s.scope_project.trim()) out.scope = { project: s.scope_project.trim() }
+    const types = _tsSplitList(s.types_text)
+    if (types.length) filters.types = types
+    if (s.area_path.trim()) filters.area_path = s.area_path.trim()
+    if (s.iteration_path.trim()) filters.iteration_path = s.iteration_path.trim()
+    if (s.assigned_to.trim()) filters.assigned_to = s.assigned_to.trim()
+  }
+  if (Object.keys(filters).length) out.filters = filters
+  if (s.require_human_approval) out.mapping = { require_human_approval: true }
+  if (s.type !== 'zentao' && s.api_version.trim()) out.options = { api_version: s.api_version.trim() }
+  out.pull = {
+    interval_seconds: Math.max(0, Math.round(Number(s.interval_min) || 0)) * 60,
+    limit: Math.max(1, Math.min(200, Math.round(Number(s.limit) || 100))),
+  }
+  return out
+}
+
+const taskSourceTypeOptions = computed(() =>
+  (store.state?.task_source_types ?? []).map(x => ({ label: x.label || x.type, value: x.type })))
+
+const taskSourceObjectOptions = computed(() => [
+  { label: t('任务'), value: 'task' },
+  { label: t('需求'), value: 'story' },
+  { label: t('缺陷'), value: 'bug' },
+])
+
+function taskSourceBasePlaceholder(s: TaskSourceDraft): string {
+  return s.type === 'zentao' ? 'https://zentao.example.com' : 'https://dev.azure.com/org'
+}
+
+function taskSourceCredentialLabel(s: TaskSourceDraft): string {
+  return s.type === 'zentao' ? t('凭据（API Token 或 账号:密码）') : t('凭据（Azure DevOps 为 PAT）')
+}
+
+function taskSourceCredentialPlaceholder(s: TaskSourceDraft): string {
+  if (s.credential_configured) return t('已配置（留空保持原值）')
+  return s.type === 'zentao' ? t('API Token（at_ 开头）或 账号:密码') : t('个人访问令牌 PAT')
+}
+
+function taskSourceScopeButton(s: TaskSourceDraft): string {
+  if (s.type === 'zentao') {
+    return (s.scope_object || 'task') === 'task' ? t('列出执行') : t('列出产品')
+  }
+  return t('列出项目')
+}
+
+function taskSourceScopeLabel(s: TaskSourceDraft): string {
+  if (s.type === 'zentao') {
+    return (s.scope_object || 'task') === 'task' ? t('执行（scope）') : t('产品（scope）')
+  }
+  return t('面板 / 项目（scope）')
+}
+
+function taskSourceScopePlaceholder(s: TaskSourceDraft): string {
+  return tFmt('先点右侧「{p0}」再选择', { p0: taskSourceScopeButton(s) })
+}
+
+function onTaskSourceObjectChange(s: TaskSourceDraft): void {
+  // 禅道切换对象后，原先选中的执行 / 产品 id 不再适用
+  s.scope_project = ''
+  s.scopes = []
+  s.scope_error = ''
+}
+
+function taskSourceScopeOptions(s: TaskSourceDraft): { label: string; value: string }[] {
+  const opts = s.scopes.map(x => ({
+    label: x.parent ? `${x.parent} / ${x.name}` : x.name, value: x.id,
+  }))
+  if (s.scope_project && !opts.some(o => o.value === s.scope_project)) {
+    opts.unshift({ label: s.scope_project, value: s.scope_project })
+  }
+  return opts
+}
+
+function _taskSourceProjectName(): string {
+  return pDraft.name.trim() || ui.projectDlg?.original || ''
+}
+
+async function testTaskSource(s: TaskSourceDraft): Promise<void> {
+  const project = _taskSourceProjectName()
+  if (!project) { s.test_ok = false; s.test_result = t('请先填写项目名'); return }
+  if (!s.base_url.trim()) { s.test_ok = false; s.test_result = t('请先填写面板地址（base_url）'); return }
+  s.testing = true; s.test_result = ''; s.test_ok = null
+  try {
+    const r = await api.taskSourceTest(project, taskSourcePayload(s), s.credential.trim())
+    s.test_ok = true
+    s.test_result = String((r as any).message || t('连接成功'))
+  } catch (e: any) { s.test_ok = false; s.test_result = e.message }
+  finally { s.testing = false }
+}
+
+async function loadTaskSourceScopes(s: TaskSourceDraft): Promise<void> {
+  const project = _taskSourceProjectName()
+  if (!project) { s.scope_error = t('请先填写项目名'); return }
+  if (!s.base_url.trim()) { s.scope_error = t('请先填写面板地址（base_url）'); return }
+  s.loading_scopes = true; s.scope_error = ''
+  try {
+    const r = await api.taskSourceScopes(project, taskSourcePayload(s), s.credential.trim())
+    s.scopes = r.scopes || []
+    if (!s.scopes.length) s.scope_error = t('没有可见的项目/面板')
+  } catch (e: any) { s.scope_error = e.message; s.scopes = [] }
+  finally { s.loading_scopes = false }
+}
+
+function validateTaskSources(): string {
+  const seen = new Set<string>()
+  for (const s of pDraft.task_sources) {
+    const id = s.id.trim()
+    if (!id) return t('任务来源的「来源 ID」不能为空')
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/.test(id)) {
+      return tFmt('任务来源 ID 只能包含字母、数字、下划线和短横线（且以字母数字开头）：{p0}', { p0: id })
+    }
+    if (seen.has(id)) return tFmt('任务来源 ID 重复：{p0}', { p0: id })
+    seen.add(id)
+    if (!s.type) return tFmt('任务来源 {p0}：请选择类型', { p0: id })
+    if (!/^https?:\/\//i.test(s.base_url.trim())) {
+      return tFmt('任务来源 {p0}：面板地址必须是 http(s) 地址', { p0: id })
+    }
+    if (!s.scope_project.trim()) {
+      return s.type === 'zentao'
+        ? tFmt('任务来源 {p0}：请选择执行 / 产品（先点「列出」再选）', { p0: id })
+        : tFmt('任务来源 {p0}：请选择面板 / 项目（先点「列出项目」再选）', { p0: id })
+    }
+  }
+  return ''
+}
+
+// ---------- 第三方任务源：同步预览与勾选导入（项目卡片「同步任务」弹窗） ----------
+const syncVisible = computed({
+  get: () => !!ui.syncDlg,
+  set: (v: boolean) => { if (!v) ui.syncDlg = null },
+})
+const syncItems = shallowRef<TaskSourcePreviewItemT[]>([])
+const syncSelected = reactive<Record<string, boolean>>({})
+const syncLoading = shallowRef(false)
+const syncImporting = shallowRef(false)
+const syncError = shallowRef('')
+const syncResult = shallowRef<TaskSourceSyncResultT | null>(null)
+const syncAllChecked = computed({
+  get: () => syncItems.value.length > 0 && syncItems.value.every(i => syncSelected[i.external_id]),
+  set: (v: boolean) => { for (const i of syncItems.value) syncSelected[i.external_id] = v },
+})
+const syncSelectedCount = computed(() =>
+  syncItems.value.filter(i => syncSelected[i.external_id]).length)
+
+watch(() => ui.syncDlg, async (dlg) => {
+  syncItems.value = []
+  syncError.value = ''
+  syncResult.value = null
+  if (!dlg) return
+  syncLoading.value = true
+  try {
+    const r = await api.taskSourceSync(dlg.project, dlg.sourceId, { preview: true })
+    syncItems.value = r.items || []
+    for (const i of syncItems.value) syncSelected[i.external_id] = !i.exists
+  } catch (e: any) { syncError.value = e.message }
+  finally { syncLoading.value = false }
+})
+
+function tsFmtTime(v: string): string {
+  if (!v) return ''
+  const d = new Date(v)
+  return Number.isNaN(d.getTime()) ? v : d.toLocaleString()
+}
+
+async function importSyncSelected(): Promise<void> {
+  const dlg = ui.syncDlg
+  if (!dlg) return
+  const ids = syncItems.value.filter(i => syncSelected[i.external_id]).map(i => i.external_id)
+  if (!ids.length) { message(t('请先勾选要导入的工作项'), 'warning'); return }
+  syncImporting.value = true
+  syncError.value = ''
+  try {
+    const r = await api.taskSourceSync(dlg.project, dlg.sourceId, { item_ids: ids })
+    syncResult.value = r
+    message(tFmt('导入 {p0}，跳过 {p1}，失败 {p2}', {
+      p0: r.imported ?? 0, p1: r.skipped ?? 0, p2: r.failed ?? 0,
+    }), (r.failed || 0) > 0 ? 'warning' : 'success')
+    void refresh(true)
+  } catch (e: any) { syncError.value = e.message }
+  finally { syncImporting.value = false }
+}
+
 async function saveProject(): Promise<void> {
   if (!ui.projectDlg) return
   if (pDraft.use_repo && !pDraft.repo_url.trim()) {
@@ -947,6 +1239,8 @@ async function saveProject(): Promise<void> {
     pDraft.err = t('选择外部 Harness 时必须选择一个已在 config.yaml 注册的 Harness')
     return
   }
+  const tsErr = pDraft.task_sources.length ? validateTaskSources() : ''
+  if (tsErr) { pDraft.err = tsErr; return }
   const badMemberRunner = pDraft.team.enabled
     ? pDraft.team.members.find(m => m.runner === 'external' && !m.harness.trim())
     : undefined
@@ -986,6 +1280,17 @@ async function saveProject(): Promise<void> {
         ...(pDraft.repo_auto_pull > 0
           ? { auto_pull_interval: Math.max(1, Math.round(pDraft.repo_auto_pull)) * 60 } : {}),
       } : null,
+      // 第三方任务源（第三方面板单向导入）：编辑已有项目时总是上报（[] = 清空）；
+      // 新建项目没有来源时不带该键。凭据三态：仅新输入的明文随保存入库，留空沿用已存引用
+      ...(pDraft.task_sources.length || ui.projectDlg.original
+        ? {
+            task_sources: pDraft.task_sources.map(s => {
+              const out = taskSourcePayload(s)
+              if (s.credential.trim()) out.credential = s.credential.trim()
+              return out
+            }),
+          }
+        : {}),
       // 工具开关覆盖：关=清除（null，跟随全局）；开=全量布尔 map（后端逐项覆盖全局）
       tools: pDraft.use_tools ? { ...pDraft.tools } : null,
       // 访问权限覆盖：'' = 跟随全局（null 清除覆盖）
@@ -2712,6 +3017,94 @@ async function newFolder(): Promise<void> {
       </div>
     </template>
     </ProjectFormSection>
+    <ProjectFormSection :title="t('任务来源（第三方面板）')" icon="sync_alt"
+                        :summary="pDraft.task_sources.length ? tFmt('{p0} 个来源', { p0: pDraft.task_sources.length }) : t('未配置')">
+      <div class="hint">
+        {{ t('从 Azure DevOps / 禅道等第三方面板单向拉取未完成工作项为任务（不回写外部面板）。凭据保存时写入系统凭据库，配置文件只存引用。') }}
+      </div>
+      <div v-if="!ui.projectDlg?.original" class="hint" style="margin-top:6px">
+        {{ t('新建项目请先保存，再在「设置」里配置任务来源。') }}
+      </div>
+      <template v-else>
+        <div v-for="(s, i) in pDraft.task_sources" :key="i" class="tsrc-card">
+          <div class="tsrc-head">
+            <span class="tsrc-title">#{{ i + 1 }} {{ s.label || s.id || t('新来源') }}</span>
+            <label class="checkline" style="margin:0">
+              <NSwitch v-model:value="s.enabled" size="small" />
+              <span>{{ t('启用（自动拉取与手动同步）') }}</span>
+            </label>
+            <NButton size="tiny" quaternary type="error" @click="pDraft.task_sources.splice(i, 1)">
+              <i class="ms sm">delete</i>
+            </NButton>
+          </div>
+          <div class="duo">
+            <div class="f1"><label>{{ t('来源 ID（进任务文件名，保存后不可改）') }}</label>
+              <NInput v-model:value="s.id" size="small" :disabled="s.saved" /></div>
+            <div class="f1"><label>{{ t('类型') }}</label>
+              <NSelect v-model:value="s.type" size="small" :options="taskSourceTypeOptions" /></div>
+            <div class="f1"><label>{{ t('显示名') }}</label>
+              <NInput v-model:value="s.label" size="small" :placeholder="t('如：研发看板')" /></div>
+          </div>
+          <div class="duo" style="margin-top:6px">
+            <div class="f2"><label>{{ t('面板地址（base_url）') }}</label>
+              <NInput v-model:value="s.base_url" size="small" :placeholder="taskSourceBasePlaceholder(s)" /></div>
+            <div class="f1"><label>{{ taskSourceCredentialLabel(s) }}</label>
+              <NInput v-model:value="s.credential" size="small" type="password" show-password-on="click"
+                      :placeholder="taskSourceCredentialPlaceholder(s)" /></div>
+          </div>
+          <div class="tsrc-testrow">
+            <NButton size="small" :loading="s.testing" @click="testTaskSource(s)">{{ t('测试连接') }}</NButton>
+            <span v-if="s.test_result" class="tsrc-result" :class="s.test_ok ? 'ok' : 'bad'">{{ s.test_result }}</span>
+          </div>
+          <div class="duo" style="margin-top:6px; align-items:flex-end">
+            <div v-if="s.type === 'zentao'" class="f1"><label>{{ t('禅道对象') }}</label>
+              <NSelect v-model:value="s.scope_object" size="small" :options="taskSourceObjectOptions"
+                       @update:value="onTaskSourceObjectChange(s)" /></div>
+            <div class="f2"><label>{{ taskSourceScopeLabel(s) }}</label>
+              <div class="tsrc-scope-row">
+                <NSelect v-model:value="s.scope_project" size="small" filterable clearable
+                         :options="taskSourceScopeOptions(s)"
+                         :placeholder="taskSourceScopePlaceholder(s)" style="flex:1" />
+                <NButton size="small" :loading="s.loading_scopes" @click="loadTaskSourceScopes(s)">{{ taskSourceScopeButton(s) }}</NButton>
+              </div>
+            </div>
+          </div>
+          <div v-if="s.scope_error" class="tsrc-result bad">{{ s.scope_error }}</div>
+          <div class="duo" style="margin-top:6px">
+            <div class="f1"><label>{{ t('状态白名单（逗号分隔，留空排除已关闭）') }}</label>
+              <NInput v-model:value="s.statuses_text" size="small" :placeholder="s.type === 'zentao' ? 'wait, doing' : 'Active, New'" /></div>
+            <div v-if="s.type !== 'zentao'" class="f1"><label>{{ t('类型白名单（逗号分隔，留空不限）') }}</label>
+              <NInput v-model:value="s.types_text" size="small" placeholder="Bug, Task" /></div>
+            <div v-else class="f1"><label>{{ t('负责人（可选，@Me 表示当前用户）') }}</label>
+              <NInput v-model:value="s.assigned_to" size="small" placeholder="admin" /></div>
+          </div>
+          <div v-if="s.type !== 'zentao'" class="duo" style="margin-top:6px">
+            <div class="f1"><label>{{ t('区域路径 Area Path（可选）') }}</label>
+              <NInput v-model:value="s.area_path" size="small" /></div>
+            <div class="f1"><label>{{ t('迭代路径 Iteration Path（可选）') }}</label>
+              <NInput v-model:value="s.iteration_path" size="small" /></div>
+            <div class="f1"><label>{{ t('负责人（可选，@Me 表示当前用户）') }}</label>
+              <NInput v-model:value="s.assigned_to" size="small" placeholder="@Me" /></div>
+          </div>
+          <div class="duo" style="margin-top:6px">
+            <div class="f1"><label>{{ t('自动拉取间隔（分钟，0 = 仅手动）') }}</label>
+              <NInputNumber v-model:value="s.interval_min" size="small" :min="0" :step="5" /></div>
+            <div class="f1"><label>{{ t('单次拉取上限（1~200）') }}</label>
+              <NInputNumber v-model:value="s.limit" size="small" :min="1" :max="200" /></div>
+            <div v-if="s.type !== 'zentao'" class="f1"><label>{{ t('API 版本（可选，留空自动）') }}</label>
+              <NInput v-model:value="s.api_version" size="small" placeholder="7.1" /></div>
+          </div>
+          <label class="checkline" style="margin-top:6px">
+            <NSwitch v-model:value="s.require_human_approval" size="small" />
+            <span>{{ t('导入的任务执行前需人工审批') }}</span>
+          </label>
+        </div>
+        <div v-if="!pDraft.task_sources.length" class="hint" style="margin-top:6px">{{ t('尚未配置任务来源') }}</div>
+        <NButton size="small" secondary style="margin-top:8px" @click="addTaskSource">
+          <i class="ms sm">add</i> {{ t('添加任务来源') }}
+        </NButton>
+      </template>
+    </ProjectFormSection>
     </div>
     <template #footer>
       <div v-if="pDraft.err" class="err project-error" role="alert">{{ pDraft.err }}</div>
@@ -3058,6 +3451,67 @@ async function newFolder(): Promise<void> {
           <NButton @click="batchVisible = false">{{ t('取消') }}</NButton>
           <NButton type="primary" :loading="batchBusy" :disabled="batchBusy"
                    @click="runBatch">{{ t('批量添加') }}</NButton>
+        </div>
+      </div>
+    </template>
+  </NModal>
+
+  <!-- 第三方任务源：同步预览与勾选导入（项目卡片「同步任务」） -->
+  <NModal v-model:show="syncVisible" preset="card"
+          :title="t('同步任务') + (ui.syncDlg ? ` · ${ui.syncDlg.project} · ${ui.syncDlg.label}` : '')"
+          :style="isMobile
+            ? { width: '100vw', height: viewportHeight + 'px' }
+            : { width: 'min(760px, calc(100vw - 48px))', maxHeight: 'min(820px, calc(100dvh - 48px))' }">
+    <div class="sync-body">
+      <div class="hint">
+        {{ t('勾选要导入的工作项（已导入的默认不勾选）；导入后生成 tasks/*.md 任务文件，已存在的跳过。外部内容按不可信输入处理。') }}
+      </div>
+      <div v-if="syncError" class="tsrc-result bad">{{ syncError }}</div>
+      <div v-if="syncLoading" class="hint" style="padding:10px 0">
+        <NSpin size="small" /> {{ t('正在读取外部工作项…') }}
+      </div>
+      <template v-else-if="syncItems.length && !syncResult">
+        <div class="sync-bar">
+          <NCheckbox :checked="syncAllChecked" :indeterminate="syncSelectedCount > 0 && !syncAllChecked"
+                     @update:checked="(v: boolean) => { syncAllChecked = v }">
+            {{ t('全选') }}（{{ syncSelectedCount }} / {{ syncItems.length }}）
+          </NCheckbox>
+        </div>
+        <div class="sync-list">
+          <label v-for="it in syncItems" :key="it.external_id" class="sync-item">
+            <NCheckbox :checked="!!syncSelected[it.external_id]"
+                       @update:checked="(v: boolean) => { syncSelected[it.external_id] = v }" />
+            <span class="sync-id">#{{ it.external_id }}</span>
+            <span class="sync-title" :title="it.title">{{ it.title }}</span>
+            <NTag v-if="it.status" size="tiny" :bordered="false">{{ it.status }}</NTag>
+            <NTag v-if="it.exists" size="tiny" :bordered="false">{{ t('已导入') }}</NTag>
+            <span v-if="it.assigned_to" class="sync-dim">{{ it.assigned_to }}</span>
+            <span v-if="it.updated_at" class="sync-dim">{{ tsFmtTime(it.updated_at) }}</span>
+          </label>
+        </div>
+      </template>
+      <div v-else-if="!syncItems.length && !syncError" class="hint" style="padding:10px 0">
+        {{ t('没有可导入的未完成工作项（已关闭的不会列出）') }}
+      </div>
+      <div v-if="syncResult" class="sync-result">
+        <div class="sync-summary">
+          {{ tFmt('导入 {p0}，跳过 {p1}，失败 {p2}', { p0: syncResult.imported ?? 0, p1: syncResult.skipped ?? 0, p2: syncResult.failed ?? 0 }) }}
+        </div>
+        <div v-for="err in (syncResult.errors || [])" :key="err.external_id" class="tsrc-result bad">
+          #{{ err.external_id }}：{{ err.reason }}
+        </div>
+      </div>
+    </div>
+    <template #footer>
+      <div class="batch-footer">
+        <span class="hint">{{ syncResult ? t('可在项目任务列表查看新导入的任务。') : t('导入按勾选逐条写入，单条失败不影响其他条。') }}</span>
+        <div class="batch-actions">
+          <NButton @click="syncVisible = false">{{ syncResult ? t('关闭') : t('取消') }}</NButton>
+          <NButton v-if="!syncResult" type="primary" :loading="syncImporting"
+                   :disabled="syncLoading || !syncSelectedCount"
+                   @click="importSyncSelected">
+            {{ t('导入选中') }}（{{ syncSelectedCount }}）
+          </NButton>
         </div>
       </div>
     </template>
@@ -3668,4 +4122,27 @@ label, .checkline { font-size: 12.5px; color: var(--dim); display: flex; gap: 8p
    因此这些布局规则必须写在全局样式里（上面 .tsheet 同）。 */
 .tdlg { display: flex; flex-direction: column; overflow: hidden; }
 .tdlg .n-card-content { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+/* 第三方任务源：项目设置里的来源卡片 + 同步预览弹窗 */
+.tsrc-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-top: 8px; background: var(--card); }
+.tsrc-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+.tsrc-title { font-weight: 600; font-size: 12.5px; margin-right: auto; }
+.tsrc-testrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.tsrc-result { font-size: 12px; word-break: break-all; }
+.tsrc-result.ok { color: #16a34a; }
+.tsrc-result.bad { color: #dc2626; }
+.tsrc-scope-row { display: flex; gap: 6px; align-items: center; }
+.sync-body { display: flex; flex-direction: column; gap: 8px; }
+.sync-bar { display: flex; align-items: center; gap: 8px; }
+.sync-list { max-height: min(52vh, 460px); overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; }
+.sync-item { display: flex; align-items: center; gap: 8px; padding: 5px 4px; border-bottom: 1px dashed var(--line); cursor: pointer; }
+.sync-item:last-child { border-bottom: 0; }
+.sync-id { color: var(--dim); font-size: 12px; flex: none; }
+.sync-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.sync-dim { color: var(--dim); font-size: 11.5px; flex: none; }
+.sync-result { display: flex; flex-direction: column; gap: 6px; }
+.sync-summary { font-weight: 600; }
+@media (max-width: 768px) {
+  .sync-dim { display: none; }
+  .sync-list { max-height: 60vh; }
+}
 </style>

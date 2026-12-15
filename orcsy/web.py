@@ -145,6 +145,9 @@ from .risk_approval import get_manager as get_risk_approval_manager
 from .auth import verify_password
 from .concurrency import snapshot_pools
 from .secret_store import get_secret_store, make_ref, prepare_llm_mapping
+from .exchange_rate import current as exchange_rate_current
+from .exchange_rate import effective_usd_to_cny
+from .task_sources import SourceError, normalize_task_sources, provider_types
 from .runner import runner_health
 from .config import (
     BUILT_IN_ROLES,
@@ -1311,11 +1314,16 @@ class AppState:
             usage = get_usage_store().entries(days=days * 2 if compare else days)
         except Exception:  # noqa: BLE001
             usage = []
-        current = compute_metrics(projects, days=days, prices=self.config.budget.prices,
+        budget = self.config.budget
+        # 汇率取当前生效值（自动获取或手动）：指标与预算闸门口径一致
+        rate = effective_usd_to_cny(budget)
+        current = compute_metrics(projects, days=days, prices=budget.prices,
+                                  usd_to_cny=rate,
                                   usage_entries=usage, runs_by_project=runs_map)
         if compare:
             previous = compute_metrics(projects, days=days,
-                                       prices=self.config.budget.prices,
+                                       prices=budget.prices,
+                                       usd_to_cny=rate,
                                        usage_entries=usage, runs_by_project=runs_map,
                                        previous=True)
             current["comparison"] = compare_metrics(current, previous)
@@ -1598,6 +1606,8 @@ class AppState:
                 "team_members_effective": self._team_members_effective(p),
                 "active_roles": dict(getattr(agent, "active_roles", {}) or {}),
                 "repo": self._repo_public(p.repo),
+                # 第三方任务源：零明文外发——只出来源配置、是否已配凭据与最近同步状态
+                "task_sources": self._task_sources_public(p, name),
                 # 项目级工具开关覆盖；null = 跟随全局（前端显示「跟随全局」态）
                 "tools": p.tools or None,
                 # 项目级访问权限覆盖（原始值）+ 当前生效值（前端展示用）
@@ -1740,6 +1750,8 @@ class AppState:
             },
             # 目录迁移进度（前端据此锁定控件；迁移中每秒轮询专用端点）
             "runlog_migration": get_run_store().migration_status(),
+            # 已注册的任务源适配器类型（看板绑定来源时渲染类型下拉）
+            "task_source_types": provider_types(),
             # 预算硬闸：配置 + 各项目今日用量
             "budget_cfg": {
                 "enabled": self.config.budget.enabled,
@@ -1747,6 +1759,10 @@ class AppState:
                 "max_tokens_per_project_per_day":
                     self.config.budget.max_tokens_per_project_per_day,
                 "max_cost_per_task_cny": self.config.budget.max_cost_per_task_cny,
+                "usd_to_cny": self.config.budget.usd_to_cny,
+                "usd_to_cny_source": self.config.budget.usd_to_cny_source,
+                # 当前生效汇率（只读缓存，不触发网络请求）
+                "usd_to_cny_live": exchange_rate_current(self.config.budget, allow_fetch=False),
                 "prices": {k: dict(v) for k, v in self.config.budget.prices.items()},
             },
             "budget_today": budget_today,
@@ -2052,9 +2068,21 @@ class AppState:
             return None
         out = {k: v for k, v in repo.items() if k not in ("token", "password")}
         out["token_masked"] = mask_secret(str(repo.get("token") or ""))
-        out["token_configured"] = bool(repo.get("token"))
+        # token_ref 是 SecretStore 引用（非密钥），可外发供前端回传；已迁移时也视为已配置
+        out["token_configured"] = bool(repo.get("token") or repo.get("token_ref"))
         out["password_masked"] = mask_secret(str(repo.get("password") or ""))
         out["password_configured"] = bool(repo.get("password"))
+        return out
+
+    def _task_sources_public(self, project: ProjectConfig, name: str) -> list[dict]:
+        """项目任务源的可外发形态：剥离 credential_ref，只出「已配置凭据」标记与同步状态。"""
+        out: list[dict] = []
+        for src in (getattr(project, "task_sources", None) or []):
+            item = {k: v for k, v in src.items() if k != "credential_ref"}
+            item["credential_configured"] = bool(src.get("credential_ref"))
+            item["sync"] = dict(self.scheduler.task_source_status.get(
+                (name, str(src.get("id") or ""))) or {})
+            out.append(item)
         return out
 
     @classmethod
@@ -2584,9 +2612,53 @@ class AppState:
                 for key in ("token", "password"):
                     if key not in repo_data and existing.repo.get(key):
                         repo_data[key] = existing.repo[key]
+                # 已迁入 SecretStore 的 token 引用：前端未回传时沿用，避免保存即丢凭据
+                if "token_ref" not in repo_data and existing.repo.get("token_ref"):
+                    repo_data["token_ref"] = existing.repo["token_ref"]
             try:
                 repo = normalize_repo(repo_data, context=f"项目 {name} 的 repo")
             except IssueError as e:
+                raise ValueError(str(e)) from e
+        # 第三方任务源：凭据明文只进 SecretStore，config 留 credential_ref；
+        # 前端未回传凭据/引用时沿用已保存的引用（键缺失=保持原值）
+        sources_raw = data.get("task_sources")
+        sources: list[dict[str, Any]] | None = None
+        if sources_raw is not None:
+            if not isinstance(sources_raw, list):
+                raise ValueError("task_sources 必须是列表")
+            existing_sources = {str(s.get("id") or ""): s for s in
+                                ((existing.task_sources if existing else None) or [])}
+            prepared: list[Any] = []
+            for idx, item in enumerate(sources_raw, 1):
+                if not isinstance(item, dict):
+                    raise ValueError(f"task_sources[{idx}] 必须是键值对字典")
+                src = dict(item)
+                sid = str(src.get("id") or "").strip()
+                credential = str(src.pop("credential", "") or "").strip()
+                prev_ref = str(existing_sources.get(sid, {}).get("credential_ref") or "")
+                if credential:
+                    store = get_secret_store()
+                    if store is None:
+                        raise ValueError("凭据库未初始化，无法保存任务源凭据")
+                    ref = make_ref("project", name, "task_source", sid)
+                    store.set(ref, credential)
+                    src["credential_ref"] = ref
+                else:
+                    raw_ref = str(src.get("credential_ref") or "").strip()
+                    # credential_ref 只能由系统生成：调用方只能提交明文 credential 或留空
+                    # 沿用已存引用；拒绝手填/指向别处秘密的 secret:// 引用（防借引用外带）
+                    if raw_ref and raw_ref != prev_ref:
+                        raise ValueError(
+                            f"任务来源 {sid} 的 credential_ref 只能由系统生成（请改用 credential 提交明文凭据）")
+                    if prev_ref:
+                        src["credential_ref"] = prev_ref
+                    else:
+                        src.pop("credential_ref", None)
+                prepared.append(src)
+            try:
+                sources = normalize_task_sources(prepared,
+                                                context=f"项目 {name} 的 task_sources")
+            except SourceError as e:
                 raise ValueError(str(e)) from e
         # 项目级工具开关覆盖：字典则校验（未知工具名/禁 finish/非 bool 立刻报错），
         # 显式 null 或空字典=清除覆盖（跟随全局）
@@ -2730,6 +2802,7 @@ class AppState:
             tasks_dir=tasks_dir, guide_file=guide_file,
             max_tasks_per_cycle=max_tasks, max_agent_turns=max_turns,
             allowed_commands=allowed, allowed_branch=branch, llm=llm, repo=repo,
+            task_sources=sources,
             premerge_test_enabled=premerge_enabled,
             premerge_test_command=list(premerge_command) if premerge_command else None,
             ci=ci, quality_gate=quality,
@@ -3005,6 +3078,117 @@ class AppState:
                 "message": (f"导入 {imported} 个 Issue 为任务，跳过 {skipped} 个已存在"
                             if imported or skipped else
                             f"仓库没有新的 open Issue（共 {result['total']} 条）")}
+
+    def refresh_exchange_rate(self) -> dict:
+        """看板「立即更新汇率」：自动模式下强制重新获取；手动模式原样返回当前值。"""
+        from .exchange_rate import SOURCE_MANUAL, current, refresh_now, source_mode
+        budget = self.config.budget
+        if source_mode(budget) == SOURCE_MANUAL:
+            return {"ok": True, "refreshed": False, "rate_info": current(budget),
+                    "message": "当前为手动汇率，无需更新"}
+        info = refresh_now(budget)
+        log.info("Web 手动更新汇率：%s（来源：%s）", info["rate"], info["label"])
+        return {"ok": True, "refreshed": not info["stale"], "rate_info": info}
+
+    # ---- 第三方任务源（Task Source，design-task-sources.md §7） ----
+
+    def _task_source_project(self, body: dict) -> tuple[str, Any]:
+        name = str(body.get("project") or body.get("name") or "").strip()
+        agent = self.agents.get(name)
+        if agent is None:
+            raise ValueError(f"项目不存在：{name}")
+        return name, agent
+
+    def _task_source_credential(self, name: str, cfg: dict, body: dict) -> str:
+        """草稿凭据优先；否则解析已保存的 credential_ref（仅内存，不落日志）。
+
+        看板外发的来源不携带 credential_ref（零明文/零内部引用），编辑已保存来源时
+        按 source.id 在项目配置里回查已存引用，测试/选面板不必重新输入 PAT。
+        """
+        from .secret_store import SecretStoreError
+        from .task_sources import resolve_credential
+        credential = str(body.get("credential") or "").strip()
+        cfg = cfg if isinstance(cfg, dict) else {}
+        ref = str(cfg.get("credential_ref") or "").strip()
+        if not credential and not ref:
+            sid = str(cfg.get("id") or "").strip()
+            agent = self.agents.get(name) if sid else None
+            for src in (getattr(agent.project, "task_sources", None) or []) if agent else []:
+                if str(src.get("id") or "") == sid and src.get("credential_ref"):
+                    ref = str(src["credential_ref"])
+                    break
+        if not credential and ref:
+            try:
+                credential = resolve_credential({"credential_ref": ref}, get_secret_store())
+            except SecretStoreError as e:
+                raise ValueError(str(e)) from e
+        return credential
+
+    def task_sources_test(self, body: dict) -> dict:
+        """用草稿配置测试连通性/版本（不保存、不写任务）。"""
+        from .task_sources import SourceError, test_source
+        name, _agent = self._task_source_project(body)
+        try:
+            credential = self._task_source_credential(name, body.get("source") or {}, body)
+            info = test_source(body.get("source"), credential)
+        except SourceError as e:
+            raise ValueError(str(e)) from e
+        return {"ok": True, **info}
+
+    def task_sources_scopes(self, body: dict) -> dict:
+        """返回草稿凭据下可选的面板/列表（不保存、不写任务）。"""
+        from .task_sources import SourceError, list_scopes
+        name, _agent = self._task_source_project(body)
+        try:
+            credential = self._task_source_credential(name, body.get("source") or {}, body)
+            scopes = list_scopes(body.get("source"), credential)
+        except SourceError as e:
+            raise ValueError(str(e)) from e
+        return {"ok": True, "scopes": scopes}
+
+    def task_sources_sync(self, body: dict) -> dict:
+        """手动同步任务源：preview 只预览不落盘；item_ids 勾选导入。审计只记数量。"""
+        from .secret_store import SecretStoreError
+        from .task_sources import SourceError, resolve_credential, sync_task_source
+        name, agent = self._task_source_project(body)
+        sid = str(body.get("source_id") or "").strip()
+        src = next((s for s in (getattr(agent.project, "task_sources", None) or [])
+                    if str(s.get("id") or "") == sid), None)
+        if src is None:
+            raise ValueError(f"项目 {name} 未配置任务源：{sid}")
+        if not src.get("enabled", True):
+            raise ValueError(f"任务源 {sid} 已禁用，请先在项目设置里启用")
+        preview = bool(body.get("preview"))
+        item_ids = body.get("item_ids") or None
+        try:
+            credential = resolve_credential(src, get_secret_store())
+            result = sync_task_source(name, src, agent.tasks_dir, credential=credential,
+                                     preview=preview, item_ids=item_ids)
+        except (SourceError, SecretStoreError) as e:
+            self.scheduler.task_source_status[(name, sid)] = {
+                "interval": int((src.get("pull") or {}).get("interval_seconds") or 0),
+                "last_error": str(e)[:300], "imported": 0, "skipped": 0, "failed": 0,
+            }
+            raise ValueError(str(e)) from e
+        if not preview:
+            self.scheduler.task_source_status[(name, sid)] = {
+                "interval": int((src.get("pull") or {}).get("interval_seconds") or 0),
+                "imported": result["imported"], "skipped": result["skipped"],
+                "failed": result["failed"], "total": result["total"],
+                "last_error": "", "last_run_at": result.get("last_run_at", ""),
+            }
+            try:
+                get_audit_log().record(
+                    "task_source.sync", actor="user", target=f"{name}/{sid}",
+                    detail={"imported": result["imported"], "skipped": result["skipped"],
+                            "failed": result["failed"]})
+            except Exception:  # noqa: BLE001 — 审计失败不影响同步
+                log.warning("审计写入失败（忽略）：task_source.sync", exc_info=True)
+        log.info("Web 项目 %s 同步任务源 %s：%s", name, sid,
+                 "预览 %d 条" % result["total"] if preview else
+                 "导入 %d，跳过 %d，失败 %d（共 %d）" % (
+                     result["imported"], result["skipped"], result["failed"], result["total"]))
+        return {"ok": True, **result}
 
     def delete_project(self, data: dict) -> dict:
         name = str(data.get("name", "")).strip()
@@ -4264,6 +4448,14 @@ class WebHandler(BaseHTTPRequestHandler):
                     self._json({"ok": False, "message": str(e)}, 400)
             elif path == "/api/project/issues-sync":
                 self._json(self.state.sync_project_issues(body))
+            elif path == "/api/project/task-sources/test":
+                self._json(self.state.task_sources_test(body))
+            elif path == "/api/project/task-sources/scopes":
+                self._json(self.state.task_sources_scopes(body))
+            elif path == "/api/project/task-sources/sync":
+                self._json(self.state.task_sources_sync(body))
+            elif path == "/api/budget/exchange-rate/refresh":
+                self._json(self.state.refresh_exchange_rate())
             elif path == "/api/guide":
                 self._json(self.state.save_guide(body))
             elif path == "/api/skill":

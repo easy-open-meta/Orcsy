@@ -63,6 +63,8 @@ export const ui = reactive({
   taskDlg: null as null | { project: string; id: string | null; readonly?: boolean },
   // batchDlg：任务源 M1 批量添加（项目名）
   batchDlg: null as null | { project: string },
+  // syncDlg：第三方任务源同步预览与勾选导入（项目名 + 来源 id）
+  syncDlg: null as null | { project: string; sourceId: string; label: string },
   guideDlg: null as null | { project: string },
   skillDlg: null as null | { original: string | null },
   skillScanDlg: false,
@@ -121,7 +123,7 @@ export function beginRestartWait(target?: string, kind?: 'update' | 'restart'): 
 }
 
 export const anyModal = computed(() =>
-  !!(ui.projectDlg || ui.taskDlg || ui.batchDlg || ui.guideDlg || ui.skillDlg
+  !!(ui.projectDlg || ui.taskDlg || ui.batchDlg || ui.syncDlg || ui.guideDlg || ui.skillDlg
     || ui.skillScanDlg || ui.browserDlg))
 
 export async function refresh(force = false): Promise<void> {
@@ -162,6 +164,9 @@ export function openTaskNew(project: string): void {
 }
 export function openTaskBatch(project: string): void {
   ui.batchDlg = { project }
+}
+export function openTaskSourceSync(project: string, sourceId: string, label = ''): void {
+  ui.syncDlg = { project, sourceId, label: label || sourceId }
 }
 export function openTaskView(project: string, id: string): void {
   ui.taskDlg = { project, id, readonly: true }

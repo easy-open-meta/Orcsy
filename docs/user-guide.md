@@ -4,7 +4,7 @@ English | [简体中文](用户指南.md)
 
 > For first-time, non-technical users: install Orcsy, connect a project, create tasks, and understand every part of the dashboard — without needing to write code.
 >
-> Version: **0.41.0**　|　Default dashboard: **http://127.0.0.1:5116**
+> Version: **0.42.0**　|　Default dashboard: **http://127.0.0.1:5116**
 >
 > **In one line: let an AI dev team clear your backlog — you approve every commit.**
 >
@@ -158,7 +158,7 @@ When it works, it:
 
 #### Steps
 
-1. Download the installer for your architecture: `orcsy-setup-0.41.0-windows-amd64.exe`, or the native `orcsy-setup-0.41.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
+1. Download the installer for your architecture: `orcsy-setup-0.42.0-windows-amd64.exe`, or the native `orcsy-setup-0.42.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
    - Gitee: <https://gitee.com/java-and-net/Orcsy/releases>
    - GitHub: <https://github.com/easy-open-meta/Orcsy/releases>
 2. Double-click it. If Windows SmartScreen appears, click **More info** → **Run anyway**.
@@ -393,7 +393,7 @@ A task that is executing cannot change status from the task dialog (keeping the 
 Click **Save model settings**. The top bar will show the current model, for example:
 
 ```
-v0.41.0 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml
+v0.42.0 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml
 ```
 
 If it says **api_key not configured**, the key was not saved. Go back and check.
@@ -1299,7 +1299,7 @@ Enable it under **Settings → Budget & cost**, or in the `budget` section of `c
 - **Per-project daily limit**: accumulated per local calendar day; once exhausted the scheduler stops claiming new tasks for that project (running tasks may finish);
 - Exceeding a limit is not a failure: the task is marked **Blocked** with `block_reason: budget_exceeded`, the worktree is kept; raise the budget or wait for the next day, then click **Requeue** to resume;
 - Usage lives in `state/budget.json` and only counts model calls made after the budget was enabled;
-- Prices are CNY per million tokens:
+- Prices are per million tokens (CNY by default):
 
 ```yaml
 budget:
@@ -1309,6 +1309,19 @@ budget:
   prices:
     deepseek-chat: {prompt: 1.0, completion: 2.0}
 ```
+
+- **Foreign models priced in USD**: each entry in the price table has its own currency. Mark USD-priced models with `currency: usd`. The cost limit and usage statistics always use the CNY-converted amount; **Today's usage per project** on the settings page and the usage page also show the USD subtotal at list price for reconciliation. Every row of the price table in the dashboard has a currency dropdown, or you can write the config by hand:
+
+```yaml
+budget:
+  usd_to_cny_source: auto             # Rate source: auto (default) / manual
+  usd_to_cny: 7.2                    # Manual rate: used only in manual mode or when fetching has never succeeded
+  prices:
+    deepseek-chat: {prompt: 1.0, completion: 2.0}            # CNY by default
+    gpt-5: {prompt: 1.25, completion: 10.0, currency: usd}    # USD price
+```
+
+- **Automatic exchange rate updates**: by default the rate is fetched automatically once a day. The primary source is the central parity rate published by chinamoney.com.cn (China Foreign Exchange Trade System); a secondary source is used if the primary is unavailable. The primary URL is an internal website endpoint and may change in the future. If fetching fails, the last successfully fetched rate is kept; the manually entered `usd_to_cny` is only used when fetching has never succeeded. The rate is an estimate for the budget guard; actual billing follows the vendor's invoice. Under **Settings → Budget & cost** you can switch the rate source, see the rate currently in effect, and click **Update now**.
 
 ### 10.18 Circuit breaker and recovery
 
@@ -1678,6 +1691,34 @@ orcsy eval --manifest eval.yaml --out report.json --export bundle/
 ```
 
 Boundary: v1 only **scores existing task results**; it does not run the full Agent pipeline. Dashboard evaluation jobs live in memory, so restarting the program requires generating the report again.
+
+### 10.36 Third-party task sources (Azure DevOps and more)
+
+Pull open work items one way from third-party boards such as Azure DevOps or ZenTao into tasks (no write-back to the external board). Entry: project **Settings → Task sources (third-party boards)**.
+
+**Setup** (editing an existing project):
+
+1. Click **Add task source**: fill in the display name, board URL `base_url`, and pick type Azure DevOps or ZenTao:
+   - Azure DevOps: `https://dev.azure.com/your-org`, `https://your-org.visualstudio.com`, or on-prem `https://server/tfs/Collection`;
+   - ZenTao: the ZenTao root URL (e.g. `https://zentao.example.com`, optionally with a subpath such as `/zentao`; trailing `/index.php` or `/api.php` is stripped automatically). Requires ZenTao 18.x+ (REST API v1; the legacy `?m=...&f=json` interface is not supported).
+2. Fill in the credential (stored in the OS credential store on save; the config file keeps only a reference and the dashboard never shows plaintext):
+   - Azure DevOps uses a **personal access token (PAT)** (create it under User settings → Personal access tokens, granting `Work Items: Read` and `Project and Team: Read`);
+   - ZenTao uses an **API token** (starts with `at_`, recommended) or `account:password` (the dashboard exchanges it for a token kept only in memory, never on disk).
+3. Click **Test connection** to verify connectivity and permissions;
+4. Choose the scope to pull from:
+   - Azure DevOps: click **List projects** and choose a project in the **Board / project** dropdown;
+   - ZenTao: pick an object first (Task / Story / Bug, default Task). For tasks click **List executions** and choose an execution (shown as "project / execution"); for stories or bugs click **List products** and choose a product.
+5. Optional filters: status allowlist (empty means Azure DevOps excludes Closed / Done / Removed; ZenTao tasks default to `wait/doing`, stories and bugs exclude `closed`), assignee (`@Me` = current user; ZenTao also accepts an account or name). Azure DevOps additionally offers a type allowlist (e.g. `Bug, Task`), Area Path, and Iteration Path;
+6. Optional auto-pull interval (minutes, 0 = manual only), pull limit (1–200); Azure DevOps also has API version (empty = auto, default 7.1 with automatic fallback to 6.0); tick **Require human approval before imported tasks run** to add a human confirmation step for external content;
+7. **Save** to apply; the source ID is immutable once saved (it goes into task file names and the dedup key). A ZenTao source pulls exactly one object type (Task, Story, or Bug).
+
+**Sync**: on the project card click **Sync tasks** → picking a source opens a preview dialog — check the work items to import (already-imported ones are unchecked by default) → click **Import selected**; the result summary shows "Imported N, skipped M, failed K". Picking **All sources** syncs every source one by one; **Pull issues** stays in the same dropdown. On repeat sync, existing items (including archived) are skipped by file-name dedup; a single failure does not affect the others.
+
+**Mapping**:
+- Azure DevOps: title → task title; description and acceptance criteria are converted to Markdown (acceptance criteria becomes a separate `## 验收标准` section); Tags are split on `;` into labels; priority comes from `P0`–`P4` in labels, otherwise Azure DevOps Priority 1–4 → P1–P4, otherwise P2; task file name `ado-{sourceID}-{workItemID}.md`.
+- ZenTao: task name / title → task title; task description (`desc`), story `spec` and `verify`, and bug reproduction `steps` are converted to Markdown (story verify becomes a separate `## 验收标准` section); priority `pri` 1–4 → P1–P4 (overridable via mapping), otherwise P2; task file name `zt-{sourceID}-{ID}.md`; external status and assignee are shown in the source banner only and are not mapped to Orcsy status/roles.
+
+Security: external content is treated as untrusted input; unsafe HTML tags such as `script`/`style` are stripped together with their content and only http(s)/mailto links are kept; bodies are truncated to 20k characters. The ZenTao token appears only in request headers and is kept only in memory (never on disk); `account:password` is used only to obtain a token.
 
 ## 11. Data, backup, and migration
 

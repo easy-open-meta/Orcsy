@@ -53,8 +53,11 @@ budget:                      # 预算硬闸：超限停止执行；默认关闭
   max_tokens_per_task: 0             # 单任务上限（prompt+completion tokens）；0 = 不限制
   max_tokens_per_project_per_day: 0  # 单项目当日上限（本地自然日）；0 = 不限制
   max_cost_per_task_cny: 0           # 单任务成本上限（元）；需在 prices 配单价才生效
-  # prices:                          # 每百万 tokens 的人民币单价
+  usd_to_cny_source: auto            # 汇率来源：auto 自动获取（中国货币网中间价，备用 jsDelivr）/ manual 手动
+  usd_to_cny: 7.2                    # 手动汇率：source 为 manual 时使用；auto 获取失败时的回退值
+  # prices:                          # 每百万 tokens 的单价（币种缺省人民币；美元单价另标 currency: usd）
   #   deepseek-chat: {prompt: 1.0, completion: 2.0, cache: 0.2}  # cache 缺省=按 prompt 单价
+  #   gpt-5: {prompt: 1.25, completion: 10.0, currency: usd}      # 按美元计价的外国模型
 
 resilience:                  # 熔断停机：连续失败/窗口失败率触发项目暂停
   enabled: true
@@ -462,7 +465,30 @@ projects: []
 #    # repo:                           # 绑定远程仓库（GitHub/Gitee/GitLab/Gitea），
 #    #   url: https://github.com/owner/repo   # 看板「拉取 Issues」把 open Issue 导入任务
 #    #   token: ghp_xxx               # token 可选：私有仓库必填，公开仓库可省
+#    #                                 #   （明文 token 启动时自动迁入系统凭据库，配置只留 token_ref）
 #    #   auto_pull_interval: 600      # 定时自动拉取间隔（秒），最小 60；缺省 = 仅手动拉取
+#    # task_sources:                  # 第三方任务源（可绑定多个；单向导入，不回写外部面板）：
+#    #   - id: ado-main               #   来源 ID：字母数字/_/-，创建后不可变（进任务文件名与去重键）
+#    #     type: azure_devops         #   适配器类型（azure_devops / zentao）
+#    #     label: 研发看板             #   展示名（改显示名不影响去重）
+#    #     enabled: true              #   禁用后不自动拉取
+#    #     base_url: https://dev.azure.com/org   # 面板地址；仅 http(s)，不得带用户名密码
+#    #     scope: {project: Fabrikam}  # 要拉取的项目（Azure DevOps 项目 ID 或名；「测试连接」后选择）
+#    #     filters: {statuses: [Active, New], types: [Bug, Task]}  # 可选：状态/类型白名单（缺省排除 Closed/Done/Removed）
+#    #     mapping: {priority: {1: P1, 2: P2, 3: P3, 4: P4}, require_human_approval: false}
+#    #     options: {api_version: '7.1'}  # 可选：Azure DevOps api-version，缺省 7.1，失败自动回退 6.0
+#    #     pull: {interval_seconds: 600, limit: 100}  # 定时拉取间隔（0=仅手动）、单次上限 200
+#    #                                 #   凭据（Azure DevOps 为 PAT）在看板保存时写入系统凭据库，配置只存 credential_ref
+#    #   - id: zt-main                #   禅道来源示例（REST API v1，需禅道 18.x+；开源版/企业版均可）
+#    #     type: zentao               #   适配器类型（zentao）
+#    #     label: 部门禅道             #   展示名
+#    #     enabled: true              #   禁用后不自动拉取
+#    #     base_url: https://zentao.example.com   # 禅道根地址（可带子路径；末尾 /index.php、/api.php 自动剥离）
+#    #     scope: {execution_id: '4', object: task}  # task 按执行拉取；story/bug 用 {product_id: '1', object: story}
+#    #     filters: {statuses: [wait, doing], assigned_to: admin}  # 可选：task 缺省 wait/doing，story/bug 缺省排除 closed
+#    #     mapping: {priority: {1: P1, 2: P2, 3: P3, 4: P4}}  # 可选：覆盖默认 pri 1~4 → P1~P4
+#    #     pull: {interval_seconds: 0, limit: 100}  # 定时拉取间隔（0=仅手动）、单次上限 200
+#    #                                 #   凭据：API Token（at_ 开头）或 账号:密码；看板保存时写入系统凭据库，配置只存 credential_ref
 #    # tools:                          # 项目级工具开关覆盖：按工具名逐项覆盖全局 tools
 #    #   browser: true                 # 一键开启本地浏览器相关工具（默认关闭）
 #    #   dev_server: true              # 一键开启后台开发服务管理工具（默认关闭）

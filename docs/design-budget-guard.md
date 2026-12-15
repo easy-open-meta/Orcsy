@@ -1,7 +1,7 @@
 # 预算硬闸设计（V1-R3）
 
-> 版本 V1.0 ｜ 2026-11-16 ｜ 关联：`docs/plan-v1-trusted-pipeline.md` §4.5
-> 状态：已实施（分支 `feat/trusted-pipeline-r3`）
+> 版本 V1.1 ｜ 2026-11-16（2026-12-15 增补币种与汇率）｜ 关联：`docs/plan-v1-trusted-pipeline.md` §4.5
+> 状态：已实施（分支 `feat/trusted-pipeline-r3`；币种与汇率已随任务源分支实施）
 
 ---
 
@@ -25,19 +25,38 @@ budget:
   max_tokens_per_task: 0             # prompt + completion；0 = 不限制
   max_tokens_per_project_per_day: 0  # 本地自然日；0 = 不限制
   max_cost_per_task_cny: 0           # 元；需 prices 配单价
-  prices:                            # 每百万 tokens 的人民币单价
+  usd_to_cny_source: auto            # 汇率来源：auto 自动获取（缺省）/ manual 手动
+  usd_to_cny: 7.2                    # 手动汇率（manual 模式使用；auto 获取从未成功时的回退值）
+  prices:                            # 每百万 tokens 的单价，币种缺省人民币
     deepseek-chat: {prompt: 1.0, completion: 2.0}
+    gpt-5: {prompt: 1.25, completion: 10.0, currency: usd}   # 按美元计价的外国模型
 ```
 
-- 看板「设置 → 预算与成本」可改 enabled / 三个限额并即时生效；
-- 单价表当前只在 `config.yaml` 维护（模型名精确匹配，找不到单价则成本按 0 计）；
-- `save_config` 整体写回，看板任意保存不会丢单价表。
+- 看板「设置 → 预算与成本」可改 enabled / 三个限额 / 汇率来源与手动值 / 单价表并即时生效
+  （单价表每行可选币种：人民币或美元）；
+- **币种与折算（2026-12-15）**：`currency` 缺省即人民币、不落盘（旧配置往返字节不变）；
+  标 `usd` 的单价先按原币算出美元金额，再乘汇率折成人民币——**成本上限、
+  项目当日台账、用量页指标统一以人民币计**，国内外模型可以混用、共用同一个上限；
+  同时另记一笔原生美元小计 `cost_usd`（仅供对账展示，不参与闸门判断）。
+- **汇率自动获取（`orcsy/exchange_rate.py`）**：`usd_to_cny_source` 缺省 `auto`——
+  依次尝试中国货币网中间价（主源，国内访问最快、数据权威、免密钥）与 jsDelivr 上的
+  currency-api（备用源）。缓存 24 小时内直接使用，过期后首次使用时重新获取；失败时
+  先用过期缓存，从未成功过才回退手动值；失败后 1 小时内不重试。结果落在
+  `state/exchange_rate.json`（跨重启保留）。出网白名单按两个来源主机自动放行（仅 auto
+  模式）。主源是网站内部的数据接口而不是正式开放的 API，地址可能变更，所以必须保留
+  回退与备用源。**只有标了美元的单价才会触发汇率获取**：人民币单价不碰汇率，没配美元
+  模型的环境不会因此联网。应用启动后在后台预取一次（`start_background_refresh`），
+  看板可「立即更新」（`POST /api/budget/exchange-rate/refresh`）。
+  汇率是估算口径，不是账单结算：厂商实际结算价以账单为准；
+- 模型名精确匹配，找不到单价则成本按 0 计；
+- `save_config` 整体写回，看板任意保存不会丢单价表（含缓存价与币种）。
 
 ---
 
 ## 3 计量与存储
 
-- `BudgetStore`：`<配置目录>/state/budget.json`，按项目保存**当日** prompt/completion/cost；
+- `BudgetStore`：`<配置目录>/state/budget.json`，按项目保存**当日** prompt/completion/cost
+  （`cost_cny` 人民币计价 + `cost_usd` 原生美元小计；旧状态文件没有 `cost_usd` 时按 0 起算）；
   - 跨进程文件锁 + 原子替换（与租约同一套机制）；
   - 日期变化自动归零；快照供看板展示。
 - `BudgetTracker`：一次任务一个，子代理共享同一实例；
@@ -92,7 +111,10 @@ budget:
 - 审查 Agent 的 tokens 计入同一个任务 tracker（任务总成本包含审查）；
 - 子代理异常被吞也无妨：tracker 的 `exceeded` 标记会让父循环在下一次请求前停止；
 - 项目只有 **token** 日上限，没有成本日上限（单价因模型而异，避免误判）；
-- 单价缺失时成本为 0：配置了 `max_cost_per_task_cny` 但没配单价不会生效。
+- 单价缺失时成本为 0：配置了 `max_cost_per_task_cny` 但没配单价不会生效；
+- 币种只认 `cny` / `usd`（大小写不敏感），其他值加载与保存都报错；`usd_to_cny` 必须
+  在 0.01~100000 之间，显式填 0 会被拒绝而不是悄悄换成缺省值；
+- `usd_to_cny_source` 只认 `auto` / `manual`（大小写不敏感），缺省 `auto`。
 
 ---
 

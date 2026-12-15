@@ -304,8 +304,11 @@ const draft = reactive({
   runlog_enabled: true, runlog_retention: 30, runlog_max_mb: 500, runlog_dir: '',
   // 预算硬闸：0 = 不限制；单价表可视化编辑（模型名 → prompt/completion 元/百万 tokens）
   budget_enabled: false, budget_task_tokens: 0, budget_day_tokens: 0,
-  budget_task_cost: 0,
-  budget_prices: [] as Array<{ model: string, prompt: number, completion: number, cache: number }>,
+  budget_task_cost: 0, budget_usd_rate: 7.2,
+  // 汇率来源：auto 自动获取（中国货币网中间价，备用 jsDelivr）/ manual 手动
+  budget_rate_source: 'auto' as 'auto' | 'manual',
+  // 单价行：currency 为该行单价的币种（cny 缺省 / usd 按 budget_usd_rate 折算成人民币）
+  budget_prices: [] as Array<{ model: string, prompt: number, completion: number, cache: number, currency: 'cny' | 'usd' }>,
   // 任务评论 @Agent 上限（模型与团队 → 任务评论与 @Agent）
   comments_enabled: true, comments_max_concurrent: 2, comments_max_per_task: 1,
   comments_max_per_task_daily: 20, comments_max_turns: 8,
@@ -1650,13 +1653,17 @@ watch(() => store.state, (s) => {
   draft.budget_task_tokens = s.budget_cfg?.max_tokens_per_task ?? 0
   draft.budget_day_tokens = s.budget_cfg?.max_tokens_per_project_per_day ?? 0
   draft.budget_task_cost = s.budget_cfg?.max_cost_per_task_cny ?? 0
-  // 单价表：state 的 prices 是「模型名 → {prompt, completion}」对象，转成可编辑行
+  draft.budget_usd_rate = s.budget_cfg?.usd_to_cny ?? 7.2
+  draft.budget_rate_source = s.budget_cfg?.usd_to_cny_source === 'manual' ? 'manual' : 'auto'
+  // 单价表：state 的 prices 是「模型名 → {prompt, completion, cache, currency?}」对象，转成可编辑行；
+  // currency 缺省（未落盘）即人民币
   draft.budget_prices = Object.entries(s.budget_cfg?.prices || {})
     .map(([model, p]: [string, any]) => ({
       model,
       prompt: Number(p?.prompt ?? 0),
       completion: Number(p?.completion ?? 0),
       cache: Number(p?.cache ?? p?.prompt ?? 0),
+      currency: p?.currency === 'usd' ? 'usd' as const : 'cny' as const,
     }))
   draft.comments_enabled = s.task_comments_cfg?.enabled ?? true
   draft.comments_max_concurrent = s.task_comments_cfg?.max_concurrent ?? 2
@@ -2209,9 +2216,43 @@ function pickRunlogDir(): void {
 
 // ---- 预算硬闸：保存后立即生效 ----
 const budgetSaving = shallowRef(false)
+// 币种选项：符号通用，无需翻译
+const budgetCurrencyOptions = [
+  { label: '¥ CNY', value: 'cny' },
+  { label: '$ USD', value: 'usd' },
+]
+// 汇率来源下拉（文案走翻译，故用 computed）
+const budgetRateSourceOptions = computed(() => [
+  { label: it('自动获取'), value: 'auto' },
+  { label: it('手动填写'), value: 'manual' },
+])
+// 当前生效汇率：来自 /api/state 的只读缓存（后端不在这条请求里触网）
+const budgetRateLive = computed(() => store.state?.budget_cfg?.usd_to_cny_live || null)
+// 来源 key → 文案；后端 label 是中文原文，这里按 key 取翻译
+const budgetRateSourceLabel = computed(() => {
+  const key = budgetRateLive.value?.source || ''
+  return { chinamoney: it('中国货币网中间价'), jsdelivr: it('jsDelivr 汇率数据'),
+           manual: it('手动填写'), fallback: it('手动值（自动获取尚未成功）') }[key] || ''
+})
+function fmtRateTime(ts: number): string {
+  return new Date(ts * 1000).toLocaleString()
+}
+const budgetRateRefreshing = shallowRef(false)
+async function refreshExchangeRate(): Promise<void> {
+  budgetRateRefreshing.value = true
+  try {
+    const r = await api.budgetRefreshExchangeRate()
+    if (r.message) message()?.(r.message)
+    else message()?.(r.refreshed ? it('汇率已更新') : it('汇率更新失败，继续使用现有汇率'),
+                      r.refreshed ? 'success' : 'warning')
+    await import('../store').then(m => m.refresh(true))
+  } catch (e: any) { message()?.(e.message, 'error') }
+  finally { budgetRateRefreshing.value = false }
+}
 async function saveBudget(): Promise<void> {
-  // 单价表行 → 「模型名 → {prompt, completion}」对象；空行忽略，重复模型名拦截
-  const prices: Record<string, { prompt: number, completion: number, cache: number }> = {}
+  // 单价表行 → 「模型名 → {prompt, completion, cache, currency?}」对象；空行忽略，重复模型名拦截。
+  // 人民币行不带 currency（后端缺省即人民币、不落盘），美元行显式标 usd
+  const prices: Record<string, { prompt: number, completion: number, cache: number, currency?: 'usd' }> = {}
   for (const row of draft.budget_prices) {
     const model = (row.model || '').trim()
     if (!model) continue
@@ -2220,6 +2261,7 @@ async function saveBudget(): Promise<void> {
       prompt: Number(row.prompt) || 0,
       completion: Number(row.completion) || 0,
       cache: Number(row.cache) || 0,
+      ...(row.currency === 'usd' ? { currency: 'usd' as const } : {}),
     }
   }
   budgetSaving.value = true
@@ -2229,6 +2271,8 @@ async function saveBudget(): Promise<void> {
       max_tokens_per_task: draft.budget_task_tokens,
       max_tokens_per_project_per_day: draft.budget_day_tokens,
       max_cost_per_task_cny: draft.budget_task_cost,
+      usd_to_cny: draft.budget_usd_rate,
+      usd_to_cny_source: draft.budget_rate_source,
       prices,
     } })
     message()?.(it('预算设置已保存并立即生效'))
@@ -3440,19 +3484,37 @@ const protocolOptions = computed(() => [
               <div class="f1"><label>{{ it('单任务成本上限（元，0 = 不限制）') }}</label>
                 <NInputNumber v-model:value="draft.budget_task_cost" :min="0" :max="1000000000" /></div>
             </div>
-            <label style="margin-top:10px">{{ it('模型单价表（元/百万 tokens，配置后成本上限才生效）') }}</label>
+            <div class="price-rate">
+              <label>{{ it('美元 → 人民币汇率') }}</label>
+              <NSelect v-model:value="draft.budget_rate_source" :options="budgetRateSourceOptions" class="rate-src" />
+              <NInputNumber v-model:value="draft.budget_usd_rate" :min="0.01" :max="100000" :step="0.05" />
+              <NButton v-if="draft.budget_rate_source === 'auto'" size="small" secondary
+                      :loading="budgetRateRefreshing" @click="refreshExchangeRate">{{ it('立即更新') }}</NButton>
+            </div>
+            <div class="hint">
+              {{ it('手动汇率在自动获取失败时使用') }}
+              <template v-if="budgetRateLive"> · {{ it('当前生效汇率') }} {{ budgetRateLive.rate.toFixed(4) }}
+                <template v-if="budgetRateSourceLabel">（{{ budgetRateSourceLabel }}<template v-if="budgetRateLive.fetched_at">，{{ it('更新于') }} {{ fmtRateTime(budgetRateLive.fetched_at) }}</template>）</template>
+                <template v-if="budgetRateLive.stale && budgetRateLive.source !== 'fallback'"> · {{ it('可能已过期，正在使用上次的值') }}</template>
+              </template>
+            </div>
+            <label style="margin-top:10px">{{ it('模型单价表（按所选币种填写每百万 tokens 单价；配置后成本上限才生效）') }}</label>
             <div class="price-table">
               <div class="price-head">
-                <span>{{ it('模型（下拉选择）') }}</span>
-                <span>{{ it('输入 ¥/百万 tokens') }}</span>
-                <span>{{ it('输出 ¥/百万 tokens') }}</span>
-                <span>{{ it('缓存 ¥/百万 tokens') }}</span>
+                <span>{{ it('模型 / 币种') }}</span>
+                <span>{{ it('输入单价 / 百万 tokens') }}</span>
+                <span>{{ it('输出单价 / 百万 tokens') }}</span>
+                <span>{{ it('缓存单价 / 百万 tokens') }}</span>
                 <span />
               </div>
               <div v-for="(row, i) in draft.budget_prices" :key="i" class="price-row">
-                <NSelect v-model:value="row.model" size="small" filterable clearable
-                         :options="budgetPriceModelOptions"
-                         :placeholder="it('选择模型')" />
+                <div class="price-model">
+                  <NSelect v-model:value="row.model" size="small" filterable clearable
+                           :options="budgetPriceModelOptions"
+                           :placeholder="it('选择模型')" />
+                  <NSelect v-model:value="row.currency" size="small" class="price-cur"
+                           :options="budgetCurrencyOptions" />
+                </div>
                 <NInputNumber v-model:value="row.prompt" size="small" :min="0" :max="1000000"
                               :placeholder="it('输入')" />
                 <NInputNumber v-model:value="row.completion" size="small" :min="0" :max="1000000"
@@ -3468,12 +3530,12 @@ const protocolOptions = computed(() => [
                 {{ it('尚未配置单价：未配单价的模型只按 token 限额，不计算成本') }}
               </div>
               <NButton size="tiny" secondary
-                       @click="draft.budget_prices.push({ model: '', prompt: 0, completion: 0, cache: 0 })">
+                       @click="draft.budget_prices.push({ model: '', prompt: 0, completion: 0, cache: 0, currency: 'cny' })">
                 <i class="ms sm">add</i> {{ it('添加模型单价') }}
               </NButton>
             </div>
             <div class="hint">
-              {{ it('成本只对配置了单价的模型计算（单价单位：元/百万 tokens；输入、输出、缓存分别填）。') }}
+              {{ it('成本只对配置了单价的模型计算（每百万 tokens 的输入、输出、缓存单价，按各行所选币种填写）。美元单价按汇率折算成人民币后计入成本上限。') }}
               {{ it('预算超限不是失败：任务停在受阻，调高预算后重新入队即可续跑。') }}
             </div>
             <label style="margin-top:6px">{{ it('各项目今日用量') }}</label>
@@ -3481,7 +3543,7 @@ const protocolOptions = computed(() => [
               <div v-for="(v, k) in (store.state.budget_today || {})" :key="k" class="budget-row">
                 <span class="budget-name">{{ k }}</span>
                 <span>{{ fmtTokens(v.total_tokens || 0) }} tokens</span>
-                <span>¥{{ (v.cost_cny || 0).toFixed(4) }}</span>
+                <span>¥{{ (v.cost_cny || 0).toFixed(4) }}<template v-if="v.cost_usd"> · ${{ v.cost_usd.toFixed(4) }}</template></span>
               </div>
               <div v-if="!Object.keys(store.state.budget_today || {}).length" class="hint">{{ it('今日暂无用量记录') }}</div>
             </div>
@@ -4950,13 +5012,20 @@ const protocolOptions = computed(() => [
 .budget-row:last-child { border-bottom: none; }
 .budget-name { flex: 1; color: var(--text); overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
-/* 模型单价表：模型下拉 + 输入/输出/缓存单价 + 删除，一行一个模型 */
+/* 模型单价表：模型下拉 + 币种下拉（同格并排）+ 输入/输出/缓存单价 + 删除，一行一个模型 */
 .price-table { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
   margin-bottom: 8px; display: flex; flex-direction: column; gap: 6px; }
 .price-head { display: grid; grid-template-columns: 1fr 120px 120px 120px 30px;
   gap: 8px; align-items: center; font-size: 11.5px; color: var(--faint); padding: 0 2px; }
 .price-row { display: grid; grid-template-columns: 1fr 120px 120px 120px 30px;
   gap: 8px; align-items: center; }
+.price-model { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.price-model > :first-child { flex: 1; min-width: 0; }
+.price-cur { width: 96px; flex: none; }
+/* 汇率单独一行（不挤进限额行，避免四个字段把标签挤折行） */
+.price-rate { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.rate-src { width: 130px; flex: none; }
+.price-rate > .n-input-number { width: 150px; }
 @media (max-width: 768px) {
   .price-head { display: none; }
   .price-row { grid-template-columns: 1fr 1fr 1fr 30px; }

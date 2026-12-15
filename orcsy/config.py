@@ -18,6 +18,7 @@ from .egress import MODES as EGRESS_MODES
 from .egress import validate_extra_hosts
 from .harness import HarnessError, HarnessSpec, validate_harness_spec
 from .issues import IssueError, normalize_repo
+from .task_sources import SourceError, normalize_task_sources
 from .mirrors import validate_mirrors
 from .tool_specs import DEFAULT_ALLOWED_COMMANDS, validate_commands_map, validate_tools_map
 from .transaction import VALID_ROLLBACK_ON
@@ -144,6 +145,10 @@ class ProjectConfig:
     # auto_pull_interval 为定时自动拉取间隔（秒），0/缺省=仅手动拉取。
     # token 可选（公开仓库免认证）。
     repo: dict[str, Any] | None = None
+    # 第三方任务源（Azure DevOps / 禅道等）：[{id, type, label, enabled, base_url,
+    # credential_ref?, scope, filters?, mapping?, pull}]。凭据只存 SecretStore 引用。
+    # None = 配置未写该键（保存时不落盘）；[] = 显式空列表（往返原样保留）。
+    task_sources: list[dict[str, Any]] | None = None
     # 项目级工具开关覆盖：{工具名: bool}。None = 跟随全局 tools 配置；
     # 字典 = 按工具名逐项覆盖全局（resolve_tools 合并，同 llm 绑定的部分覆盖语义）。
     # 存原始字典，全局开关改动后未覆盖的工具始终继承最新全局值。
@@ -640,10 +645,17 @@ class BudgetConfig:
     max_tokens_per_project_per_day: int = 0
     # 单任务成本上限（人民币）；需在 prices 中配置该模型单价
     max_cost_per_task_cny: float = 0.0
-    # 单价表：模型名 → 每百万 tokens 的人民币单价
+    # 单价表：模型名 → 每百万 tokens 的单价 + 可选币种 currency（cny | usd，缺省 cny）
     #   {"deepseek-chat": {"prompt": 1.0, "completion": 2.0, "cache": 0.2}}
-    # cache 缺省 = 按 prompt 单价计（旧配置兼容）
-    prices: dict[str, dict[str, float]] = field(default_factory=dict)
+    #   {"gpt-5": {"prompt": 1.25, "completion": 10.0, "currency": "usd"}}
+    # cache 缺省 = 按 prompt 单价计（旧配置兼容）；标 usd 的单价按 usd_to_cny
+    # 折算成人民币后计入成本上限，同时另记原生美元小计（cost_usd）供对账
+    prices: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # 美元 → 人民币汇率（usd 单价折算用）；成本上限与用量台账统一以人民币计
+    usd_to_cny: float = 7.2
+    # 汇率来源：auto（缺省，自动获取：中国货币网中间价，备用 jsDelivr）/ manual
+    # （只用手动填的 usd_to_cny）。auto 获取失败时回退到手动值
+    usd_to_cny_source: str = "auto"
 
 
 @dataclass
@@ -3085,7 +3097,20 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
         raise ValueError("budget.max_tokens_per_project_per_day 应为 0~10000000000")
     if not (0 <= b_cost <= 1_000_000_000):
         raise ValueError("budget.max_cost_per_task_cny 应为 0~1000000000")
-    prices: dict[str, dict[str, float]] = {}
+    # 美元→人民币汇率：usd 单价折算用；缺省 7.2，必须为正。
+    # 只对「未填写」取缺省——显式填 0/负数要报错，不能被 `or 缺省` 悄悄吞掉
+    raw_rate = budget_raw.get("usd_to_cny")
+    try:
+        b_rate = float(7.2 if raw_rate is None else raw_rate)
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"budget.usd_to_cny 必须是数字：{e}") from e
+    if not (0.01 <= b_rate <= 100_000):
+        raise ValueError("budget.usd_to_cny 应为 0.01~100000")
+    # 汇率来源：auto（缺省）/ manual
+    b_rate_source = str(budget_raw.get("usd_to_cny_source") or "auto").strip().lower()
+    if b_rate_source not in ("auto", "manual"):
+        raise ValueError("budget.usd_to_cny_source 只能是 auto 或 manual")
+    prices: dict[str, dict[str, Any]] = {}
     prices_raw = budget_raw.get("prices") or {}
     if not isinstance(prices_raw, dict):
         raise ValueError("budget.prices 必须是「模型名 → {prompt, completion, cache}」字典")
@@ -3101,14 +3126,23 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
         if not (0 <= p_prompt <= 1_000_000 and 0 <= p_completion <= 1_000_000
                 and 0 <= p_cache <= 1_000_000):
             raise ValueError(f"budget.prices.{model_name} 单价超出合理范围")
-        prices[str(model_name)] = {"prompt": p_prompt, "completion": p_completion,
-                                   "cache": p_cache}
+        # 币种：cny（缺省）/ usd；缺省不落盘，旧配置往返字节不变
+        currency = str(price.get("currency") or "cny").strip().lower()
+        if currency not in ("cny", "usd"):
+            raise ValueError(f"budget.prices.{model_name}.currency 只能是 cny 或 usd")
+        entry: dict[str, Any] = {"prompt": p_prompt, "completion": p_completion,
+                                 "cache": p_cache}
+        if currency == "usd":
+            entry["currency"] = "usd"
+        prices[str(model_name)] = entry
     budget = BudgetConfig(
         enabled=bool(budget_raw.get("enabled", False)),
         max_tokens_per_task=b_task,
         max_tokens_per_project_per_day=b_day,
         max_cost_per_task_cny=b_cost,
         prices=prices,
+        usd_to_cny=b_rate,
+        usd_to_cny_source=b_rate_source,
     )
 
     res_raw = raw.get("resilience") or {}
@@ -3432,6 +3466,16 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
                 p_repo = normalize_repo(p_repo, context=f"项目 {p_name} 的 repo")
             except IssueError as e:
                 raise ValueError(str(e)) from e
+        # 第三方任务源：加载即清洗（id/type/base_url/scope 校验、pull 钳制），存取一致；
+        # 缺省 None（不落盘），显式 [] 往返保留
+        p_sources_raw = item.get("task_sources")
+        p_sources: list[dict[str, Any]] | None = None
+        if p_sources_raw is not None:
+            try:
+                p_sources = normalize_task_sources(
+                    p_sources_raw, context=f"项目 {p_name} 的 task_sources")
+            except SourceError as e:
+                raise ValueError(str(e)) from e
         p_tools_raw = item.get("tools")
         if p_tools_raw is not None and not isinstance(p_tools_raw, dict):
             raise ValueError(f"项目 {p_name} 的 tools 配置必须是字典（工具名: true/false）。")
@@ -3535,6 +3579,7 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
                 harness=p_harness,
                 llm=p_llm or None,
                 repo=p_repo or None,
+                task_sources=p_sources,
                 tools=p_tools,
                 permission_mode=p_perm,
                 review_enabled=p_review_enabled_raw,
@@ -3817,6 +3862,8 @@ def save_config(cfg: AppConfig) -> None:
             "max_tokens_per_task": cfg.budget.max_tokens_per_task,
             "max_tokens_per_project_per_day": cfg.budget.max_tokens_per_project_per_day,
             "max_cost_per_task_cny": cfg.budget.max_cost_per_task_cny,
+            "usd_to_cny": cfg.budget.usd_to_cny,
+            "usd_to_cny_source": cfg.budget.usd_to_cny_source,
             "prices": {k: dict(v) for k, v in cfg.budget.prices.items()},
         },
         # 熔断停机（V1-R4）：整体写回
@@ -4056,6 +4103,7 @@ def save_config(cfg: AppConfig) -> None:
                 **({"git_author_email": p.git_author_email}
                    if p.git_author_email is not None else {}),
                 **({"repo": p.repo} if p.repo else {}),
+                **({"task_sources": p.task_sources} if p.task_sources is not None else {}),
                 **({"tools": p.tools} if p.tools else {}),
                 **({"permission_mode": p.permission_mode} if p.permission_mode else {}),
                 **({"runner": p.runner} if p.runner != "builtin" else {}),

@@ -245,7 +245,10 @@ const heat = computed(() => {
           <div class="usub">{{ t('窗口内 done 运行 95 分位') }}</div></div>
         <div class="ucard"><div class="ulabel">{{ t('单位合格补丁成本') }}</div>
           <div class="uval">{{ money(metrics.totals.unit_cost_cny) }}</div>
-          <div class="usub">{{ t('总成本 ÷ done 运行数；未配单价按 0') }}</div></div>
+          <div class="usub">{{ t('总成本 ÷ done 运行数；未配单价按 0') }}</div>
+          <div v-if="metrics.totals.usage.cost_usd" class="usub">
+            {{ t('窗口总成本') }} ¥{{ metrics.totals.usage.cost_cny.toFixed(2) }} · {{ t('其中美元原价') }} ${{ metrics.totals.usage.cost_usd.toFixed(2) }}
+          </div></div>
         <div class="ucard"><div class="ulabel">{{ t('缓存命中率') }}</div>
           <div class="uval">{{ pct(metrics.totals.usage.cache_hit_rate) }}</div>
           <div class="usub">{{ t('cached / prompt tokens') }}</div></div>

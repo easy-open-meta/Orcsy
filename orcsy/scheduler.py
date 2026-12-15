@@ -22,6 +22,7 @@ from .agent import ProjectAgent, recover_interrupted_tasks
 from .audit import init_audit_log
 from .budget import configure as configure_budget
 from .budget import init_budget_store
+from .exchange_rate import start_background_refresh
 from .claims import claims_state_dir
 from .config import (
     AppConfig,
@@ -138,6 +139,13 @@ class Scheduler:
         self._issue_stop_event = threading.Event()
         self._issue_timers: dict[str, float] = {}
         self.issue_pull_status: dict[str, dict] = {}
+        # 第三方任务源定时拉取：与 Issues 共用同一后台循环/停止事件。
+        # _source_timers：(项目名, 来源 id) → 下次应拉取时刻；
+        # _source_fails：(项目名, 来源 id) → 连续失败次数（退避 1×→2×→4×…，上限 1 小时）；
+        # task_source_status：(项目名, 来源 id) → 最近一次同步结果（供看板展示）。
+        self._source_timers: dict[tuple[str, str], float] = {}
+        self._source_fails: dict[tuple[str, str], int] = {}
+        self.task_source_status: dict[tuple[str, str], dict] = {}
         self.is_running = False          # 当前是否有一轮扫描在执行
         self.last_cycle_stats: dict[str, int] = {}
         self.last_cycle_at: str = ""
@@ -272,6 +280,7 @@ class Scheduler:
             self._agents_stale = self._config_generation != generation
         # 项目改名/拉取间隔变化后，旧的下次拉取时刻不再可信，统一重算
         self._issue_timers.clear()
+        self._source_timers.clear()
         log.info("配置已热重载：%d 个启用项目", len(self.agents))
 
     def _sync_agents_if_stale(self) -> None:
@@ -534,20 +543,69 @@ class Scheduler:
         return t
 
     def _issues_loop(self) -> None:
-        """按各项目 repo.auto_pull_interval 定时拉取 open Issues 入任务队列。
+        """按各项目 repo.auto_pull_interval 定时拉取 open Issues 入任务队列，
+        同时按各任务源 pull.interval_seconds 定时同步第三方面板（同一循环、同一停止事件）。
 
-        分片等待 + 每次唤醒遍历到期项目（首次见到立即拉一次）；单项目失败只
+        分片等待 + 每次唤醒遍历到期项目（首次见到立即拉一次）；单项目/单来源失败只
         记状态不中断循环。reload_config 原子替换 agents 列表，这里每次醒来
         重读，间隔变更无需重启即生效。
         """
         log.info("Issue 自动拉取循环启动")
         while not self._issue_stop_event.is_set():
             self._pull_due_issues()
+            self._pull_due_task_sources()
             waited = 0.0
             while waited < 10 and not self._issue_stop_event.is_set():
                 self._issue_stop_event.wait(1.0)
                 waited += 1.0
         log.info("Issue 自动拉取循环已退出")
+
+    def _pull_due_task_sources(self) -> None:
+        """到期的任务源定时同步：连续失败按 1×→2×→4×… 退避（上限 1 小时），成功复位。
+
+        禁用的来源、未配置 interval 的来源（仅手动）跳过；凭据引用解析失败按
+        一次失败处理（不抛出，不拖垮循环）。
+        """
+        from .secret_store import SecretStoreError
+        from .task_sources import SourceError, resolve_credential, sync_task_source
+
+        now = time.monotonic()
+        for agent in list(self.agents):
+            name = agent.project.name
+            for src in (getattr(agent.project, "task_sources", None) or []):
+                interval = int((src.get("pull") or {}).get("interval_seconds") or 0)
+                if not src.get("enabled", True) or not interval:
+                    continue
+                key = (name, str(src.get("id") or ""))
+                due = self._source_timers.get(key, now)  # 首次见到：立即拉取
+                if now < due:
+                    continue
+                try:
+                    credential = resolve_credential(src)
+                    result = sync_task_source(name, src, agent.tasks_dir, credential=credential)
+                except Exception as e:  # noqa: BLE001 — 单来源失败不拖垮循环
+                    agent.log.warning("任务源 %s 自动同步失败：%s", key[1], e)
+                    fails = self._source_fails.get(key, 0) + 1
+                    self._source_fails[key] = fails
+                    self.task_source_status[key] = {
+                        "interval": interval, "last_error": str(e)[:300],
+                        "imported": 0, "skipped": 0, "failed": 0, "backoff": fails,
+                    }
+                    # 失败退避：间隔 × 2^(连续失败-1)，上限 1 小时
+                    wait = min(3600, interval * (2 ** min(fails - 1, 6)))
+                else:
+                    self._source_fails.pop(key, None)
+                    agent.log.info("任务源 %s 自动同步：导入 %d，跳过 %d，失败 %d（共 %d）",
+                                   key[1], result["imported"], result["skipped"],
+                                   result["failed"], result["total"])
+                    self.task_source_status[key] = {
+                        "interval": interval, "imported": result["imported"],
+                        "skipped": result["skipped"], "failed": result["failed"],
+                        "total": result["total"], "last_error": "",
+                        "last_run_at": result.get("last_run_at", ""),
+                    }
+                    wait = interval
+                self._source_timers[key] = time.monotonic() + wait
 
     def _pull_due_issues(self) -> None:
         now = time.monotonic()
@@ -625,9 +683,10 @@ class Scheduler:
             max(30, self.config.scheduler.interval_seconds), len(self.agents),
         )
         self.run_issues_forever_background()
-        self.run_backup_schedule_forever()
+        self.run_backup_schedule_forever_background()
         self.run_alerts_forever_background()
         self.run_watchdog_forever_background()
+        start_background_refresh(self.config)
         try:
             self._loop()
         except KeyboardInterrupt:

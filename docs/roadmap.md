@@ -1,7 +1,7 @@
 # Orcsy 未来开发路线图（Development Roadmap）
 
 > 状态：**规划与演进蓝图**
-> 初始制定版本：**v0.21.0**　|　当前版本：**v0.41.0**
+> 初始制定版本：**v0.21.0**　|　当前版本：**v0.42.0**
 > 核心演进主线：**从「单兵执行」到「多角色项目小队协同」，再到「具备自愈、长期团队记忆与智能演进的工业级无人研发组织」**。
 >
 > **当前优先级（2026-11-28 重估）**：V1 R1~R6、Phase 1/2 的角色扩展、冲突自愈与 DAG，
@@ -46,7 +46,7 @@
 > （P1）与 LSP 运行时下载（P2）不在本轮范围。
 > **2026-12-09 新增需求（2026-12-10 定 P2）**：新增
 > [`design-task-sources.md`](design-task-sources.md)：批量添加（M1 已于 2026-12-12 实现）+
-> 禅道（REST API v1）/ Azure DevOps 任务源，**排 P2**，目标 0.41.0+；M1 批量添加
+> 禅道（REST API v1）/ Azure DevOps 任务源，**排 P2**，目标 0.42.0+；M1 批量添加
 > 已交付，M2~M6 合计 14~18 人日，不阻塞 1.0，详见 §8.7。0.38.0 已交付的
 > 外部告警、分层循环护栏、任务看门狗与配置热重载补登记到 §8.2。
 > **1.0 门槛剩余 S4 生产金丝雀与 S5 发布工程**，
@@ -440,7 +440,7 @@ ECO-01/02 为 P1；CTX-03、VAL-02、ORC-02、OBS-02 为 P2。逐项分析见 §
 | P2 | QA 测试资产、外部知识引用、历史召回与运行异常转任务 | 分别依赖可运行测试门禁、出网控制/格式冻结、部署监控；完整 RAG 与资产沉淀排在 1.0 后，轻量引用注入可独立评估 |
 | P2 | 文本协议 think 区兜底解析、功能开关/一键版本回滚 | 先防排练性调用误执行；开关须兼容配置迁移，版本回滚须先验证包与配置可降级边界 |
 | P2 · 开发者体验 🚧 未实现 | LSP 运行时按需下载管理器 | Windows 原生模式优先检测系统 Node/Go/Rust/JDK/.NET；缺失时用户显式选择下载固定版本便携运行时，SHA256/签名校验、License 展示、离线导入/卸载/回滚；Docker 模式不下载 Windows 运行时 |
-| P2 · 任务源 🚧 M1 已实现 | 批量添加 + 禅道 / Azure DevOps 任务源接入 | **M1 已实现（2026-12-12）**：`POST /api/task/batch-create` + `POST /api/task/import-markdown` + 项目卡片「批量添加」对话框；逐行标题 + 优先级下拉、「+ 添加一行」、MD 文档导入（frontmatter title/首个 H1 识别标题、其余写入正文）、单行 ≤200 字、单次 ≤200 行、标题归一化去重（现有/批内/可选归档）、`dry_run` 预览、部分成功不回滚；兼容纯文本列表/行首 `[P1]` 导入；审计只记行数/文档数与开关。**剩余 M2–M6**：Task Source 抽象 + SecretStore/egress/调度改造 → 禅道 REST v1 → Azure DevOps → 前端来源管理 → 文档/回归，合计 14~18 人日（M7 插件化可选）。单向导入，不写回外部面板、不做附件/评论同步、不支持禅道 18.x 以下；外部内容按不可信输入处理，可选强制人工审批。§11 尚有 6 项待确认决策。见 [`design-task-sources.md`](design-task-sources.md) |
+| P2 · 任务源 ✅ M1–M6 已实现 | 批量添加 + 禅道 / Azure DevOps 任务源接入 | **M1 已实现（2026-12-12）**：`POST /api/task/batch-create` + `POST /api/task/import-markdown` + 项目卡片「批量添加」对话框；逐行标题 + 优先级下拉、「+ 添加一行」、MD 文档导入（frontmatter title/首个 H1 识别标题、其余写入正文）、单行 ≤200 字、单次 ≤200 行、标题归一化去重（现有/批内/可选归档）、`dry_run` 预览、部分成功不回滚；兼容纯文本列表/行首 `[P1]` 导入；审计只记行数/文档数与开关。**M2 内核已实现（2026-12-15）**：`orcsy/task_sources/`（Provider 协议 + 注册表 + 配置清洗 + 导入器 + 统一同步入口）、项目级 `task_sources` 配置节与字节级往返、凭据只存 SecretStore 引用（看板保存时入库，`/api/state` 零明文）、现有 repo 明文 token 启动自动迁入 SecretStore、出网白名单按来源 base_url 派生、任务源定时同步并入现有拉取循环（失败退避上限 1 小时）、`POST /api/project/task-sources/{test,scopes,sync}`；自检 `tests/test_task_sources.py` 9 组。**M4 Azure DevOps 适配器已实现（2026-12-15）**：`azure_devops.py`（PAT Basic 认证、项目列表 continuationToken 分页、WIQL 状态/类型白名单 + 引号加倍转义、workitemsbatch ≤200 分批、Priority 1~4→P1~P4 且标签 P0~P4 优先、关闭项过滤、api-version 7.1→6.0 自动回退、三种 base_url 形态）+ `html_md.py` 内置 HTML→Markdown（剥离 script/style、链接协议过滤、嵌套列表/表格/代码块）；`options.api_version`/`mapping.priority` 入内核清洗；契约测试 `tests/test_azure_devops.py` 8 组（离线 mock）+ 2026-12-16 真实实例验收通过（Azure DevOps 组织 eom-official / 项目 orcsy-test：测试连接/列项目/预览/导入/去重，标签优先级与验收标准映射正确）。**M5 前端来源管理已实现（2026-12-16）**：项目设置「任务来源（第三方面板）」区块（来源列表/类型/凭据留空保持/测试连接/列出项目选 scope/状态·类型·Area·Iteration·负责人过滤/拉取间隔与上限/API 版本/启用/需人工审批）、项目卡片「同步任务」下拉（拉取 Issues / 各来源 / 全部来源；看板与项目两视图同款）、同步预览弹窗（复选框/全选/导入选中/结果摘要与行级错误）、已存来源测试/选面板按 source.id 回查已存凭据不重输；三语 i18n 47 键 + 桌面/390px 移动端浏览器实测通过。**M6 已实现（2026-12-16）**：`docs/api.md` 补 task-sources 三端点与 `task_sources` 变更语义；双语用户指南新增 §10.36 第三方任务源（官网 guide/guide-en 同步拼接 + TOC 刷新）；`tests/config_samples/config-task-sources.yaml` 配置样本；安全复核（导入正文剥离保留 `<!-- orcsy:... -->` 系统节标记、`credential_ref` 仅系统生成拒手填、脱敏/注入/SSRF 复核记录入设计稿 §8）。**M3 禅道适配器已补做（2026-12-16）**：`orcsy/task_sources/zentao.py`（注册名 `zentao`、短键 `zt`）支持 REST API v1（18.x+），API Token 或 `账号:密码` 登录换 Token（内存缓存、401 自动重登，请求带 `Accept-Language` 兼容默认语言为空的实例）；`list_scopes` 按对象返回执行（task，parent=项目名）或产品（story/bug）；拉取任务/需求/Bug（需求逐条取详情映射 spec+verify→「验收标准」节，Bug steps HTML→MD），默认 task 只拉 wait/doing、story/bug 排除 closed，支持状态白名单与负责人（`@Me`）；单执行项目任务列表按 `execution` 校验回落 `/tasks?search=1`；离线契约测试 `tests/test_zentao.py` 7 组 + 临时 Docker 禅道 23.0 开源版真实实例验收通过（task 单执行/多执行、story、bug 全链路 + `tools/zentao_acceptance.py`）；M5 前端补禅道对象（task/story/bug）与执行/产品 scope 字段及三语 i18n。**M1–M6 已全部完成**。单向导入，不写回外部面板、不做附件/评论同步；外部内容按不可信输入处理，可选强制人工审批。见 [`design-task-sources.md`](design-task-sources.md) §11 |
 | P2 · 评测冷启动 ✅ 已实现 | 起步 eval 样例与多次运行指引（ECO-03） | **已实现**（2026-12-15）：`templates/eval.yaml` 起步清单（2 个填好示例 + 8 个占位槽，含 blind/heldout 语义、`tuning_used` 红线与「10 个黄金样例即可起步」口径注释）；新增 `GET /api/eval/template`，看板评测页「复制起步模板」按钮一键复制存为项目根 `eval.yaml`；评测页提示与双语用户指南补「同一清单至少完整执行 2 次再下结论，一过一败按失败处理」；随附模板进自检 `tests/test_evaluation.py`（防清单格式漂移）；官网 guide/guide-en 已同步。见 [`design-agent-loop-assessment.md`](design-agent-loop-assessment.md) §6 |
 | 流程 · 发布治理 ✅ 已生效（2026-12-15） | 模型升级提示词审计（流程项，零代码） | 已随本批写入 [`release-checklist.md`](release-checklist.md)「Before tagging」条件项：默认/推荐模型档或 harness preset 默认模型变更、或单次发布内角色提示词新增规则 ≥3 条时，发布前审计一次（为旧模型写的防错指令是否仍必要、规则冲突/Frankenprompt、输出协议与 `finish` 语义一致、`guide_max_chars` 阈值合理性），结论留档 CHANGELOG 或设计稿附录。见 [`design-agent-loop-assessment.md`](design-agent-loop-assessment.md) §5 |
 | P3 | Codex 及后续具名 adapter、远程 Harness/OS 强隔离 | Claude Code 证实契约后用 Codex 检验抽象；Gemini/OpenCode、强隔离和远程接入分别估算，不宣称任意 CLI 零配置 |
@@ -711,7 +711,7 @@ Windows 无 Docker 是否正式支持；LSP 下载源与签名策略；是否引
 ### 8.7 新增需求（2026-12-09，P2）：批量添加与第三方 DevOps 任务源
 
 > 设计稿：[`design-task-sources.md`](design-task-sources.md)（状态：**待评审**，
-> 尚未开始编码，目标 0.41.0+）。本节只登记范围、优先级与边界；未决项取值以设计
+> 尚未开始编码，目标 0.42.0+）。本节只登记范围、优先级与边界；未决项取值以设计
 > 文档 §11 的确认结果为准。
 
 **背景与目标**：现有任务来源只有手写任务文件与单个仓库 Issues 导入。新增两类：
@@ -725,13 +725,22 @@ Windows 无 Docker 是否正式支持；LSP 下载源与签名策略；是否引
 版本/子路径、是否回写状态、是否支持 CSV/Excel、凭据迁移、同步入口合并、插件化）；
 外部正文直接进入 Agent 提示词，须按不可信输入处理，安全复核通过后再实施。
 
+**2026-12-15 更新**：§11 六项已全部拍板（无禅道实例 → Azure DevOps 先行、禅道暂缓；
+单向；不做 CSV/Excel；SecretStore + repo token 迁移；入口合并；M7 不纳入），设计稿
+状态转为「M2–M6 设计定稿」，实施顺序 M2 → M4（ADO）→ M5 → M6，剩余约 10.5~12.5 人日。
+M1（批量添加）已于 2026-12-12 随 0.40.0 发布。
+
+**2026-12-16 更新**：M3 禅道适配器已用临时 Docker 禅道 23.0 开源版实例补做完成并验收
+（无需用户提供禅道实例）；M1–M6 全部落地（M1 随 0.40.0 发布；M2、M4、M5、M6、M3 代码
+尚在工作区未提交）。
+
 **里程碑与工作量**（单人顺序开发，M1 可与 M2~M4 并行）：
 
 | 阶段 | 内容 | 人日 |
 | --- | --- | --- |
 | M1 | 批量添加（API + 服务 + UI + 测试） | 2~3 |
 | M2 | Task Source 抽象、配置/SecretStore/egress/调度改造、导入内核 | 3~4 |
-| M3 | 禅道适配器 + 契约测试 | 2~3 |
+| M3 | 禅道适配器 + 契约测试 + 真实实例验收（2026-12-16 完成） | 2~3 |
 | M4 | Azure DevOps 适配器 + HTML→MD + 契约测试 | 2.5~3 |
 | M5 | 前端来源管理（绑定/测试/选面板/预览勾选/同步）+ 三语 i18n | 2.5~3 |
 | M6 | 文档、示例配置、回归与安全复核 | 2 |
@@ -748,7 +757,7 @@ Orcsy 角色的自动映射（仅可选手工映射表，二期）。
 不记正文与凭据）。
 
 **风险登记**：禅道版本差异与子路径（测试连接探测版本并明确提示 + 契约测试 +
-真实实例验收）；ADO 正文 HTML 转换保真度不足（保留原文链接 + 截断提示）；
+临时 Docker 禅道 23.0 真实实例验收；其余版本待用户实例回归）；ADO 正文 HTML 转换保真度不足（保留原文链接 + 截断提示）；
 轮询触发平台限流（间隔下限 60s、单次上限、429/Retry-After 退避）；删除导入任务
 后被重新导入（与 Issues 行为一致并写入文档，二期可加已导入索引）。
 

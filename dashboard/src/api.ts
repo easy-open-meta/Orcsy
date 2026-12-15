@@ -196,6 +196,55 @@ export interface TaskDepT {
   parent_id: string
 }
 
+/** 第三方任务源（/api/state 公开形态：不含凭据引用/明文，只带「已配置」标记） */
+export interface TaskSourceT {
+  id: string
+  type: string
+  label: string
+  enabled: boolean
+  base_url: string
+  scope?: Record<string, string | number | boolean | null>
+  filters?: Record<string, string | number | boolean | (string | number | boolean)[]>
+  mapping?: Record<string, any>
+  options?: Record<string, any>
+  pull?: { interval_seconds?: number; limit?: number }
+  credential_configured?: boolean
+  sync?: {
+    interval?: number
+    imported?: number
+    skipped?: number
+    failed?: number
+    total?: number
+    last_error?: string
+    last_run_at?: string
+  }
+}
+/** 任务源可选面板/项目（/api/project/task-sources/scopes） */
+export interface TaskSourceScopeT { id: string; name: string; parent?: string }
+/** 任务源同步预览项（/api/project/task-sources/sync?preview） */
+export interface TaskSourcePreviewItemT {
+  external_id: string
+  title: string
+  status: string
+  assigned_to: string
+  updated_at: string
+  exists: boolean
+}
+/** 任务源同步结果（预览或导入） */
+export interface TaskSourceSyncResultT {
+  ok: boolean
+  project: string
+  source_id: string
+  total: number
+  preview?: boolean
+  items?: TaskSourcePreviewItemT[]
+  imported?: number
+  skipped?: number
+  failed?: number
+  errors?: { external_id: string; reason: string }[]
+  last_run_at?: string
+}
+
 export interface ProjectT {
   name: string
   path: string
@@ -208,6 +257,7 @@ export interface ProjectT {
     completion_tokens?: number
     total_tokens?: number
     cost_cny?: number
+    cost_usd?: number
   }
   /** 熔断状态（V1-R4） */
   health?: {
@@ -328,6 +378,8 @@ export interface ProjectT {
   /** 定时拉取 Issues 状态（repo.auto_pull_interval 启用时非空） */
   issue_auto_pull?: { interval: number; imported?: number; skipped?: number
                       total?: number; last_error?: string } | null
+  /** 第三方任务源（公开形态；同步状态在 sync 字段里） */
+  task_sources?: TaskSourceT[]
   /** 程序自更新状态机 */
   update?: {
     phase: 'idle' | 'checking' | 'latest' | 'available' | 'downloading'
@@ -612,6 +664,7 @@ export interface MetricsT {
       cached_tokens: number
       cache_hit_rate: number
       cost_cny: number
+      cost_usd?: number
     }
   }
   daily: {
@@ -625,6 +678,7 @@ export interface MetricsT {
     cached_tokens: number
     cache_hit_rate: number
     cost_cny: number
+    cost_usd?: number
   }[]
   projects: Record<string, unknown>[]
   comparison?: {
@@ -752,6 +806,8 @@ export interface AlertDeliveryT {
 export interface AppStateT {
   version: string
   config_path: string
+  /** 已注册的任务源适配器类型（绑定来源时渲染类型下拉） */
+  task_source_types?: { type: string; key: string; label: string }[]
   /** 凭据后端：keyring=OS 凭据库；file=0600 headless 降级；env=只读注入 */
   secret_store?: {
     backend: string
@@ -879,13 +935,19 @@ export interface AppStateT {
   }
   /** 目录迁移进度：state=running 时前端锁定台账设置与回放按钮 */
   runlog_migration?: RunLogMigrationT
-  /** 预算硬闸：限额/单价 + 各项目今日用量 */
+  /** 预算硬闸：限额/单价 + 各项目今日用量。单价按行可标币种（缺省人民币；
+   *  usd 行按 usd_to_cny 折算成人民币计入上限）；cost_usd 为原生美元小计（仅对账展示） */
   budget_cfg?: {
     enabled: boolean
     max_tokens_per_task: number
     max_tokens_per_project_per_day: number
     max_cost_per_task_cny: number
-    prices: Record<string, { prompt?: number; completion?: number }>
+    usd_to_cny?: number
+    /** 汇率来源：auto 自动获取（中国货币网中间价，备用 jsDelivr）/ manual 手动 */
+    usd_to_cny_source?: 'auto' | 'manual'
+    /** 当前生效汇率（只读缓存，不触发网络请求） */
+    usd_to_cny_live?: { rate: number; source: string; label: string; stale: boolean; fetched_at?: number | null }
+    prices: Record<string, { prompt?: number; completion?: number; cache?: number; currency?: 'cny' | 'usd' }>
   }
   budget_today?: Record<string, {
     date?: string
@@ -893,6 +955,7 @@ export interface AppStateT {
     completion_tokens?: number
     total_tokens?: number
     cost_cny?: number
+    cost_usd?: number
   }>
   /** 熔断停机（V1-R4）：阈值配置；各项目状态在 ProjectT.health */
   resilience_cfg?: {
@@ -1607,6 +1670,20 @@ export const api = {
   issuesSync: (name: string) => post('/api/project/issues-sync', { name }) as Promise<{
     ok: boolean; message: string; imported: number; skipped: number
   }>,
+  /** 任务源：草稿配置测试连通性（credential 留空时后端对已保存来源回查已存凭据） */
+  taskSourceTest: (project: string, source: Record<string, unknown>, credential = '') =>
+    post('/api/project/task-sources/test', { project, source, credential }) as Promise<{
+      ok: boolean; message: string; [key: string]: unknown
+    }>,
+  /** 任务源：列出可选面板/项目（草稿配置 + 草稿凭据） */
+  taskSourceScopes: (project: string, source: Record<string, unknown>, credential = '') =>
+    post('/api/project/task-sources/scopes', { project, source, credential }) as Promise<{
+      ok: boolean; scopes: TaskSourceScopeT[]
+    }>,
+  /** 任务源：手动同步（preview 只预览不落盘；item_ids 勾选导入） */
+  taskSourceSync: (project: string, source_id: string,
+                   opts: { preview?: boolean; item_ids?: string[] } = {}) =>
+    post('/api/project/task-sources/sync', { project, source_id, ...opts }) as Promise<TaskSourceSyncResultT>,
   guide: (project: string) =>
     get(`/api/guide?project=${encodeURIComponent(project)}`) as Promise<{ file: string; content: string }>,
   guideSave: (project: string, content: string) => post('/api/guide', { project, content }),
@@ -1645,6 +1722,11 @@ export const api = {
       error?: string
     }>,
   config: (p: Record<string, unknown>) => post('/api/config', p),
+  /** 预算汇率「立即更新」：自动模式下强制重新获取，返回当前生效汇率 */
+  budgetRefreshExchangeRate: () => post('/api/budget/exchange-rate/refresh', {}) as Promise<{
+    ok: boolean; refreshed?: boolean; message?: string;
+    rate_info?: { rate: number; source: string; label: string; stale: boolean; fetched_at?: number | null }
+  }>,
   /** 外部告警通道测试：绕过规则/冷却同步发一条测试告警 */
   alertTest: (channel: 'email' | 'webhook') =>
     post('/api/alerts/test', { channel }) as Promise<{

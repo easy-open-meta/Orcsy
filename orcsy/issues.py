@@ -77,6 +77,11 @@ def normalize_repo(data: dict[str, Any], context: str = "repo") -> dict[str, Any
         raise IssueError(f"{context}：{e}") from e
     out: dict[str, Any] = {"url": url, "provider": info["provider"],
                            "token": str(data.get("token") or "").strip()}
+    # 已迁入 SecretStore 的 token 引用：启动迁移后 config.yaml 只留 token_ref，
+    # 明文在拉取时由 resolve_repo_token 运行时解析，不回写配置
+    token_ref = str(data.get("token_ref") or "").strip()
+    if token_ref:
+        out["token_ref"] = token_ref
     username = str(data.get("username") or "").strip()
     if username:
         out["username"] = username
@@ -160,6 +165,11 @@ def fetch_issues(repo: dict[str, Any]) -> list[dict[str, Any]]:
     认证优先级：token > 账号密码（HTTP Basic）> 匿名（公开仓库）。
     GitHub 自 2020 年起不支持密码认证，只收 token。
     """
+    from .secret_store import SecretStoreError, resolve_repo_token
+    try:
+        repo = resolve_repo_token(repo) or {}
+    except SecretStoreError as e:
+        raise IssueError(f"仓库 token 引用解析失败：{e}") from e
     info = detect_repo(str(repo.get("url") or ""),
                        str(repo.get("provider") or "") or None)
     provider = info["provider"]

@@ -1,0 +1,60 @@
+config_version: 3
+llm:
+  provider: openai
+  api_key: sk-test
+  base_url: https://api.example.com/v1
+  model: test-model
+projects:
+  - name: demo
+    path: /tmp/orcsy-demo
+    task_sources:
+      - id: ado-main
+        type: azure_devops
+        label: 研发看板
+        enabled: true
+        base_url: https://dev.azure.com/example-org
+        credential_ref: secret://orcsy/project/demo/task_source/ado-main-1234567890
+        scope:
+          project: 6f1b2c34-0000-4000-8000-000000000001
+        filters:
+          statuses: [Active, New]
+          types: [Bug, Task]
+          area_path: Demo\Area
+          iteration_path: Demo\Sprint 1
+          assigned_to: '@Me'
+        mapping:
+          require_human_approval: true
+          priority:
+            '1': P1
+            '2': P2
+            '3': P3
+            '4': P4
+        options:
+          api_version: '7.1'
+        pull:
+          interval_seconds: 600
+          limit: 100
+      - id: ado-readonly
+        type: azure_devops
+        base_url: https://example.visualstudio.com
+        scope:
+          project: Project Two
+      - id: zt-main
+        type: zentao
+        label: 部门禅道
+        enabled: false
+        base_url: https://zentao.example.com/zentao
+        credential_ref: secret://sample/task-source/zt-main
+        scope:
+          execution_id: '4'
+          object: task
+        filters:
+          statuses: [wait, doing]
+          assigned_to: admin
+        mapping:
+          priority:
+            '1': P0
+            '2': P1
+        pull:
+          interval_seconds: 0
+          limit: 100

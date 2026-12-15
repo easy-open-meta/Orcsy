@@ -17,13 +17,15 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .budget import price_cost
 from .task_model import parse_task_file
 
 METRICS_VERSION = "obs-2"
 DEFINITIONS = {
     "accepted_patch": "运行 outcome=done，且（commit 非空或 review_verdict 为 pass/skipped）；"
                       "满足任一条件即视为可验收补丁",
-    "unit_cost_cny": "窗口内总成本（按 budget.prices 的 prompt/completion/cache 单价估算）/ 可验收补丁数；未配单价的模型成本记 0",
+    "unit_cost_cny": "窗口内总成本（按 budget.prices 的 prompt/completion/cache 单价估算，"
+                     "美元单价按 budget.usd_to_cny 折算成人民币）/ 可验收补丁数；未配单价的模型成本记 0",
     "rework_rate": "窗口内 review_verdict=fail 的运行数 / 有审查结论的运行数",
     "cancel_rate": "窗口内 outcome=cancelled 的运行数 / 总运行数",
     "p95_seconds": "窗口内 done 运行的（finished_at - started_at）95 分位",
@@ -67,19 +69,15 @@ def _percentile(values: list[float], pct: float) -> float | None:
     return round(ordered[low] * (1 - frac) + ordered[high] * frac, 1)
 
 
-def _cost(entry: dict, prices: dict) -> float:
+def _costs(entry: dict, prices: dict, usd_to_cny: float = 7.2) -> tuple[float, float]:
+    """一条用量记录的成本 → (人民币计价, 原生美元)；美元单价按汇率折算。"""
     model = str(entry.get("model") or "")
     price = prices.get(model) or prices.get(model.lower()) or {}
     if not isinstance(price, dict):
-        return 0.0
-    prompt = int(entry.get("prompt_tokens") or 0)
-    cached = max(0, min(int(entry.get("cached_tokens") or 0), prompt))
-    prompt_price = float(price.get("prompt") or 0)
-    cache_price = float(price.get("cache", prompt_price) or 0)
-    return (((prompt - cached) / 1_000_000) * prompt_price
-            + (cached / 1_000_000) * cache_price
-            + (int(entry.get("completion_tokens") or 0) / 1_000_000)
-            * float(price.get("completion") or 0))
+        return 0.0, 0.0
+    return price_cost(price, int(entry.get("prompt_tokens") or 0),
+                      int(entry.get("completion_tokens") or 0),
+                      int(entry.get("cached_tokens") or 0), usd_to_cny=usd_to_cny)
 
 
 def _task_snapshot(tasks_dir: Path) -> dict:
@@ -166,25 +164,28 @@ def _run_metrics(runs: list[dict]) -> dict:
 
 
 def _usage_metrics(entries: list[dict], prices: dict, since_ts: float,
-                   until_ts: float) -> dict:
+                   until_ts: float, usd_to_cny: float = 7.2) -> dict:
     window = [e for e in entries
               if since_ts <= float(e.get("ts") or 0) < until_ts]
     prompt = sum(int(e.get("prompt_tokens") or 0) for e in window)
     completion = sum(int(e.get("completion_tokens") or 0) for e in window)
     cached = sum(int(e.get("cached_tokens") or 0) for e in window)
-    cost = sum(_cost(e, prices) for e in window)
+    pairs = [_costs(e, prices, usd_to_cny) for e in window]
     return {
         "records": len(window),
         "prompt_tokens": prompt,
         "completion_tokens": completion,
         "cached_tokens": cached,
         "cache_hit_rate": round(cached / prompt, 3) if prompt else 0.0,
-        "cost_cny": round(cost, 4),
+        "cost_cny": round(sum(p[0] for p in pairs), 4),
+        # 原生美元小计（仅对账展示；人民币计价里已含其折算值）
+        "cost_usd": round(sum(p[1] for p in pairs), 4),
     }
 
 
 def _daily_series(all_runs: list[dict], entries: list[dict], prices: dict,
-                  since_ts: float, until_ts: float) -> list[dict]:
+                  since_ts: float, until_ts: float,
+                  usd_to_cny: float = 7.2) -> list[dict]:
     """按本地日期聚合窗口内的运行/用量，供看板趋势图（字段只增不改）。"""
     buckets: dict[str, dict] = {}
 
@@ -194,7 +195,7 @@ def _daily_series(all_runs: list[dict], entries: list[dict], prices: dict,
                 "date": date_key, "done": 0, "cancelled": 0,
                 "reviewed": 0, "review_fail": 0,
                 "prompt_tokens": 0, "completion_tokens": 0,
-                "cached_tokens": 0, "cost_cny": 0.0,
+                "cached_tokens": 0, "cost_cny": 0.0, "cost_usd": 0.0,
             }
         return buckets[date_key]
 
@@ -232,7 +233,9 @@ def _daily_series(all_runs: list[dict], entries: list[dict], prices: dict,
         bucket["prompt_tokens"] += int(entry.get("prompt_tokens") or 0)
         bucket["completion_tokens"] += int(entry.get("completion_tokens") or 0)
         bucket["cached_tokens"] += int(entry.get("cached_tokens") or 0)
-        bucket["cost_cny"] += _cost(entry, prices)
+        cost, cost_usd = _costs(entry, prices, usd_to_cny)
+        bucket["cost_cny"] += cost
+        bucket["cost_usd"] += cost_usd
 
     out: list[dict] = []
     for key in sorted(buckets):
@@ -241,6 +244,7 @@ def _daily_series(all_runs: list[dict], entries: list[dict], prices: dict,
         bucket["cache_hit_rate"] = round(
             bucket["cached_tokens"] / prompt, 3) if prompt else 0.0
         bucket["cost_cny"] = round(bucket["cost_cny"], 4)
+        bucket["cost_usd"] = round(bucket["cost_usd"], 4)
         out.append(bucket)
     return out
 
@@ -308,6 +312,7 @@ def _accepted_runs(runs: list[dict]) -> list[dict]:
 
 def compute_metrics(projects: list[tuple[str, Path]], *, days: int = 14,
                     prices: dict | None = None,
+                    usd_to_cny: float = 7.2,
                     usage_entries: list[dict] | None = None,
                     runs_by_project: dict[str, list[dict]] | None = None,
                     previous: bool = False) -> dict:
@@ -332,7 +337,7 @@ def compute_metrics(projects: list[tuple[str, Path]], *, days: int = 14,
         runs = _window_runs(runs_map.get(name) or [], since_ts, until_ts)
         all_runs.extend(runs)
         project_entries = [e for e in entries if str(e.get("project") or "") == name]
-        usage = _usage_metrics(project_entries, prices, since_ts, until_ts)
+        usage = _usage_metrics(project_entries, prices, since_ts, until_ts, usd_to_cny)
         run_m = _run_metrics(runs)
         snapshot = _task_snapshot(tasks_dir)
         accepted = _accepted_runs(runs)
@@ -360,7 +365,7 @@ def compute_metrics(projects: list[tuple[str, Path]], *, days: int = 14,
             "usage": usage,
         })
 
-    total_usage = _usage_metrics(entries, prices, since_ts, until_ts)
+    total_usage = _usage_metrics(entries, prices, since_ts, until_ts, usd_to_cny)
     run_total = _run_metrics(all_runs)
     total_done = run_total["done"]
     total = {
@@ -385,7 +390,7 @@ def compute_metrics(projects: list[tuple[str, Path]], *, days: int = 14,
         },
         "definitions": DEFINITIONS,
         "totals": total,
-        "daily": _daily_series(all_runs, entries, prices, since_ts, until_ts),
+        "daily": _daily_series(all_runs, entries, prices, since_ts, until_ts, usd_to_cny),
         "projects": per_project,
     }
 
