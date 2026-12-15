@@ -2,12 +2,12 @@
 // 项目页：只显示全部受管项目；页码分页懒加载（每页渲染少数卡片，翻页才渲染）。
 // 卡片交互（启停/任务列表/拖拽/批量操作/归档查看）与看板页同款，此处不重复
 // 看板顶部的调度状态条与运行日志。
-import { NButton, NCard, NCheckbox, NEmpty, NInput, NModal, NPagination, NSelect, NSwitch, NTag } from 'naive-ui'
+import { NButton, NCard, NCheckbox, NDropdown, NEmpty, NInput, NModal, NPagination, NSelect, NSwitch, NTag } from 'naive-ui'
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { api, type ProjectT, type ReplanHistoryT, type TaskT } from '../api'
 import DagView from '../components/DagView.vue'
 import ProjectChat from '../components/ProjectChat.vue'
-import { openCommitDlg, openGroupChat, openGuide, openProjectEdit, openTaskBatch, openTaskNew, openTaskView, refresh, store, ui } from '../store'
+import { openCommitDlg, openGroupChat, openGuide, openProjectEdit, openTaskBatch, openTaskNew, openTaskSourceSync, openTaskView, refresh, store, ui } from '../store'
 import { PRI_COLOR, ST_NAME, ST_TYPE } from '../theme'
 import { tNow as it, tFmt } from '../lang'
 
@@ -306,6 +306,62 @@ async function syncIssues(p: { name: string }): Promise<void> {
   void import('../store').then(m => m.refresh(true))
 }
 
+// ---- 同步任务下拉：拉取 Issues / 各第三方任务源（预览勾选）/ 全部来源 ----
+function syncTaskOptions(p: ProjectT): any[] {
+  const opts: any[] = [{ label: it('拉取 Issues'), key: 'issues' }]
+  const sources = p.task_sources ?? []
+  if (sources.length) {
+    opts.push({ type: 'divider', key: 'div-src' })
+    for (const s of sources) {
+      const disabled = s.enabled === false
+      opts.push({
+        label: `${s.label || s.id}${disabled ? '（' + it('已禁用') + '）' : ''}`,
+        key: `src:${s.id}`, disabled,
+      })
+    }
+    opts.push({ type: 'divider', key: 'div-all' })
+    opts.push({ label: it('全部来源'), key: 'all' })
+  }
+  return opts
+}
+
+function onSyncSelect(p: ProjectT, key: string): void {
+  if (key === 'issues') { void syncIssues(p); return }
+  if (key === 'all') { void syncAllTaskSources(p); return }
+  if (key.startsWith('src:')) {
+    const sid = key.slice(4)
+    const src = (p.task_sources ?? []).find(s => s.id === sid)
+    openTaskSourceSync(p.name, sid, src?.label || sid)
+  }
+}
+
+async function syncAllTaskSources(p: ProjectT): Promise<void> {
+  const sources = (p.task_sources ?? []).filter(s => s.enabled !== false)
+  if (!sources.length) { window.$message?.(it('没有启用的任务来源'), 'warning'); return }
+  syncing.value = p.name
+  let imported = 0, skipped = 0, failed = 0
+  const errors: string[] = []
+  for (const s of sources) {
+    try {
+      const r = await api.taskSourceSync(p.name, s.id)
+      imported += r.imported ?? 0
+      skipped += r.skipped ?? 0
+      failed += r.failed ?? 0
+      for (const e of (r.errors ?? [])) errors.push(`#${e.external_id} ${e.reason}`)
+    } catch (e: any) {
+      failed += 1
+      errors.push(`${s.label || s.id}：${e.message}`)
+    }
+  }
+  window.$message?.(
+    tFmt('全部来源同步完成：导入 {p0}，跳过 {p1}，失败 {p2}',
+      { p0: imported, p1: skipped, p2: failed }),
+    failed ? 'warning' : 'success')
+  if (errors.length) window.$message?.(errors.slice(0, 3).join('；'), 'error')
+  syncing.value = ''
+  void import('../store').then(m => m.refresh(true))
+}
+
 const gitRefreshing = shallowRef('')
 async function refreshGit(p: { name: string }): Promise<void> {
   gitRefreshing.value = p.name
@@ -525,7 +581,10 @@ async function quickAdd(p: ProjectT): Promise<void> {
             <NButton size="tiny" @click="openTaskNew(p.name)">{{ it('新建任务') }}</NButton>
             <NButton size="tiny" @click="openTaskBatch(p.name)">{{ it('批量添加') }}</NButton>
             <NButton size="tiny" @click="openGuide(p.name)">AGENT.md</NButton>
-            <NButton size="tiny" :loading="syncing === p.name" @click="syncIssues(p)">{{ it('拉取 Issues') }}</NButton>
+            <NDropdown trigger="click" :options="syncTaskOptions(p)" :disabled="syncing === p.name"
+                       @select="(key: string) => onSyncSelect(p, key)">
+              <NButton size="tiny" :loading="syncing === p.name">{{ it('同步任务') }}</NButton>
+            </NDropdown>
             <NButton size="tiny" @click="openProjectEdit(p.name)">{{ it('设置') }}</NButton>
             <NButton size="tiny" quaternary type="error" class="del-btn" @click="delProject(p)">{{ it('移除') }}</NButton>
           </div>

@@ -1,7 +1,7 @@
 # 批量添加与第三方 DevOps 任务面板接入设计
 
-> 状态：**M1 已实现（2026-12-12）；M2–M6 设计待评审**｜2026-12-09
-> 目标版本：0.41.0+
+> 状态：**M1/M2/M3/M4/M5/M6 均已实现（2026-12-12 ~ 2026-12-16）：M2 内核、M3 禅道适配器（REST API v1；离线契约测试 + 临时 Docker 禅道 23.0 开源版真实实例验收通过：task/story/bug）、M4 Azure DevOps 适配器 + HTML→MD（离线契约测试 + 真实实例验收通过：eom-official/orcsy-test）、M5 前端来源管理（三语 + 移动端验收通过；2026-12-16 补禅道对象/scope 字段）、M6 文档/配置样本/全量回归/安全复核**｜2026-12-09
+> 目标版本：0.42.0+
 > 关联：[`task_batch.py`](../orcsy/task_batch.py)、[`issues.py`](../orcsy/issues.py)（现有仓库 Issues 导入）、
 > [`scheduler.py`](../orcsy/scheduler.py)、[`task_service.py`](../orcsy/task_service.py)、
 > [`secret_store.py`](../orcsy/secret_store.py)、[`egress.py`](../orcsy/egress.py)、
@@ -21,7 +21,8 @@
 - **批量添加**：对话框逐行填写标题、选择优先级，一次创建多个任务（兼容纯文本/API 列表导入）；
 - **外部任务源（Task Source）**：项目可绑定多个第三方面板，按需/定时拉取指定
   面板/列表中的未完成事项，生成标准 `tasks/*.md` 任务文件；
-- 首批适配器：**禅道（REST API v1）**、**Azure DevOps（Cloud / Server）**。
+- 首批适配器：**Azure DevOps（Cloud / Server）** 与 **禅道（REST API v1，18.x+）** 均已实现
+  （Azure DevOps 2026-12-16 用真实组织验收；禅道 2026-12-16 用临时 Docker 禅道 23.0 开源版验收，见 §5.1）。
 
 > **范围调整（2026-12-09）**：Trello 移出首批。原因：Trello 是纯云产品、无自托管 /
 > Data Center 版本；一键浏览器授权依赖 `return_url`（存在预登记/可达性限制，需真机
@@ -154,6 +155,8 @@ projects:
 
 - 凭据写入 `SecretStore`，config 只留 `credential_ref`；`/api/state` 只下发
   `configured: true` / 掩码，不回显任何明文。
+- **（2026-12-15 拍板）repo token 明文顺带迁移**：现有 `repo` 配置里的明文 token
+  一并迁为 SecretStore 引用（并入 M2）；旧配置明文兼容读取、启动告警提示迁移。
 - 出网白名单按每个来源的 `base_url` 派生，与 `repo` 同规则自动放行。
 - 保存后沿用现有热重载约定：下一个任务边界/调度周期生效。
 - `task_sources` 为可选字段，缺省空列表；在 `save_config`、`config.example.yaml`、
@@ -164,21 +167,63 @@ projects:
 > 下列接口按各平台官方 REST 文档设计；落地时以「测试连接」的版本探测与契约测试为准，
 > 版本差异收敛在适配器内部。
 
-### 5.1 禅道（首批仅 REST API v1，18.x+）
+### 5.1 禅道（REST API v1，18.x+）
 
-- 认证：优先填 token；否则 `POST /api.php/v1/tokens`（account/password）换 token，
-  内存缓存不落盘，请求头 `Token`。
-- 面板：`/api.php/v1/projects` → `/api.php/v1/projects/{id}/executions`；
-  实体支持 `task` / `story`（需求）/ `bug`，默认 `task`。
-- 拉取：按 execution/project 查询 `wait/doing` 状态；`story` 的 `spec` 与 `verify`
-  分别作为正文与验收标准。
-- 版本兜底：`/api.php/v1/*` 404/401 时提示「版本过低或未开启 REST API（需 18.x+）」，
-  不兼容旧版接口。
-- 风险：自托管子路径、自签证书、开源版/企业版 API 差异，验收需用真实实例。
+> 状态：**已实现（2026-12-16）**，`orcsy/task_sources/zentao.py`（注册名 `zentao`，短键 `zt`）。
+> 离线契约测试 `tests/test_zentao.py`（7 组：凭据与登录缓存 / 错误与版本提示 / 列执行与产品 /
+> 任务拉取映射与单执行回落 / 需求 Bug 与产品推导 / 同步去重 / 凭据解析边界）。
+> 真实实例端到端验收已通过（2026-12-16，在远程服务器起的临时 Docker `easysoft/zentao:23.0`
+> 开源版：建项目/执行/任务/需求/Bug → `tools/zentao_acceptance.py` 分别跑 task 单执行项目、
+> task 多执行 Sprint、story、bug 全链路：测试连接 → 列可选 → 预览 → 导入 → 重复跳过；
+> 需求 verify 映射为「验收标准」章节；新装实例 `default->lang=''` 经请求头 `Accept-Language` 兼容）。
+
+- 认证：优先填 Token（`at_` 开头直接放 `Token` 请求头；可用 `token:` 前缀强制当 Token）；
+  否则凭据填 `账号:密码`，适配器调 `POST /api.php/v1/tokens`（account/password）换 Token，
+  内存缓存 30 分钟、不落盘，401 时自动重登一次并重试；登录失败 400 给可操作提示。
+  所有请求带 `Accept-Language` 头，规避新装实例默认语言为空时 API 加载语言包失败。
+- 面板与 scope：
+  - `task`（默认）：`scope: {execution_id: "4", object: task}`（`project_id` 可选）；
+    `list_scopes` 返回所有可见项目的执行（`parent` 为项目名，id 为 execution id）。
+    只填 `project_id` 时，若项目唯一执行则自动解析，多个执行则报错要求选择执行。
+    单执行项目（`multiple=0`）的 `GET /executions/{id}/tasks` 在禅道 23.0 会返回其它执行
+    的任务，适配器校验返回项的 `execution` 字段，不匹配时回落 `GET /tasks?search=1`
+    并按 `execution` 过滤（真实实例已验证）。
+  - `story` / `bug`：按产品拉取，`scope: {product_id: "1", object: story|bug}`；
+    `list_scopes` 返回产品列表。未填 `product_id` 时可由 `execution_id` 的执行详情
+    `products` 或 `project_id` 关联产品（`GET /products?project=`）推导唯一产品，
+    多产品时报错要求指定 `product_id`。
+- 拉取：`GET /api.php/v1/executions/{id}/tasks`、`GET /api.php/v1/products/{id}/stories`
+  / `/bugs`，统一 `status=all` 分页（每页 100，最多 20 页、单次 200 条），客户端按状态
+  白名单过滤：默认 task 只拉 `wait/doing`，story/bug 默认排除 `closed`；
+  `filters.statuses` 可显式覆盖（大小写不敏感）；`filters.assigned_to` 支持账号/姓名
+  与 `@Me`（按 `GET /api.php/v1/user` 解析当前账号）。
+- 字段映射：标题取 `name`（任务）/`title`（需求、Bug，HTML 实体解码）；正文走内置
+  HTML→MD（任务 `desc`、需求 `spec` + `verify` → 正文 + `## 验收标准` 节、Bug `steps`）；
+  优先级 `pri` 1~4 → P1~P4（`mapping.priority` 可覆盖，缺省/非法回落 P2）；需求列表
+  不含 spec/verify，逐条取 `GET /stories/{id}` 详情；`source_url` 分别为
+  `{base}/index.php?m=task&f=view&taskID={id}`、`...m=story...storyID=`、`...m=bug...bugID=`；
+  外部状态进 `external_status` 与来源行，负责人只进横幅（不映射角色）。
+- 兼容与错误提示：仅 REST API v1（18.x+），不兼容旧版 `?m=task&f=json`；`base_url` 可带
+  子路径，末尾 `/index.php` / `/api.php` 自动剥离；404 / 非 JSON 提示检查 `base_url` 与
+  版本（≥18.x）；400 透传服务端 JSON `error` 短文本（`http_json` 统一增加 `error/message`
+  提取，不泄露其它响应体）。
+- API 细节备注：`projects` / `products` / `tasks` / `stories` / `bugs` 列表支持
+  `limit/page/total` 分页；`/projects/{id}/executions` 的 `total` 可能为 null，按返回
+  长度停止分页；单执行项目会列出与项目同名的伪执行，`list_scopes` 原样展示、拉取时按
+  上述回落逻辑修正。
+- 风险：自托管子路径、自签证书、开源版/企业版 API 差异；旧版接口明确不支持；已用
+  23.0 开源版验证，其它版本仍需用户实例回归。
 
 ### 5.2 Azure DevOps（Cloud + Server）
 
-- 认证：PAT（Basic `":" + PAT`），仅需 `Work Items: Read`。
+> 状态：**已实现（2026-12-15）**，`orcsy/task_sources/azure_devops.py`（注册名 `azure_devops`，短键 `ado`）。
+> 离线契约测试 `tests/test_azure_devops.py`（8 组：base_url 形态/测试连接/分页/映射/过滤转义/版本回退/同步去重/HTML→MD）。
+> 真实实例端到端验收已通过（2026-12-16，Azure DevOps Services 组织 eom-official / 项目 orcsy-test，
+> Scrum 流程含 Bug 类型：测试连接 → 列项目 → 预览 → 导入 3 条 → 重复跳过；标签 P0/P1 优先级、
+> 验收标准与粗体 HTML 映射均正确）。
+
+- 认证：PAT（Basic `":" + PAT`），需勾选 `Work Items: Read`；列项目另需 `Project and Team: Read`。
+  （设计初期只写了 Work Items: Read；实现时确认列项目 `/_apis/projects` 还需 Project and Team: Read。）
 - 面板：`GET /_apis/projects` 选项目；可按 Area Path / Iteration Path / Work Item Type 过滤。
 - 拉取：WIQL `POST /{org}/{project}/_apis/wit/wiql` 取 ID（状态/类型白名单，`TOP 200`），
   再 `POST /_apis/wit/workitemsbatch` 批量取 `System.Title/Description/State/Tags/
@@ -190,8 +235,11 @@ projects:
 
 ### 5.3 HTML → Markdown
 
-推荐引入 `markdownify`（纯 Python，加入 `pyproject.toml` 与 PyInstaller 收集），
-并提供内置极简转换兜底；剥离 `script/style` 等不安全标签，保留链接文本。
+> 实现（2026-12-15）：**改用标准库 `html.parser` 的内置转换器**（`orcsy/task_sources/html_md.py`），
+> 未引入 markdownify——避免新增三个依赖（含 beautifulsoup4）与服务器 Docker 构建联网拉包的风险。
+> 覆盖 ADO 富文本常见标签：段落/换行/标题/粗斜体/删除线/行内代码/代码块/链接/嵌套列表/
+> 引用/分隔线/简单表格/图片；`script`/`style` 等不安全标签连同内容整体剥离；只放行
+> http(s)/mailto 链接；解析异常退化为「剥标签 + 解实体」。后续若 HTML 保真度反馈不足再按需引入 markdownify。
 
 ## 6. 批量添加（M1）
 
@@ -302,6 +350,22 @@ projects:
   给外部内容加一道人工确认；默认关闭，由用户在绑定来源时勾选。
 - 同步/绑定操作写审计（来源 ID、导入/跳过数量，不记正文与凭据）。
 
+**安全复核（2026-12-16，M6）**：
+
+- 凭据面：`/api/state` 的 `task_sources[]` 经 `_task_sources_public` 剥离 `credential_ref`
+  （只出 `credential_configured`）；`POST /api/project` 只接受明文 `credential`（保存时写入
+  SecretStore）或留空沿用已存引用，**手填/指向别处秘密的 `credential_ref` 被拒绝**（防借引用
+  外带）；错误/日志/审计均只见脱敏 URL 与数量，PAT 仅出现在 HTTP Basic 头。
+- 注入面：WIQL 值统一单引号加倍转义并剥控制字符、结构固定；项目名进路径前 `quote(safe="")`；
+  任务源 ID 正则白名单进文件名，`_slug` 清洗防路径穿越；`base_url` 拒绝 userinfo。
+- 禅道补充（2026-12-16）：Token 只进 `Token` 请求头且仅内存缓存（不落盘），账号:密码只用于换 Token；请求头固定带 `Accept-Language`（不含凭据）；scope id 进 URL 路径前 `quote(safe="")`；错误只出现脱敏 URL 与服务端短文本；`desc` / `spec` / `verify` / `steps` 走 `html_md`（剥离 script/style 等）；单执行回落只在同权限任务列表中按 `execution` 字段过滤。
+- 外部内容：`html_md` 剥离 `script`/`style`/`iframe` 等（连同内容），链接仅放行
+  http(s)/mailto；**导入正文剥离保留的 `<!-- orcsy:... -->` 系统节标记**（与 M1 同款，
+  防伪造审查/进度节）；正文截断 20k、标题 200；可选 `requires_human_approval`。
+- 前端：外部标题/状态以文本插值渲染（无 v-html），XSS 面为零。
+- SSRF：出网统一走 egress 白名单，来源 `base_url` 主机按「配置即允许」派生（与 repo 同规则，
+  配置由管理员维护）。
+
 测试：
 
 - 单测：各平台响应夹具→统一模型、优先级/标签映射、HTML→MD、分页/限流、错误脱敏、
@@ -317,16 +381,16 @@ projects:
 | 阶段 | 内容 | 人日 |
 |---|---|---|
 | M1 ✅ 已实现（2026-12-12） | 批量添加 + Markdown 文档导入（API + 服务 + UI + 测试） | 2~3 |
-| M2 | Task Source 抽象、配置/SecretStore/egress/调度改造、导入内核 | 3~4 |
-| M3 | 禅道适配器 + 契约测试 | 2~3 |
-| M4 | Azure DevOps 适配器 + HTML→MD + 契约测试 | 2.5~3 |
-| M5 | 前端来源管理（绑定/测试/选面板/预览勾选/同步）+ 三语 i18n | 2.5~3 |
-| M6 | 文档、示例配置、回归与安全复核 | 2 |
-| M7 | **可选**：插件化任务源（SDK/manifest/加载/子进程协议/示例/文档） | 8~12 |
-| **合计** | 单人顺序开发；M3~M4 可在 M2 后并行；M7 视第三方需求再排期 | **14~18 人日（不含 M7）** |
+| M2 ✅ 已实现（2026-12-15） | Task Source 抽象（`orcsy/task_sources/{base,importer}.py` + 注册表/清洗/同步入口）、配置节与字节级往返、SecretStore 凭据引用 + repo token 明文迁移、egress 派生、调度循环泛化、`/api/project/task-sources/{test,scopes,sync}`；内置适配器与内核解耦（后由 M3/M4 注册） | 3.5~4.5 |
+| M3 ✅ 已实现（2026-12-16） | 禅道适配器 + 契约测试 + 真实实例验收（临时 Docker 禅道 23.0 开源版）；`zentao.py`、`tests/test_zentao.py`、`tools/zentao_acceptance.py` | 2~3 |
+| M4 ✅ 已实现（2026-12-15） | Azure DevOps 适配器 + HTML→MD + 契约测试（先行）；`azure_devops.py`、`html_md.py` | 2.5~3 |
+| M5 ✅ 已实现（2026-12-16） | 前端来源管理（绑定/测试/选面板/预览勾选/同步）+ 三语 i18n；项目设置「任务来源」区块（类型/凭据/测试连接/列出项目/过滤/拉取/启停/人工审批）、项目卡片「同步任务」下拉（拉取 Issues / 各来源 / 全部来源）、同步预览弹窗（复选框/全选/导入选中/结果摘要）、`/api/state` 暴露 `task_source_types`；已存来源测试/选面板按 source.id 回查已存凭据（无需重输 PAT） | 2.5~3 |
+| M6 ✅ 已实现（2026-12-16） | 文档（`docs/api.md` 三端点、双语用户指南 §10.36 与官网同步、`config_samples/config-task-sources.yaml`）、全量回归、安全复核（见 §8） | 2 |
+| M7 | **不纳入（2026-12-15 拍板）**：插件化任务源——先用真实适配器验证抽象；将来若做，默认子进程协议 | — |
+| **合计** | 单人顺序开发：M2 → M4 → M5 → M6 | **10.5~12.5 人日（禅道另计）** |
 
-> 实施顺序：按「禅道 / Azure DevOps 优先」推进 **M2 → M3（禅道）→ M4（ADO）→ M5 → M6**。
-> M1（批量添加）无外部依赖，可与 M2~M4 并行，或在两个适配器落地后补做，不阻塞主线。
+> 实施顺序（2026-12-15 拍板）：**M2 → M4（Azure DevOps 先行）→ M5 → M6**；
+> M3（禅道）最初因无真实实例暂缓，2026-12-16 用临时 Docker 禅道 23.0 开源版实例补做完成并验收。
 
 ## 10. 验收标准（Definition of Done）
 
@@ -342,32 +406,38 @@ projects:
   - `task_sources` 配置往返、SecretStore 引用、`/api/state` 零明文；
   - egress 自动加白；调度循环兼容旧 `repo.auto_pull_interval`；
   - 现有 Issues 同步、项目保存与配置字节级往返回归全绿。
-- **M3~M4 适配器**
+- **M3~M4 适配器** ✅ 已实现（2026-12-16）
   - 每个适配器有离线契约测试（认证失败/空列表/分页/关闭项过滤/去重）；
   - 「测试连接」对版本/权限问题给出可操作提示；
-  - 至少用一台真实实例完成一次端到端导入验收（禅道版本、ADO PAT/项目）。
-- **M5 前端**
+  - 至少用一台真实实例完成一次端到端导入验收：Azure DevOps PAT/项目已用
+    eom-official/orcsy-test 验收通过；禅道已用临时 Docker `easysoft/zentao:23.0` 开源版实例
+    完成 task（单执行/多执行）/story/bug 全链路验收（`tools/zentao_acceptance.py`）。
+- **M5 前端** ✅ 已实现（2026-12-16，本地临时服务 + 真实 ADO 测试组织浏览器实测通过）
   - 绑定→测试→选面板→预览→勾选导入→结果摘要全流程可用；
   - 同步进行中/失败状态可见，单来源失败不影响其他来源；
-  - 三语 i18n 与移动端布局通过验收。
-- **M6 收口**
-  - `docs/api.md`、双语用户指南、`config.example.yaml`、`tests/config_samples` 同步；
-  - 全量测试套件通过；安全复核（凭据/日志/URL 脱敏、SSRF、注入面）完成。
+  - 三语 i18n 与移动端布局（390px 单列堆叠、无横向溢出）通过验收。
+- **M6 收口** ✅ 已实现（2026-12-16）
+  - `docs/api.md`、双语用户指南（§10.36 + 官网指南页同步）、`config.example.yaml`、`tests/config_samples`（新增 `config-task-sources.yaml`）同步；
+  - 全量测试套件通过；安全复核（凭据/日志/URL 脱敏、SSRF、注入面）完成并记录在 §8（含两处加固）。
 
-## 11. 待确认决策
+## 11. 待确认决策（已全部拍板，2026-12-15）
 
-1. 禅道实际版本/部署：是否 18.x+ 且开启 REST API？自托管地址是否带子路径？
-2. 是否需要把 Orcsy 任务状态/评论回写外部面板？（回写显著增加冲突处理成本）
-3. 批量添加除「每行标题 + Markdown 列表」外，是否需要 CSV/Excel（含描述列）？
-4. 新来源凭据使用系统凭据库是否可接受？现有 `repo` token 明文存储问题是否顺带迁移？
-5. 项目卡片「拉取 Issues」是否合并为「同步任务」下拉？
-6. 插件化是否纳入下一阶段（M7）？若纳入，第三方插件默认走子进程协议还是允许纯 Python 进程内加载？
+1. **禅道：无实例** → 适配顺序翻转，Azure DevOps 先行（原 M4 提前为首个适配器）；
+   禅道适配器（原 M3）暂缓，待有真实实例再落地，§5.1 设计保留
+   （2026-12-16 已用临时 Docker 禅道 23.0 开源版实例完成 M3 落地与验收）；
+2. **回写：不做**——保持单向导入（与 Issues 语义一致）；回写需求真实出现时二期再评估；
+3. **CSV/Excel：不做**——M1 的逐行标题 + MD 文档导入已覆盖含描述场景；
+4. **凭据：双做**——新来源凭据全走 SecretStore；现有 `repo` token 明文顺带迁移
+   （并入 M2，旧明文兼容读取并告警）；
+5. **入口：合并**——项目卡片「拉取 Issues」并入「同步任务」下拉（旧端点与行为保留）；
+6. **插件化（M7）：不纳入**——先用真实适配器验证 Task Source 抽象；将来若做，
+   第三方插件默认走子进程协议（进程内加载纯 Python 插件 = 任意代码执行面，不做）。
 
 ## 12. 风险登记
 
 | 风险 | 概率/影响 | 缓解 |
 |---|---|---|
-| 禅道版本差异（REST v1 不存在、子路径、企业版字段不同） | 高 / 高 | 「测试连接」探测版本并给明确提示；适配器契约测试 + 用户真实实例验收；旧版接口明确不支持 |
+| 禅道版本差异（REST v1 不存在、子路径、企业版字段不同） | 高 / 高 | 「测试连接」探测版本并给明确提示；适配器契约测试 + 临时 Docker 禅道 23.0 真实实例验收；旧版接口明确不支持；其它版本待用户实例回归 |
 | ADO 正文/验收标准为 HTML，转换保真度不足 | 中 / 中 | `markdownify` + 兜底转换；保留原文链接；正文截断提示 |
 | 外部内容提示注入（任务正文直接进 Agent） | 中 / 高 | 来源横幅标注；可选 `requires_human_approval`；不执行正文指令（仍以项目规则为准） |
 | 轮询触发平台限流 | 中 / 低 | 间隔下限 60s、单次条数上限、429/Retry-After 退避 |

@@ -54,6 +54,9 @@
 | `/api/project` | POST | 新建/编辑项目（含小组、专属模型/审查覆盖、合入前 CI 门禁 `ci` 与确定性质量门 `quality_gate`；`original_name` 供改名） |
 | `/api/project/delete` / `/api/project/discard` / `/api/project/resume` | POST | 移除 / 丢弃 / 熔断恢复 |
 | `/api/project/commit` | POST | 人工把关提交：`{project, message, push?}` |
+| `/api/project/task-sources/test` | POST | 第三方任务源「测试连接」：`{project, source, credential?}`；草稿配置 + 草稿凭据（留空时对已保存来源按 `source.id` 回查已存凭据引用）；不保存、不写任务；返回 `{ok, message, ...}` |
+| `/api/project/task-sources/scopes` | POST | 列出任务源可选面板/项目：`{project, source, credential?}` → `{ok, scopes: [{id, name, parent}]}`；不保存、不写任务 |
+| `/api/project/task-sources/sync` | POST | 手动同步任务源：`{project, source_id, preview?, item_ids?}`；`preview=true` 只返回 `items`（含 `exists` 标记）不落盘；`item_ids` 勾选导入；返回 `{ok, project, source_id, total, imported?, skipped?, failed?, errors?, last_run_at?}`；写审计 `task_source.sync`（只记导入/跳过/失败数量） |
 
 ### 连接与系统信息
 
@@ -91,6 +94,14 @@
   原值，显式 `""` = 清除覆盖；`produces_code` 缺键同样保持原值。`GET /api/state` 的
   `team.members[]` 返回原始覆盖值，`team_members_effective[]` 返回最终生效的
   `runner` / `harness`（不产出代码的角色已回落 `builtin`）。
+- `POST /api/project` 的 `task_sources` 键缺失 = 保持原值（新建项目可省略，旧调用方不受影响）；
+  显式 `[]` = 清空。每项结构见 [`design-task-sources.md`](design-task-sources.md) §4
+  （`id/type/label/enabled/base_url/scope/filters/mapping/options/pull`）。凭据：
+  请求里的明文 `credential` 只在保存时写入 SecretStore，配置文件只存 `credential_ref`；
+  未回传 `credential` 且未给 `credential_ref` 时沿用已保存来源的引用；`GET /api/state`
+  的 `task_sources[]` 不回传 `credential_ref`，只出 `credential_configured` 标记与 `sync`
+  状态；`GET /api/state` 另出 `task_source_types`（已注册适配器 `{type, key, label}`）。
+  当前内置适配器：`azure_devops`（短键 `ado`）与 `zentao`（短键 `zt`，REST API v1 18.x+；`scope.object` 为 `task` 时按 `execution_id` 拉任务、为 `story`/`bug` 时按 `product_id` 拉需求/Bug，详见 [`design-task-sources.md`](design-task-sources.md) §5.1）。
 
 ## 已知非契约端点（会变，勿依赖）
 

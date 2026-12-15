@@ -9,6 +9,7 @@ Maintainer-facing checklist for a public release. Keep it short; the goal is to 
 - [ ] Tests: `uv run python tests/run_all.py` passes, or `--unit-only` plus the e2e tests affected by the change.
 - [ ] Dashboard rebuilt: `cd dashboard && npm run build`, then `uv run python tools/gen_page.py`; commit `orcsy/dashboard_html.py` if it changed.
 - [ ] Bilingual guides updated, then website pages regenerated from `docs/` (pandoc + `uv run python tools/gen_guide_toc.py`).
+- [ ] Prompt audit done if triggered: the default/recommended model tier or a harness preset's default model changed in this release, or role prompts in `orcsy/prompts.py` gained ≥3 new rules since the last release. Audit for rules written for older models that may be stale, conflicting/duplicated rules (Frankenprompt), output-contract and `finish` semantics consistency, and `guide_max_chars` fit; record the verdict in CHANGELOG or `docs/design-agent-loop-assessment.md` §5. See `docs/design-agent-loop-assessment.md`.
 - [ ] Windows and Linux artifacts built; `uv run python build/verify_packages.py <dist-dir> <version>` passes.
 
 ## Tag and publish

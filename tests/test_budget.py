@@ -28,6 +28,8 @@ from orcsy.web import AppState
 
 
 def _cfg(**kw) -> BudgetConfig:
+    # 测试默认用手动汇率：自动模式会触网并写真实状态目录（自动获取见 test_exchange_rate）
+    kw.setdefault("usd_to_cny_source", "manual")
     return BudgetConfig(**kw)
 
 
@@ -267,6 +269,138 @@ def check_settings_roundtrip() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def check_usd_currency() -> None:
+    """美元单价：按汇率折算成人民币进闸门，另记原生美元小计；人民币单价行为不变。"""
+    usd = {"prompt": 1.25, "completion": 10.0, "currency": "usd"}
+    cny = {"prompt": 1.0, "completion": 2.0}
+    # 折算：1M 输入 + 1M 输出 = 11.25 美元 → 7.2 汇率下 81 元；人民币模型原生美元恒为 0
+    assert B.price_cost(usd, 1_000_000, 1_000_000, usd_to_cny=7.2) == (81.0, 11.25)
+    assert B.price_cost(usd, 1_000_000, 1_000_000, usd_to_cny=7.0) == (78.75, 11.25)
+    assert B.price_cost(cny, 1_000_000, 1_000_000) == (3.0, 0.0)
+    # 缓存价同样按币种折算：缓存 0.125 美元/百万
+    assert B.price_cost({**usd, "cache": 0.125}, 1_000_000, 0, 1_000_000,
+                        usd_to_cny=8.0) == (1.0, 0.125)
+    assert B.price_cost(None, 1_000_000, 1_000_000) == (0.0, 0.0)
+
+    tmp = Path(tempfile.mkdtemp(prefix="budget-usd-"))
+    try:
+        st = B.BudgetStore(tmp / "state")
+        cfg = _cfg(enabled=True, max_cost_per_task_cny=100, usd_to_cny=7.2,
+                   prices={"gpt": usd, "ds": cny})
+        tr = B.BudgetTracker("p", "T1", config=cfg, store=st)
+        tr.record("gpt", 2_000_000, 1_000_000)     # 2.5 + 10 = 12.5 美元 → 90 元
+        assert tr.cost_cny == 90.0 and tr.cost_usd == 12.5
+        tr.record("ds", 2_000_000, 1_000_000)      # 人民币模型 +4 元，美元小计不变
+        assert tr.cost_cny == 94.0 and tr.cost_usd == 12.5
+        assert tr._cost("gpt", 1_000_000, 0) == 9.0, "_cost 仍返回人民币浮点数"
+        try:
+            tr.record("gpt", 1_000_000, 0)         # +9 → 103 超限
+        except B.BudgetExceeded as e:
+            msg = str(e)
+        else:
+            raise AssertionError("混用币种后应按人民币合计超限")
+        assert "103.0000 / 100 元" in msg and "美元原价 $13.7500" in msg, msg
+        assert tr.status()["usage"]["cost_usd"] == 13.75
+        # 人民币模型超限时不附美元小计
+        tr_cny = B.BudgetTracker("p", "T2", config=_cfg(
+            enabled=True, max_cost_per_task_cny=1, prices={"ds": cny}),
+            store=B.BudgetStore(tmp / "state2"))
+        try:
+            tr_cny.record("ds", 1_000_000, 1_000_000)
+        except B.BudgetExceeded as e:
+            assert "美元原价" not in str(e)
+        else:
+            raise AssertionError("人民币模型超限应触发")
+        # 台账持久化：当日合计与美元小计（超限的那次调用同样已入账）
+        day = st.project_day("p")
+        assert day["cost_cny"] == 103.0 and day["cost_usd"] == 13.75
+        assert st.snapshot()["p"]["cost_usd"] == 13.75
+        # 旧状态文件（没有 cost_usd 键）照常读取，小计按 0
+        st.path.write_text(json.dumps({"schema_version": 1, "projects": {
+            "old": {"date": date.today().isoformat(), "prompt_tokens": 10,
+                    "completion_tokens": 5, "cost_cny": 1.5}}}), encoding="utf-8")
+        old = st.project_day("old")
+        assert old["cost_cny"] == 1.5 and old["cost_usd"] == 0.0
+        rec = st.add("old", 1_000_000, 0, 7.2, 1.0)   # 旧记录上续写美元小计
+        assert rec["cost_usd"] == 1.0 and rec["cost_cny"] == 8.7
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    # 配置：币种/汇率校验 + 往返（人民币条目不落 currency 键）
+    import yaml
+    from orcsy.config import load_config, save_config
+    tmp = Path(tempfile.mkdtemp(prefix="budget-usd-cfg-"))
+    try:
+        f = tmp / "c.yaml"
+        base = {"llm": {"provider": "openai", "api_key": "k",
+                        "base_url": "https://a/v1", "model": "m"}}
+
+        def _load(budget: dict):
+            f.write_text(yaml.safe_dump({**base, "budget": budget}), encoding="utf-8")
+            return load_config(f, require_api_key=False)
+
+        cfg = _load({"usd_to_cny": 7.1, "prices": {
+            "gpt": {"prompt": 1.25, "completion": 10, "currency": "usd"},
+            "ds": {"prompt": 1, "completion": 2, "cache": 0.2}}})
+        assert cfg.budget.usd_to_cny == 7.1
+        assert cfg.budget.prices["gpt"]["currency"] == "usd"
+        assert "currency" not in cfg.budget.prices["ds"], "缺省币种不落盘"
+        cfg.source_path = f
+        save_config(cfg)
+        once = f.read_bytes()
+        cfg2 = load_config(f, require_api_key=False)
+        cfg2.source_path = f
+        save_config(cfg2)
+        assert f.read_bytes() == once, "带美元单价的配置往返字节稳定"
+        assert _load({"prices": {"a": {"prompt": 1}}}).budget.usd_to_cny == 7.2, "汇率缺省 7.2"
+        for bad, needle in (
+                ({"usd_to_cny": 0}, "usd_to_cny"),
+                ({"usd_to_cny": "abc"}, "必须是数字"),
+                ({"prices": {"a": {"prompt": 1, "currency": "eur"}}}, "只能是 cny 或 usd")):
+            try:
+                _load(bad)
+            except ValueError as e:
+                assert needle in str(e), (bad, e)
+            else:
+                raise AssertionError(f"应拒绝：{bad}")
+        assert _load({"prices": {"a": {"prompt": 1, "currency": "USD"}}}
+                     ).budget.prices["a"]["currency"] == "usd", "币种大小写不敏感"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    # 设置保存：币种、汇率、缓存单价都要保留（此前保存会丢缓存价）
+    tmp = Path(tempfile.mkdtemp(prefix="budget-usd-save-"))
+    try:
+        cfg_file = tmp / "config.yaml"
+        cfg_file.write_text("llm: {}\n", encoding="utf-8")
+        cfg = AppConfig(update=UpdateConfig(auto_check=False),
+                        llm=LLMConfig(api_key="k", base_url="http://localhost:9", model="m"),
+                        runlog=RunLogConfig(enabled=True), source_path=cfg_file)
+        B._STORE = None
+        state = AppState(cfg, Scheduler(cfg))
+        save_settings(state, {"budget": {
+            "enabled": True, "usd_to_cny": 7.15, "prices": {
+                "gpt": {"prompt": 1.25, "completion": 10, "cache": 0.125, "currency": "usd"},
+                "ds": {"prompt": 1, "completion": 2, "cache": 0.2}}}})
+        b = state.config.budget
+        assert b.usd_to_cny == 7.15
+        assert b.prices["gpt"] == {"prompt": 1.25, "completion": 10.0, "cache": 0.125,
+                                   "currency": "usd"}
+        assert b.prices["ds"] == {"prompt": 1.0, "completion": 2.0, "cache": 0.2}, "缓存价不得丢"
+        for bad, needle in (({"usd_to_cny": 0}, "汇率"),
+                            ({"prices": {"a": {"prompt": 1, "currency": "eur"}}}, "币种")):
+            try:
+                save_settings(state, {"budget": bad})
+            except ValueError as e:
+                assert needle in str(e), e
+            else:
+                raise AssertionError(f"设置保存应拒绝：{bad}")
+    finally:
+        _reset()
+        shutil.rmtree(tmp, ignore_errors=True)
+    print("ok: 美元单价按汇率折算 + 原生美元小计 + 配置/设置保存校验")
+
+
 def main() -> int:
     check_store_daily()
     check_task_token_and_cost()
@@ -276,6 +410,7 @@ def main() -> int:
     check_executor_hard_stop()
     check_block_reason_writeback()
     check_settings_roundtrip()
+    check_usd_currency()
     print("\n预算硬闸自检全部通过 ✅")
     return 0
 

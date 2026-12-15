@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import ipaddress
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from . import masking, notify
 from .auth import hash_password, is_password_hashed, verify_password
@@ -406,6 +406,14 @@ def save_settings(state: AppState, data: dict) -> dict:
                                 state.config.budget.max_tokens_per_project_per_day) or 0)
             max_cost = float(b.get("max_cost_per_task_cny",
                                    state.config.budget.max_cost_per_task_cny) or 0)
+            # 汇率只对「未填写」沿用原值：显式填 0 必须报错，不能被 `or` 吞成缺省
+            raw_rate = b.get("usd_to_cny", state.config.budget.usd_to_cny)
+            usd_rate = float(7.2 if raw_rate is None else raw_rate)
+            rate_source = str(b.get("usd_to_cny_source",
+                                    state.config.budget.usd_to_cny_source) or "auto"
+                              ).strip().lower()
+            if rate_source not in ("auto", "manual"):
+                raise ValueError("汇率来源只能是 auto 或 manual")
         except (TypeError, ValueError) as e:
             raise ValueError(f"预算限额必须是数字：{e}") from e
         if not (0 <= max_task <= 1_000_000_000):
@@ -414,6 +422,8 @@ def save_settings(state: AppState, data: dict) -> dict:
             raise ValueError("项目当日 token 上限应为 0~10000000000")
         if not (0 <= max_cost <= 1_000_000_000):
             raise ValueError("单任务成本上限应为 0~1000000000 元")
+        if not (0.01 <= usd_rate <= 100_000):
+            raise ValueError("美元→人民币汇率应为 0.01~100000")
         prices = state.config.budget.prices
         if "prices" in b:
             # 单价表可视化维护：严格校验——模型名非空、价格非负数字；
@@ -422,7 +432,7 @@ def save_settings(state: AppState, data: dict) -> dict:
             p_raw = b.get("prices")
             if not isinstance(p_raw, dict):
                 raise ValueError("单价表必须是「模型名 → {prompt, completion}」字典")
-            parsed_prices: dict[str, dict[str, float]] = {}
+            parsed_prices: dict[str, dict[str, Any]] = {}
             for p_name, p_val in p_raw.items():
                 model = str(p_name or "").strip()
                 if not model:
@@ -433,18 +443,29 @@ def save_settings(state: AppState, data: dict) -> dict:
                 try:
                     pp = float(p_val.get("prompt", 0) or 0)
                     pc = float(p_val.get("completion", 0) or 0)
+                    # 缓存单价必须保留：此前保存时被丢弃，看板一保存就回落成输入价
+                    pcache = float(p_val.get("cache", pp) or 0)
                 except (TypeError, ValueError) as e:
                     raise ValueError(f"单价表 {model} 的价格必须是数字：{e}") from e
-                if not (0 <= pp <= 1_000_000 and 0 <= pc <= 1_000_000):
+                if not (0 <= pp <= 1_000_000 and 0 <= pc <= 1_000_000
+                        and 0 <= pcache <= 1_000_000):
                     raise ValueError(
-                        f"单价表 {model} 的价格应为 0~1000000 元/百万 tokens")
-                parsed_prices[model] = {"prompt": pp, "completion": pc}
+                        f"单价表 {model} 的价格应为 0~1000000 /百万 tokens")
+                currency = str(p_val.get("currency") or "cny").strip().lower()
+                if currency not in ("cny", "usd"):
+                    raise ValueError(f"单价表 {model} 的币种只能是 cny 或 usd")
+                entry: dict[str, Any] = {"prompt": pp, "completion": pc, "cache": pcache}
+                if currency == "usd":
+                    entry["currency"] = "usd"
+                parsed_prices[model] = entry
             prices = parsed_prices
         state.config.budget = BudgetConfig(
             enabled=bool(b.get("enabled", state.config.budget.enabled)),
             max_tokens_per_task=max_task,
             max_tokens_per_project_per_day=max_day,
             max_cost_per_task_cny=max_cost,
+            usd_to_cny=usd_rate,
+            usd_to_cny_source=rate_source,
             prices=prices,
         )
 

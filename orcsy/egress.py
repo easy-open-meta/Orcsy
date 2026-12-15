@@ -373,7 +373,18 @@ def _collect_urls(config: object) -> list[str]:
         if isinstance(repo, dict):
             add(repo.get("url"))
             add(repo.get("api_base"))
+        # 第三方任务源：base_url 配置即允许（与 repo 同规则；适配器的全部请求都在
+        # base_url 之下）
+        for src in (getattr(project, "task_sources", None) or []):
+            if isinstance(src, dict):
+                add(src.get("base_url"))
     add(getattr(getattr(config, "update", None), "repo", ""))
+    # 汇率自动获取：来源主机自动放行（仅 auto 模式；手动模式不发请求）。
+    # 延迟导入：exchange_rate 依赖本模块做请求校验
+    if str(getattr(getattr(config, "budget", None), "usd_to_cny_source", "auto")
+           or "auto") == "auto":
+        from .exchange_rate import SOURCE_URLS
+        urls.extend(SOURCE_URLS)
     # 外部告警的 Webhook 收件地址：配置即允许（SMTP 不是 HTTP，不经本闸）
     alerts_cfg = getattr(config, "alerts", None)
     webhook_cfg = getattr(alerts_cfg, "webhook", None)

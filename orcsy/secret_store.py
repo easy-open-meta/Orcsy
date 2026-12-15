@@ -301,6 +301,53 @@ def migrate_llm_secret(llm: Any, ref: str,
     return True
 
 
+def resolve_repo_token(repo: dict[str, Any] | None,
+                       store: SecretStore | None = None) -> dict[str, Any] | None:
+    """返回带明文 token 的仓库绑定**副本**（token_ref 运行时解析，不回写配置字典）。
+
+    没有 token_ref 或已有明文 token 时原样返回；引用无法解析时抛 SecretStoreError，
+    由 Issues 同步的调用方转成用户可读错误。
+    """
+    if not isinstance(repo, dict):
+        return repo
+    ref = str(repo.get("token_ref") or "").strip()
+    if not ref or repo.get("token"):
+        return repo
+    store = store or get_secret_store()
+    if store is None:
+        raise SecretStoreError(f"凭据引用 {ref} 无法解析：SecretStore 未初始化")
+    value = store.get(ref)
+    if not value:
+        raise SecretStoreError(f"凭据引用 {ref} 在 {store.backend} 中不存在")
+    return {**repo, "token": value}
+
+
+def migrate_repo_token(project: Any, store: SecretStore | None = None) -> bool:
+    """项目 repo 的明文 token → SecretStore 引用（task_sources 决策 4 的顺带迁移）。
+
+    已有 token_ref 但残留明文（手改配置）时以明文为当前值写回引用；两种情况都清掉
+    明文键，config.yaml 只留引用。返回是否发生变更。
+    """
+    repo = getattr(project, "repo", None)
+    if not isinstance(repo, dict):
+        return False
+    store = store or get_secret_store()
+    if store is None:
+        return False
+    token = str(repo.get("token") or "").strip()
+    if not token:
+        return False
+    ref = str(repo.get("token_ref") or "").strip()
+    if ref:
+        store.set(ref, token)
+    else:
+        ref = make_ref("project", project.name, "repo")
+        store.set(ref, token)
+        repo["token_ref"] = ref
+    repo.pop("token", None)
+    return True
+
+
 def migrate_llm_mapping(data: dict[str, Any] | None, ref: str,
                         store: SecretStore | None = None) -> bool:
     """Migrate a raw override dict (``api_key``) to a ref; return changed."""
@@ -412,6 +459,8 @@ def migrate_config_secrets(cfg: Any, store: SecretStore | None = None) -> bool:
                 lambda p=project, m=member, n=name: migrate_llm_mapping(
                     m.llm, make_ref("project", n, "member", m.id, "llm"), store)
             ) or changed
+        # repo 明文 token 顺带迁移（2026-12-15 拍板）：config.yaml 只留 token_ref
+        changed = _resolve_or_none(lambda p=project: migrate_repo_token(p, store)) or changed
     if changed:
         log.info("已将明文 LLM/审查密钥迁移到 SecretStore（backend=%s）", store.backend)
     return changed
