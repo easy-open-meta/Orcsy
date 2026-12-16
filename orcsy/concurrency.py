@@ -191,7 +191,9 @@ _POOLS_LOCK = threading.Lock()
 
 def _pool_key(base_url: str, api_key: str, model: str) -> str:
     # 密钥只以哈希入键：内存字典/日志里都不该出现明文
-    digest = hashlib.sha256((api_key or "").encode("utf-8")).hexdigest()[:16]
+    digest = hashlib.pbkdf2_hmac(
+        "sha256", (api_key or "").encode("utf-8"),
+        b"orcsy-concurrency-pool", 1000).hex()[:16]
     return f"{(base_url or '').rstrip('/')}|{digest}|{model or ''}"
 
 

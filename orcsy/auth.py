@@ -26,6 +26,20 @@ PBKDF2_PREFIX = "pbkdf2:sha256:100000$"
 DEFAULT_ITERATIONS = 100000
 
 
+def hash_new_password(password: str) -> str:
+    """始终对新密码执行 PBKDF2-HMAC-SHA256 加盐哈希（空串返回空）。"""
+    if not password:
+        return ""
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        salt.encode("ascii"),
+        DEFAULT_ITERATIONS,
+    ).hex()
+    return f"{PBKDF2_PREFIX}{salt}${digest}"
+
+
 def hash_password(password: str) -> str:
     """对明文密码进行 PBKDF2-HMAC-SHA256 加盐哈希加密，返回标准密文字符串。
 
@@ -35,14 +49,7 @@ def hash_password(password: str) -> str:
         return ""
     if is_password_hashed(password):
         return password
-    salt = secrets.token_hex(16)
-    digest = hashlib.pbkdf2_hmac(
-        "sha256",
-        password.encode("utf-8"),
-        salt.encode("ascii"),
-        DEFAULT_ITERATIONS,
-    ).hex()
-    return f"{PBKDF2_PREFIX}{salt}${digest}"
+    return hash_new_password(password)
 
 
 def is_password_hashed(value: str) -> bool:
@@ -96,7 +103,8 @@ def update_config_auth_password(cfg_path: Path, new_password: str) -> str:
 
     返回写入配置文件的密文字符串（清空时返回 ""）。
     """
-    hashed = hash_password(new_password.strip()) if new_password and new_password.strip() else ""
+    raw_password = new_password.strip() if new_password else ""
+    hashed = hash_new_password(raw_password) if raw_password else ""
     val_repr = f'"{hashed}"' if hashed else '""'
 
     text = cfg_path.read_text(encoding="utf-8")
@@ -127,6 +135,7 @@ def update_config_auth_password(cfg_path: Path, new_password: str) -> str:
 __all__ = [
     "PBKDF2_PREFIX",
     "DEFAULT_ITERATIONS",
+    "hash_new_password",
     "hash_password",
     "is_password_hashed",
     "verify_password",

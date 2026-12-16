@@ -91,7 +91,7 @@ class FakeGitee(http.server.BaseHTTPRequestHandler):
             self._json({"id": rid,
                         "html_url": f"https://gitee.com/o/r/releases/{rid}"}, 201)
             return
-        m = re.match(r".*/releases/(\d+)/attach_files$", self.path)
+        m = re.search(r"/releases/(\d+)/attach_files$", self.path)
         if m:
             rid = int(m.group(1))
             name = re.search(rb'filename="([^"]+)"', raw).group(1).decode()
@@ -105,7 +105,7 @@ class FakeGitee(http.server.BaseHTTPRequestHandler):
         self._json({"message": "not found"}, 404)
 
     def do_GET(self):  # noqa: N802
-        m = re.match(r".*/releases/tags/([^/?]+)", self.path)
+        m = re.search(r"/releases/tags/([^/?#]+)", self.path)
         if m:
             tag = m.group(1)
             for r in STATE["releases"].values():
@@ -115,7 +115,7 @@ class FakeGitee(http.server.BaseHTTPRequestHandler):
                     return
             self._json({"message": "404"}, 404)
             return
-        m = re.match(r".*/releases/(\d+)/attach_files", self.path)
+        m = re.search(r"/releases/(\d+)/attach_files(?:\?|$)", self.path)
         if m:
             r = STATE["releases"].get(int(m.group(1)))
             self._json(list(r["assets"].values()) if r else [], 200)
@@ -123,7 +123,7 @@ class FakeGitee(http.server.BaseHTTPRequestHandler):
         self._json({"message": "not found"}, 404)
 
     def do_DELETE(self):  # noqa: N802
-        m = re.match(r".*/releases/(\d+)/attach_files/(\d+)", self.path)
+        m = re.search(r"/releases/(\d+)/attach_files/(\d+)", self.path)
         if m:
             r = STATE["releases"].get(int(m.group(1)))
             for name, a in list((r or {}).get("assets", {}).items()):

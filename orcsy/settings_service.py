@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import masking, notify
-from .auth import hash_password, is_password_hashed, verify_password
+from .auth import hash_new_password, is_password_hashed, verify_password
 from .concurrency import configure_limiter
 from .secret_store import (ALERT_SMTP_SECRET_REF, ALERT_WEBHOOK_SECRET_REF,
                            LLM_SECRET_REF, REVIEW_SECRET_REF,
@@ -226,10 +226,10 @@ def save_settings(state: AppState, data: dict) -> dict:
             # 原本无密码：任何非空新值都是「首次设置」——verify_password 对空密文
             # 恒真（免密语义），不能当作「与现值一致」而跳过，否则首次设密码
             # 静默不生效（「一键开放手机访问」与设置页首次设密码都会踩中）
-            auth_password = hash_password(new_pwd)
+            auth_password = hash_new_password(new_pwd)
             state._invalidate_sessions()  # 密码变更后旧会话全部作废
     elif auth_password and not is_password_hashed(auth_password):
-        auth_password = hash_password(auth_password)
+        auth_password = hash_new_password(auth_password)
 
     # api_keys 三态：键缺失=保持原值；显式提供=按新值更新（列表或逗号分隔串）；留空=清空
     api_keys = list(state.config.web.api_keys)

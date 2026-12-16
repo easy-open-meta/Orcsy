@@ -462,7 +462,7 @@ def migrate_config_secrets(cfg: Any, store: SecretStore | None = None) -> bool:
         # repo 明文 token 顺带迁移（2026-12-15 拍板）：config.yaml 只留 token_ref
         changed = _resolve_or_none(lambda p=project: migrate_repo_token(p, store)) or changed
     if changed:
-        log.info("已将明文 LLM/审查密钥迁移到 SecretStore（backend=%s）", store.backend)
+        log.info("已将明文 LLM/审查密钥迁移到 SecretStore")
     return changed
 
 

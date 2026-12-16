@@ -237,7 +237,7 @@ function patch(file, pack, label) {
   const re = /^[ \t]*(["'])((?:\\[\s\S]|(?!\1)[^\\])*)\1[ \t]*:/gm
   let m
   while ((m = re.exec(src))) {
-    try { existing.add(JSON.parse('"' + m[2].replace(/\n/g, '\\n').replace(/"/g, '\\"') + '"')) } catch { existing.add(m[2]) }
+    try { existing.add(JSON.parse('"' + m[2].replace(/\/g, '\\').replace(/\n/g, '\n').replace(/"/g, '\\"') + '"')) } catch { existing.add(m[2]) }
   }
 
   const lines = []

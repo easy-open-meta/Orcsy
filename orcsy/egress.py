@@ -393,7 +393,12 @@ def _collect_urls(config: object) -> list[str]:
     # api.github.com（updater 也会运行时放行兜底，这里提前推导可让审计/快照
     # 在首次检查更新前就可见）
     upd_repo = str(getattr(getattr(config, "update", None), "repo", "") or "")
-    if "github.com" in upd_repo.lower():
+    upd_probe = upd_repo if "://" in upd_repo else f"https://{upd_repo}"
+    try:
+        upd_host = (urlparse(upd_probe).hostname or "").lower()
+    except ValueError:
+        upd_host = ""
+    if upd_host == "github.com" or upd_host.endswith(".github.com"):
         add("https://api.github.com")
     # 存储目标（备份/归档）：WebDAV/S3 出网主机提前派生，避免首次备份即被拦
     for target in (getattr(config, "storage_targets", None) or {}).values():

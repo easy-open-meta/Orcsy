@@ -120,8 +120,10 @@ class ZenTaoProvider:
         if not account:
             return token, False
         base = self._base(cfg)
-        cache_key = hashlib.sha256(
-            f"{base}\0{account}\0{password}".encode("utf-8")).hexdigest()
+        # 仅用于内存 Token 缓存键；PBKDF2 派生避免明文/快速哈希入键
+        cache_key = hashlib.pbkdf2_hmac(
+            "sha256", f"{base}\0{account}\0{password}".encode("utf-8"),
+            b"orcsy-zentao-token-cache", 1000).hex()
         now = time.time()
         cached = _TOKEN_CACHE.get(cache_key)
         if not force and cached and cached[1] > now:

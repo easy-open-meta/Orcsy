@@ -3755,15 +3755,21 @@ class WebHandler(BaseHTTPRequestHandler):
 
     def _cors_headers(self) -> list[tuple[str, str]]:
         """为支持第三方系统/跨域单页调用生成标准 CORS 响应头。"""
-        origins = getattr(self.state.config.web, "cors_origins", None) or ["*"]
-        req_origin = self.headers.get("Origin", "")
+        def _safe_header_value(value: object) -> str:
+            # Origin 来自请求头、cors_origins 来自配置：去除 CR/LF 防响应头注入
+            return str(value or "").replace("\r", "").replace("\n", "")
+
+        origins = [_safe_header_value(x) for x in
+                   (getattr(self.state.config.web, "cors_origins", None) or ["*"])]
+        origins = [x for x in origins if x] or ["*"]
+        req_origin = _safe_header_value(self.headers.get("Origin", ""))
         allow_origin = "*"
         if "*" not in origins and req_origin in origins:
             allow_origin = req_origin
         elif "*" not in origins and origins:
             allow_origin = origins[0]
         return [
-            ("Access-Control-Allow-Origin", allow_origin),
+            ("Access-Control-Allow-Origin", _safe_header_value(allow_origin)),
             ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
             ("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key"),
             ("Access-Control-Max-Age", "86400"),
@@ -3868,7 +3874,9 @@ class WebHandler(BaseHTTPRequestHandler):
         """审计主体：API Key 只记哈希前缀；会话用户记 user；免鉴权记 local。"""
         for raw in (self._api_key(), self._bearer_token()):
             if raw and self.state.is_valid_api_key(raw):
-                tag = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8]
+                tag = hashlib.pbkdf2_hmac(
+                    "sha256", raw.encode("utf-8"), b"orcsy-audit-actor-tag", 1000
+                ).hex()[:8]
                 return f"api_key:{tag}"
         bearer = self._bearer_token()
         if bearer and self.state.token_valid(bearer):

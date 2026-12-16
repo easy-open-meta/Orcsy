@@ -26,7 +26,7 @@ for (const f of files) {
   }
 }
 const unesc = k => {
-  try { return JSON.parse('"' + k.replace(/\n/g, '\\n').replace(/"/g, '\\"') + '"') } catch { return k }
+  try { return JSON.parse('"' + k.replace(/\/g, '\\').replace(/\n/g, '\n').replace(/"/g, '\\"') + '"') } catch { return k }
 }
 
 // 把语言包当 JS 求值来取 key（最可靠：转义、引号混用、跨行都能正确处理），

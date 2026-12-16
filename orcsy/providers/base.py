@@ -93,7 +93,17 @@ def _http_json(method: str, url: str, *, headers: dict[str, str],
                           trust_env=not loopback) as client:
             resp = client.request(method, url, headers=headers, json=body)
     except httpx.HTTPError as exc:
-        raise ProviderError(f"Provider 请求失败：{exc}") from exc
+        # 错误信息只带脱敏 URL：钉钉等 provider 把 appsecret/access_token 放 query
+        try:
+            _u = urlparse(str(url))
+            _h = _u.hostname or ""
+            _safe = (f"{_u.scheme}://{_h}{f':{_u.port}' if _u.port else ''}{_u.path}"
+                     if _h else "(无效 URL)")
+        except ValueError:
+            _safe = "(无效 URL)"
+        raise ProviderError(
+            f"Provider 请求失败：{type(exc).__name__}（{_safe}）"
+        ) from exc
     if resp.status_code >= 400:
         text = resp.text[:300].replace("\n", " ")
         raise ProviderError(f"Provider HTTP {resp.status_code}：{text}")

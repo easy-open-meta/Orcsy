@@ -367,8 +367,9 @@ def check_egress_derivation() -> None:
             task_sources=[_source("s1", base_url="https://boards.example/org"),
                           _source("s2", base_url="https://ado.example")])])
     urls = _collect_urls(cfg)
-    assert "https://boards.example/org" in urls and "https://ado.example" in urls
-    assert "https://github.com/a/b" in urls, "repo 规则不变"
+    urlset = {str(u).rstrip("/") for u in urls}
+    assert {"https://boards.example/org", "https://ado.example"} <= urlset
+    assert "https://github.com/a/b" in urlset, "repo 规则不变"
     print("⑥ 出网白名单：task_sources 的 base_url 与 repo 同规则进推导 ✅")
 
 
