@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.42.1] — 2026-12-16
+
 ### 修复
 - **GitHub 安全扫描告警收口**：升级构建期 `vue-tsc` 到 3.4.1（改用 `picomatch`，移除受影响的传递依赖 `minimatch@9.0.9`）；CORS 响应头对请求 `Origin` 与配置 `cors_origins` 统一剥离 CR/LF 防响应头注入；出网白名单对 GitHub 更新源改用 hostname 精确匹配；禅道 Token 缓存键、API Key 审计标签与并发池键改用 PBKDF2 派生（不再对敏感值直接单次 SHA-256）；Provider 网络错误不再把带 `appsecret`/`access_token` 的完整 URL 写入异常信息；新密码写入路径统一走显式 PBKDF2 哈希函数；i18n 辅助脚本补齐反斜杠转义；修正测试中的 ReDoS 正则与 URL 子串断言。
 
