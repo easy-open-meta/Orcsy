@@ -276,9 +276,9 @@ def check_executor_decoration() -> None:
         # reload_config 后 runtime 重建（custom/disabled 变化生效）
         cfg.mirrors.custom = {"npm": ["https://npm.internal/"]}
         sched.reload_config(cfg)
-        npm_urls = {str(r.get("url") or "").rstrip("/")
-                    for r in sched.mirror_runtime.sources("npm")["npm"]}
-        assert "https://npm.internal" in npm_urls
+        npm_urls = [str(r.get("url") or "").rstrip("/")
+                    for r in sched.mirror_runtime.sources("npm")["npm"]]
+        assert any(u == "https://npm.internal" for u in npm_urls)
         print("ok: 执行器/调度器接线（runtime 构造/装饰/热重载重建）")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
