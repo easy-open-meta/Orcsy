@@ -155,7 +155,7 @@ TOOL_CATEGORIES: list[dict] = [
         "label": "任务管理与协议",
         "icon": "task_alt",
         "description": "拆解多阶段子任务、角色直派、Bug 报告并在任务完成或受阻时给出结构化答复",
-        "tools": ["create_tasks", "report_bug", "reassign_task", "finish"],
+        "tools": ["create_tasks", "report_bug", "reassign_task", "read_task_state", "finish"],
     },
     {
         "key": "session_bus",

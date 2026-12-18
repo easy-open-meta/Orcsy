@@ -122,7 +122,7 @@ def check_text_protocol_trim() -> None:
     for i in range(25):
         client.messages.append({"role": "assistant", "content": "调用工具"})
         client.messages.append({"role": "user",
-                                "content": f"【工具结果 call_{i}】\n" + "中" * 4000})
+                                "content": f"[Tool result call_{i}]\n" + "中" * 4000})
     client.messages.append({"role": "user", "content": "请继续"})
     client._request_summary = lambda prompt: "文本协议摘要"  # type: ignore[method-assign]
     client._trim_context()
@@ -235,16 +235,16 @@ def check_notes_prompt() -> None:
         proj = ProjectConfig(name="notes", path=tmp)
         text = "- Tests: uv run python tests/run_all.py\n- Do not run `npm audit fix --force`"
         prompt = build_system_prompt(proj, "# guide", False, notes=text)
-        assert "项目经验记忆（PROJECT_NOTES.md）" in prompt
+        assert "Project Notes (PROJECT_NOTES.md)" in prompt
         assert "uv run python tests/run_all.py" in prompt
-        assert "update_project_notes" in prompt and "维护约定" in prompt
+        assert "update_project_notes" in prompt and "Maintenance rules" in prompt
 
         absent = build_system_prompt(proj, "# guide", False)
         assert "<project_notes>" not in absent
 
         long_prompt = build_system_prompt(proj, "# guide", False,
                                           notes="N" * (NOTES_MAX_CHARS + 300))
-        assert "已截断" in long_prompt
+        assert "truncated" in long_prompt
         assert "N" * (NOTES_MAX_CHARS + 1) not in long_prompt
 
         # 新经验追加在文件末尾：超长时尾部必须仍然注入（不能只取前 N 字符）
@@ -257,10 +257,10 @@ def check_notes_prompt() -> None:
         # （归档约定里始终会提到 LONG_TERM_MEMORY.md，这里只验证指针句）
         lt_prompt = build_system_prompt(proj, "# guide", False, notes=text,
                                         long_term=True)
-        assert "需要更早的经验" in lt_prompt and "read_file" in lt_prompt
-        assert "需要更早的经验" not in prompt
+        assert "earlier lessons" in lt_prompt and "read_file" in lt_prompt
+        assert "earlier lessons" not in prompt
         only_lt = build_system_prompt(proj, "# guide", False, long_term=True)
-        assert "需要更早的经验" in only_lt, "notes 为空但存在长期记忆时也应提示"
+        assert "earlier lessons" in only_lt, "when notes is empty but long-term memory exists, the pointer should still appear"
         print("ok: 经验记忆注入（首段+尾部保留）/截断/缺省省略/维护约定/长期记忆指针")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

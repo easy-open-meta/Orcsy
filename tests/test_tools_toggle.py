@@ -103,10 +103,10 @@ def check_schema_filter_and_dispatch() -> None:
         (tmp / "a.txt").write_text("hello", encoding="utf-8")
         assert "hello" in dispatch_tool(ctx, "read_file", {"path": "a.txt"})
         r = dispatch_tool(ctx, "write_file", {"path": "b.txt", "content": "x"})
-        assert r.startswith("错误") and "已被配置禁用" in r, r
+        assert r.startswith("Error") and "disabled by configuration" in r, r
         assert not (tmp / "b.txt").exists(), "被禁工具不得产生副作用"
         r = dispatch_tool(ctx, "run_command", '{"command": ["git", "--version"]}')
-        assert "已被配置禁用" in r, r
+        assert "disabled by configuration" in r, r
         # finish 不受开关约束（协议工具）
         try:
             dispatch_tool(ctx, "finish", {"action": "blocked", "summary": "s"})
@@ -167,7 +167,7 @@ def check_prompts() -> None:
     proj = ProjectConfig(name="demo", path=Path("."))
     all_on = frozenset(TOOLS.keys())
     full = build_system_prompt(proj, "# g", False, tools=all_on)
-    assert "必须调用 finish 工具" in full and "资源约定" in full
+    assert "MUST call the finish tool" in full and "Resource Rules" in full
     core_tools = [
         "list_dir", "read_file", "write_file", "edit_file", "multi_edit",
         "delete_file", "move_file", "run_command", "grep", "find_files",
@@ -177,9 +177,9 @@ def check_prompts() -> None:
         assert name in full, f"全启用时提示词应提及 {name}"
     assert "browser_*" in full
     assert "dev_server_*" in full
-    assert "外部内容安全" in full and "不可信数据" in full
-    assert "执行环境与命令行" in full and "shell=False" in full
-    assert "不要连续盲试多个 shell" in full
+    assert "External Content Security" in full and "untrusted data" in full
+    assert "Execution Environment & CLI" in full and "shell=False" in full
+    assert "do not blindly try several shells" in full
 
     class _S:  # 鸭子类型 Skill（_skills_section 只用 name/description）
         name, description = "skill-a", "描述A"
@@ -188,9 +188,9 @@ def check_prompts() -> None:
     p2 = build_system_prompt(proj, "# g", False, skills=[_S()], tools=en)
     for gone in ("run_command", "web_fetch", "grep", "multi_edit"):
         assert gone not in p2, f"被禁工具 {gone} 不应出现在提示词"
-    assert "外部内容安全" not in p2
+    assert "External Content Security" not in p2
     # read_skill 被禁 → 技能索引节整体消失
-    assert "Skills 技能库" not in p2 and "skill-a" not in p2
+    assert "Skills Library" not in p2 and "skill-a" not in p2
     # read_skill 启用 → 索引回来
     p3 = build_system_prompt(proj, "# g", False, skills=[_S()],
                              tools=en | {"read_skill"})

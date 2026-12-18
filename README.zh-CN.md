@@ -8,7 +8,7 @@
 
 Orcsy 是一个自托管的 Agent 任务编排系统：把 Markdown 任务，或 GitHub / Gitee / GitLab / Gitea 的 open Issue，变成独立 git worktree 里的真实代码；经过独立审查与真实测试后，最终提交由你人工确认。
 
-![version](https://img.shields.io/badge/version-0.42.1-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
+![version](https://img.shields.io/badge/version-0.43.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
 
 [下载](https://github.com/easy-open-meta/Orcsy/releases/latest) · [用户指南](docs/用户指南.md) · [Docker Compose](docker-compose.yml)
 
@@ -385,7 +385,7 @@ orcsy web --host 0.0.0.0       # 允许局域网访问（注意设置登录密�
 
 | 配置 | 说明 |
 |---|---|
-| `llm.*` | provider（`openai` 兼容 / `anthropic`）、base_url / model / `api_key_ref`（明文仅用于首次迁移）、enable_thinking（请求侧开启模型思考） |
+| `llm.*` | provider（`openai` 兼容 / `anthropic`）、base_url / model / `api_key_ref`（明文仅用于首次迁移）、enable_thinking（请求侧开启模型思考）、reasoning_effort（模型推理档位 low/medium/high，留空=不传） |
 | `scheduler.interval_seconds` / `max_parallel_agents` | 扫描间隔（默认 300 秒）/ 并行 Agent 数 |
 | `web.host / port / open_browser` | 看板监听地址 / 端口（默认 5116）/ 自动开浏览器 |
 | `logging.retention_days` / `max_total_mb` | 日志保留天数（默认 7）/ 总占用上限 MB（默认 200），任一命中即从最旧清理 |

@@ -6,6 +6,7 @@ import { beginRestartWait, openDirBrowser, settingsSection, store } from '../sto
 import { cmpVersion, fmtTokens, fmtVer } from '../utils'
 import { miIcon } from '../mi'
 import { tNow as it, tFmt } from '../lang'
+import { tierCapability, tierHintText, tierSelectOptions, type ReasoningEffort } from '../modelTiers'
 import ProviderHelp from '../components/ProviderHelp.vue'
 import ProviderPermissionHelp from '../components/ProviderPermissionHelp.vue'
 
@@ -129,6 +130,7 @@ const SETTING_SEARCH_OPTIONS: SettingSearchItem[] = [
   { id: 'llm-timeout', section: 'llm', label: '请求超时', match: '请求超时', aliases: 'timeout 超时' },
   { id: 'llm-retry', section: 'llm', label: '厂商故障重试', match: '厂商故障重试次数', aliases: '重试 冷却 429 5xx retry cooldown' },
   { id: 'llm-thinking', section: 'llm', label: '请求侧开启模型思考', match: '请求侧开启模型思考', aliases: 'thinking 思考 推理' },
+  { id: 'llm-tier', section: 'llm', label: '模型推理档位', match: '模型推理档位', aliases: 'reasoning_effort effort tier 档位 推理强度' },
   { id: 'llm-protocol', section: 'llm', label: '工具调用协议', match: '工具调用协议', aliases: 'function calling tool_protocol' },
   { id: 'llm-extra', section: 'llm', label: '扩展请求体 extra_body', match: '扩展请求体 extra_body', aliases: 'extra_body 请求体' },
   { id: 'profiles-team', section: 'profiles', label: '多模型项目小组', match: '多模型项目小组', aliases: 'team profiles 角色预设 小组' },
@@ -294,7 +296,7 @@ const draft = reactive({
   provider: 'openai' as 'openai' | 'anthropic',
   model: '', base_url: '', api_key: '',
   temperature: 0.2, max_tokens: 8192, max_context_tokens: 131072,
-  enable_thinking: false, timeout_seconds: 300,
+  enable_thinking: false, reasoning_effort: '' as ReasoningEffort, timeout_seconds: 300,
   retry_count: 5, retry_cooldown_seconds: 0,
   // 扩展请求体（OpenAI 兼容）：textarea 里编辑 JSON 文本，保存时解析上报
   extra_body_json: '',
@@ -331,6 +333,7 @@ const reviewDraft = reactive({
   enabled: true,
   provider: 'openai' as 'openai' | 'anthropic',
   tool_protocol: '' as '' | 'native' | 'text',
+  enable_thinking: false, reasoning_effort: '' as ReasoningEffort,
   model: '', base_url: '', api_key: '',
   max_turns: 10, max_review_rounds: 2,
   allow_test_commands: true, squash_merge: true, security_enabled: true,
@@ -1615,6 +1618,7 @@ watch(() => store.state, (s) => {
   draft.retry_count = s.llm.retry_count ?? 5
   draft.retry_cooldown_seconds = s.llm.retry_cooldown_seconds ?? 0
   draft.enable_thinking = s.llm.enable_thinking
+  draft.reasoning_effort = (s.llm.reasoning_effort || '') as ReasoningEffort
   draft.timeout_seconds = s.llm.timeout_seconds
   draft.extra_body_json = s.llm.extra_body && Object.keys(s.llm.extra_body).length
     ? JSON.stringify(s.llm.extra_body, null, 2) : ''
@@ -1625,6 +1629,8 @@ watch(() => store.state, (s) => {
   reviewDraft.model = s.review_cfg?.model ?? ''
   reviewDraft.base_url = s.review_cfg?.base_url ?? ''
   reviewDraft.tool_protocol = (s.review_cfg?.tool_protocol as '' | 'native' | 'text') ?? ''
+  reviewDraft.enable_thinking = s.review_cfg?.enable_thinking ?? false
+  reviewDraft.reasoning_effort = (s.review_cfg?.reasoning_effort || '') as ReasoningEffort
   reviewDraft.api_key = ''
   reviewKeyMasked.value = s.review_cfg?.api_key_masked ?? ''
   reviewKeyConfigured.value = s.review_cfg?.model_configured ?? false
@@ -1769,28 +1775,28 @@ function syncProfilesDraft(profs: Record<string, any> | undefined): void {
       description: it('负责需求分析、子任务拆分与前后端依赖编排'),
       max_turns: 20, produces_code: false, allow_test_scripts: false,
       extra_prompt: getRoleTemplate('pm'),
-      llm: { provider: '', model: '', base_url: '', api_key: '', api_key_masked: '', api_key_configured: false },
+      llm: { provider: '', model: '', base_url: '', api_key: '', api_key_masked: '', api_key_configured: false, reasoning_effort: '' },
     },
     backend_default: {
       id: 'backend_default', name: it('后端开发'), role: 'backend',
       description: it('负责后端服务架构、接口路由与业务逻辑实现'),
       max_turns: 40, produces_code: true, allow_test_scripts: false,
       extra_prompt: getRoleTemplate('backend'),
-      llm: { provider: '', model: '', base_url: '', api_key: '', api_key_masked: '', api_key_configured: false },
+      llm: { provider: '', model: '', base_url: '', api_key: '', api_key_masked: '', api_key_configured: false, reasoning_effort: '' },
     },
     frontend_default: {
       id: 'frontend_default', name: it('前端开发'), role: 'frontend',
       description: it('负责前端页面组件、状态管理与接口联调'),
       max_turns: 40, produces_code: true, allow_test_scripts: false,
       extra_prompt: getRoleTemplate('frontend'),
-      llm: { provider: '', model: '', base_url: '', api_key: '', api_key_masked: '', api_key_configured: false },
+      llm: { provider: '', model: '', base_url: '', api_key: '', api_key_masked: '', api_key_configured: false, reasoning_effort: '' },
     },
     qa_default: {
       id: 'qa_default', name: it('测试工程师'), role: 'qa',
       description: it('负责前后端联调测试、新建 Bug 任务与回归验收'),
       max_turns: 35, produces_code: false, allow_test_scripts: false,
       extra_prompt: getRoleTemplate('qa'),
-      llm: { provider: '', model: '', base_url: '', api_key: '', api_key_masked: '', api_key_configured: false },
+      llm: { provider: '', model: '', base_url: '', api_key: '', api_key_masked: '', api_key_configured: false, reasoning_effort: '' },
     },
   }
   const source = (profs && Object.keys(profs).length > 0) ? profs : defaults
@@ -1814,6 +1820,7 @@ function syncProfilesDraft(profs: Record<string, any> | undefined): void {
         api_key_masked: vLlm.api_key_masked || '',
         api_key_configured: !!vLlm.api_key_configured,
         tool_protocol: vLlm.tool_protocol || '',
+        reasoning_effort: vLlm.reasoning_effort || '',
       },
     }
   }
@@ -1840,7 +1847,7 @@ function addProfile(): void {
     produces_code: true,
     allow_test_scripts: false,
     extra_prompt: getRoleTemplate('custom'),
-    llm: { provider: '', model: '', base_url: '', api_key: '', api_key_masked: '', api_key_configured: false, tool_protocol: '' },
+    llm: { provider: '', model: '', base_url: '', api_key: '', api_key_masked: '', api_key_configured: false, tool_protocol: '', reasoning_effort: '' },
   }
   editingProfileId.value = id
 }
@@ -1874,7 +1881,7 @@ function fillBuiltinProfiles(): void {
       produces_code: w.code,
       allow_test_scripts: false,
       extra_prompt: getRoleTemplate(w.role),
-      llm: { provider: '', model: '', base_url: '', api_key: '', api_key_masked: '', api_key_configured: false, tool_protocol: '' },
+      llm: { provider: '', model: '', base_url: '', api_key: '', api_key_masked: '', api_key_configured: false, tool_protocol: '', reasoning_effort: '' },
     }
     added++
   }
@@ -1958,18 +1965,21 @@ async function saveProfiles(): Promise<void> {
         allow_test_scripts: !!p.allow_test_scripts,
         extra_prompt: p.extra_prompt.trim(),
       }
-      if (p.llm && (p.llm.model.trim() || p.llm.provider || p.llm.base_url.trim() || profilesTouchedKeys[pid])) {
+      if (p.llm && (p.llm.model.trim() || p.llm.provider || p.llm.base_url.trim()
+          || p.llm.reasoning_effort || profilesTouchedKeys[pid])) {
         const mObj: any = {}
         if (p.llm.provider) mObj.provider = p.llm.provider
         if (p.llm.model.trim()) mObj.model = p.llm.model.trim()
         if (p.llm.base_url.trim()) mObj.base_url = p.llm.base_url.trim()
         if (profilesTouchedKeys[pid]) mObj.api_key = p.llm.api_key || ''
         if (p.llm.tool_protocol) mObj.tool_protocol = p.llm.tool_protocol
+        if (p.llm.reasoning_effort) mObj.reasoning_effort = p.llm.reasoning_effort
         pData.llm = mObj
       }
       payload[pid] = pData
     }
     await api.config({ agent_profiles: payload })
+    await import('../store').then(m => m.refresh(true))
     message()?.(it('Agent 角色预设池已保存并生效'))
     for (const k of Object.keys(profilesTouchedKeys)) delete profilesTouchedKeys[k]
   } catch (e: any) {
@@ -1995,6 +2005,8 @@ async function saveLlm(): Promise<void> {
       temperature: draft.temperature,
       max_tokens: draft.max_tokens, max_context_tokens: draft.max_context_tokens,
       enable_thinking: draft.enable_thinking,
+      reasoning_effort: tierCapability(draft.provider, draft.model).supported
+        ? draft.reasoning_effort : '',
       timeout_seconds: draft.timeout_seconds,
       retry_count: draft.retry_count,
       retry_cooldown_seconds: draft.retry_cooldown_seconds,
@@ -2051,6 +2063,9 @@ async function saveReview(): Promise<void> {
       provider: reviewDraft.provider,
       base_url: reviewDraft.base_url.trim(),
       model: reviewDraft.model.trim(),
+      enable_thinking: reviewDraft.enable_thinking,
+      reasoning_effort: tierCapability(reviewDraft.provider, reviewDraft.model).supported
+        ? reviewDraft.reasoning_effort : '',
       ...(reviewKeyTouched.value ? { api_key: reviewDraft.api_key.trim() } : {}),
       ...(reviewDraft.tool_protocol ? { tool_protocol: reviewDraft.tool_protocol } : {}),
     } : null
@@ -2246,6 +2261,10 @@ async function refreshExchangeRate(): Promise<void> {
     else message()?.(r.refreshed ? it('汇率已更新') : it('汇率更新失败，继续使用现有汇率'),
                       r.refreshed ? 'success' : 'warning')
     await import('../store').then(m => m.refresh(true))
+    // auto 模式下后端会把回退值同步为最近一次成功汇率，刷新后同步到草稿，避免界面仍显示旧默认值
+    if (r.refreshed && draft.budget_rate_source === 'auto' && r.rate_info?.rate) {
+      draft.budget_usd_rate = Number(Number(r.rate_info.rate).toFixed(4))
+    }
   } catch (e: any) { message()?.(e.message, 'error') }
   finally { budgetRateRefreshing.value = false }
 }
@@ -2922,6 +2941,7 @@ async function testModel(): Promise<void> {
 
 function onModelPick(v: string | null): void {
   draft.model = (v || '').trim()
+  if (!tierCapability(draft.provider, draft.model).supported) draft.reasoning_effort = ''
   if (!draft.model) return
   const m = modelSpecs.value.find(x => x.id.toLowerCase() === draft.model.toLowerCase())
   if (!m) return
@@ -2940,6 +2960,18 @@ const protocolOptions = computed(() => [
   { label: it('native — 原生 function calling（默认）'), value: 'native' },
   { label: it('text — 文本协议兜底（解析器互斥的中转用）'), value: 'text' },
 ])
+
+// ---- 模型推理档位（仅对支持的厂商模型显示） ----
+const mainThinkingEnabled = computed(() => !!store.state?.llm?.enable_thinking)
+const overrideTierOptions = computed(() => tierSelectOptions(it('继承上级（留空）')))
+const tierOptions = computed(() => tierSelectOptions())
+const llmTierCap = computed(() => tierCapability(draft.provider, draft.model))
+const reviewTierCap = computed(() => tierCapability(reviewDraft.provider, reviewDraft.model))
+function profileTierCap(prof: any) {
+  const provider = prof?.llm?.provider || store.state?.llm?.provider || 'openai'
+  const model = prof?.llm?.model || store.state?.llm?.model || draft.model || ''
+  return tierCapability(provider, model)
+}
 </script>
 
 <template>
@@ -3035,8 +3067,16 @@ const protocolOptions = computed(() => [
       <label class="checkline" style="margin-bottom: 10px">
         <NSwitch v-model:value="draft.enable_thinking" />
         {{ it('请求侧开启模型思考') }}
-        <span class="hint">{{ it('默认关闭：DeepSeek-R1 等推理模型会自动返回思考内容，无需开启。anthropic 需此项才会返回 thinking 块（预留一半 max_tokens 作思考预算）；OpenAI 兼容服务按 Qwen（enable_thinking）/ GLM（thinking）约定传参，不支持的服务请勿开启。') }}</span>
+        <span class="hint">{{ it('默认关闭：DeepSeek-R1 等推理模型会自动返回思考内容，无需开启。anthropic 需此项才会返回 thinking 块（默认预留一半 max_tokens，可在下方选择档位调整）；OpenAI 兼容服务按 Qwen（enable_thinking）/ GLM（thinking）约定传参，不支持的服务请勿开启。') }}</span>
       </label>
+      <div class="frow" v-if="llmTierCap.supported" style="margin-bottom: 10px">
+        <div class="f1">
+          <label>{{ it('模型推理档位 reasoning_effort（仅支持的厂商模型显示）') }}</label>
+          <NSelect v-model:value="draft.reasoning_effort" :options="tierOptions"
+                   :disabled="llmTierCap.needsThinking && !draft.enable_thinking" />
+          <div class="hint">{{ tierHintText(llmTierCap) }}</div>
+        </div>
+      </div>
       <div class="frow" style="margin-bottom: 10px">
         <div class="f1">
           <label>{{ it('工具调用协议（OpenAI 兼容协议）') }}</label>
@@ -3070,8 +3110,10 @@ const protocolOptions = computed(() => [
             </div>
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; gap:8px; flex-wrap:wrap;">
               <span class="hint">{{ it('配置不同专业职能角色的专属大模型与能力边界，进驻任意项目时可自由选用或局部微调。') }}</span>
-              <NButton size="small" secondary @click="fillBuiltinProfiles">{{ it('补齐全部内置角色预设') }}</NButton>
-              <NButton size="small" type="primary" secondary @click="addProfile">{{ it('+ 新建角色预设') }}</NButton>
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-left:auto;">
+                <NButton size="small" secondary @click="fillBuiltinProfiles">{{ it('补齐全部内置角色预设') }}</NButton>
+                <NButton size="small" type="primary" secondary @click="addProfile">{{ it('+ 新建角色预设') }}</NButton>
+              </div>
             </div>
 
             <div class="profiles-container">
@@ -3136,6 +3178,15 @@ const protocolOptions = computed(() => [
                     <div class="f14">
                       <label>{{ it('接口 base_url（留空继承全局）') }}</label>
                       <NInput v-model:value="prof.llm.base_url" placeholder="https://api.deepseek.com/v1" />
+                    </div>
+                  </div>
+
+                  <div class="frow" v-if="profileTierCap(prof).supported" style="margin-top: 8px">
+                    <div class="f1">
+                      <label>{{ it('模型推理档位（留空继承上级）') }}</label>
+                      <NSelect v-model:value="prof.llm.reasoning_effort" :options="overrideTierOptions"
+                               :disabled="profileTierCap(prof).needsThinking && !mainThinkingEnabled" />
+                      <div class="hint">{{ tierHintText(profileTierCap(prof)) }}</div>
                     </div>
                   </div>
 
@@ -3492,7 +3543,7 @@ const protocolOptions = computed(() => [
                       :loading="budgetRateRefreshing" @click="refreshExchangeRate">{{ it('立即更新') }}</NButton>
             </div>
             <div class="hint">
-              {{ it('手动汇率在自动获取失败时使用') }}
+              {{ it('自动获取成功时会同步为此汇率；获取失败时作为回退值使用（可手动调整）') }}
               <template v-if="budgetRateLive"> · {{ it('当前生效汇率') }} {{ budgetRateLive.rate.toFixed(4) }}
                 <template v-if="budgetRateSourceLabel">（{{ budgetRateSourceLabel }}<template v-if="budgetRateLive.fetched_at">，{{ it('更新于') }} {{ fmtRateTime(budgetRateLive.fetched_at) }}</template>）</template>
                 <template v-if="budgetRateLive.stale && budgetRateLive.source !== 'fallback'"> · {{ it('可能已过期，正在使用上次的值') }}</template>
@@ -3918,6 +3969,19 @@ const protocolOptions = computed(() => [
                     :show-password-on="reviewDraft.api_key ? 'click' : undefined"
                     :placeholder="reviewKeyConfigured && reviewKeyMasked ? tFmt('已配置（{p0}），留空保持原值', { p0: reviewKeyMasked }) : it('审查模型服务密钥')"
                     @update:value="reviewKeyTouched = true" /></div>
+        </div>
+        <label class="checkline" style="margin-top: 6px">
+          <NSwitch v-model:value="reviewDraft.enable_thinking" />
+          {{ it('请求侧开启模型思考（审查模型）') }}
+          <span class="hint">{{ it('默认关闭：审查模型通常无需开启；Anthropic 审查模型需开启后才返回 thinking 块并应用档位。') }}</span>
+        </label>
+        <div class="frow" v-if="reviewTierCap.supported" style="margin-bottom: 10px">
+          <div class="f1">
+            <label>{{ it('模型推理档位 reasoning_effort（仅支持的厂商模型显示）') }}</label>
+            <NSelect v-model:value="reviewDraft.reasoning_effort" :options="tierOptions"
+                     :disabled="reviewTierCap.needsThinking && !reviewDraft.enable_thinking" />
+            <div class="hint">{{ tierHintText(reviewTierCap) }}</div>
+          </div>
         </div>
         <div class="frow">
           <div class="f1"><label>{{ it('单次审查轮数上限（max_turns）') }}</label>

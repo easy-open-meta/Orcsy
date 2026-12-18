@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 from . import masking, notify
 from .auth import hash_new_password, is_password_hashed, verify_password
 from .concurrency import configure_limiter
+from .model_tiers import normalize_reasoning_effort
 from .secret_store import (ALERT_SMTP_SECRET_REF, ALERT_WEBHOOK_SECRET_REF,
                            LLM_SECRET_REF, REVIEW_SECRET_REF,
                            get_secret_store, make_ref, prepare_llm_mapping)
@@ -171,6 +172,8 @@ def save_settings(state: AppState, data: dict) -> dict:
                        or state.config.llm.tool_protocol)
         if protocol not in ("native", "text"):
             raise ValueError(f"llm.tool_protocol 只能是 native 或 text（当前：{protocol}）。")
+        reasoning_effort = normalize_reasoning_effort(
+            llm.get("reasoning_effort", state.config.llm.reasoning_effort))
         try:
             retry_count = int(llm.get("retry_count", state.config.llm.retry_count))
             retry_cooldown = int(llm.get("retry_cooldown_seconds",
@@ -192,6 +195,7 @@ def save_settings(state: AppState, data: dict) -> dict:
             max_context_tokens=max_context,
             enable_thinking=bool(llm.get("enable_thinking",
                                          state.config.llm.enable_thinking)),
+            reasoning_effort=reasoning_effort,
             timeout_seconds=ts,
             retry_count=retry_count,
             retry_cooldown_seconds=retry_cooldown,
@@ -716,6 +720,14 @@ def save_settings(state: AppState, data: dict) -> dict:
             rev_data.setdefault(
                 "api_key_ref",
                 state.config.review.llm.api_key_ref if state.config.review.llm else "")
+            # 未随请求提交的档位/思考开关保持原值，避免修改其它审查项时被静默重置
+            if state.config.review.llm:
+                rev_data.setdefault(
+                    "enable_thinking",
+                    state.config.review.llm.enable_thinking)
+                rev_data.setdefault(
+                    "reasoning_effort",
+                    state.config.review.llm.reasoning_effort)
             rev_llm = _coerce_llm_cfg(rev_data, require_api_key=False,
                                       context="review.llm")
             if "api_key" in rev_llm_raw:

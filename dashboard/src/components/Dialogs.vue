@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { NButton, NCheckbox, NInput, NInputNumber, NModal, NSelect, NSpin, NSwitch, NTag, useDialog, useMessage } from 'naive-ui'
+import { NButton, NCheckbox, NDropdown, NInput, NInputNumber, NModal, NSelect, NSpin, NSwitch, NTag, useDialog, useMessage } from 'naive-ui'
 import { computed, nextTick, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { api, ConflictError, type BatchCreateItemT, type BatchCreateResultT, type DirListing, type ModelInfo, type PermissionMode, type RunDetailT, type RunSummaryT, type TaskApprovalT, type TaskDepT, type TaskSourcePreviewItemT, type TaskSourceScopeT, type TaskSourceSyncResultT, type TaskTransactionInfoT, type TeamMemberT } from '../api'
 import { PRI_COLOR } from '../theme'
@@ -7,6 +7,7 @@ import { isMobile, viewportHeight } from '../mobile'
 import { miIcon } from '../mi'
 import { beginRestartWait, navigateTo, openTaskView, refresh, ui, store } from '../store'
 import { tNow as t, tFmt } from '../lang'
+import { tierCapability, tierHintText, tierSelectOptions, type ReasoningEffort } from '../modelTiers'
 import ProjectFormSection from './project/ProjectFormSection.vue'
 import ProviderHelp from './ProviderHelp.vue'
 import TaskComments from './TaskComments.vue'
@@ -61,6 +62,7 @@ interface TeamMemberDraft {
   description: string
   ll_model: string
   ll_protocol: string
+  ll_reasoning_effort: string
   ll_base: string
   ll_key: string
   ll_key_masked: string
@@ -79,6 +81,7 @@ const pDraft = reactive({
   // 专属模型绑定：use_llm 关=跟随全局；开=部分覆盖（空字段仍继承全局）
   use_llm: false, ll_provider: '' as '' | 'openai' | 'anthropic',
   ll_protocol: '' as '' | 'native' | 'text',
+  ll_reasoning_effort: '' as ReasoningEffort,
   ll_base: '', ll_key: '', ll_model: '',
   // 远程仓库绑定：拉取 open Issues 入任务队列（单向）；token 与账号密码二选一；
   // repo_auto_pull 为自动拉取间隔（分钟，0=仅手动）
@@ -96,6 +99,7 @@ const pDraft = reactive({
   use_review: false, review_ll_provider: '' as '' | 'openai' | 'anthropic',
   review_ll_base: '', review_ll_key: '', review_ll_model: '',
   review_ll_protocol: '' as '' | 'native' | 'text',
+  review_ll_reasoning_effort: '' as ReasoningEffort,
   review_rounds: null as number | null,
   debug_hosts_text: '',
   use_cam: false,
@@ -131,6 +135,8 @@ const pDraft = reactive({
 })
 
 const teamMemberKeyTouched = reactive<Record<string, boolean>>({})
+// 项目小组成员卡折叠：与全局预设池一致，同一时间只展开一名成员
+const expandedTeamMemberId = shallowRef<string | null>(null)
 const gitIniting = shallowRef(false)
 
 // 项目 Git 状态（/api/state）：外部 Harness 依赖每任务 worktree 隔离，
@@ -215,6 +221,48 @@ const globalProfileOptions = computed(() => {
   }))
 })
 
+const globalProfileAddOptions = computed(() => {
+  const profs = store.state?.agent_profiles || {}
+  return Object.values(profs).map(p => ({
+    key: p.id,
+    label: `${p.name} (${(p.role || 'custom').toUpperCase()})`,
+  }))
+})
+
+function nextTeamMemberId(profileId: string): string {
+  const root = String(profileId || 'member').trim()
+    .replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^[_-]+/, '').slice(0, 36) || 'member'
+  const used = new Set(pDraft.team.members.map(m => m.id))
+  if (!used.has(root)) return root
+  let n = 2
+  while (used.has(`${root}_${n}`)) n++
+  return `${root}_${n}`
+}
+
+function addTeamMemberFromProfile(profileId: string): void {
+  const prof = store.state?.agent_profiles?.[profileId]
+  if (!prof) return
+  const id = nextTeamMemberId(profileId)
+  pDraft.team.members.push({
+    id, profile: profileId, enabled: true,
+    name: prof.name || '', role: prof.role || 'custom', description: prof.description || '',
+    ll_model: '', ll_protocol: '', ll_reasoning_effort: '', ll_base: '', ll_key: '', ll_key_masked: '',
+    allow_test_scripts: false, extra_prompt: '',
+    produces_code: null, runner: '', harness: '',
+  })
+  expandedTeamMemberId.value = id
+  message.success(tFmt('已从全局预设添加成员：{p0}', { p0: prof.name || profileId }))
+}
+
+function onMemberProfileChange(m: TeamMemberDraft, profileId: string | null): void {
+  m.profile = profileId || ''
+  const prof = profileId ? store.state?.agent_profiles?.[profileId] : undefined
+  if (!prof) return
+  if (!m.name.trim()) m.name = prof.name || ''
+  if (!m.role || m.role === 'custom') m.role = prof.role || 'custom'
+  if (!m.description.trim()) m.description = prof.description || ''
+}
+
 function addTeamMember(): void {
   const base = 'custom'
   let id = base
@@ -226,10 +274,11 @@ function addTeamMember(): void {
   }
   pDraft.team.members.push({
     id, profile: '', enabled: true, name: '', role: 'custom',
-    description: '', ll_model: '', ll_protocol: '', ll_base: '', ll_key: '', ll_key_masked: '',
+    description: '', ll_model: '', ll_protocol: '', ll_reasoning_effort: '', ll_base: '', ll_key: '', ll_key_masked: '',
     allow_test_scripts: false, extra_prompt: '',
     produces_code: null, runner: '', harness: '',
   })
+  expandedTeamMemberId.value = id
 }
 
 // 新建项目默认小组成员：内置角色逐个绑定同名预设（预设不存在则留空自定义配置）。
@@ -250,12 +299,14 @@ function defaultTeamMembers(): TeamMemberDraft[] {
     id: r.id, profile: r.profile in profs ? r.profile : '', enabled: true,
     name: '', role: r.role, description: '', ll_model: '', ll_key: '',
     ll_key_masked: '', allow_test_scripts: false, extra_prompt: '',
-    ll_protocol: '', ll_base: '',
+    ll_protocol: '', ll_reasoning_effort: '', ll_base: '',
     produces_code: null, runner: '', harness: '',
   }))
 }
 
 function removeTeamMember(idx: number): void {
+  const removed = pDraft.team.members[idx]
+  if (removed && expandedTeamMemberId.value === removed.id) expandedTeamMemberId.value = null
   pDraft.team.members.splice(idx, 1)
 }
 
@@ -524,6 +575,7 @@ const pVisible = computed({
 watch(() => ui.projectDlg, (dlg) => {
   if (!dlg) return
   pDraft.err = ''
+  expandedTeamMemberId.value = null
   const p = dlg.original ? store.state?.projects.find(x => x.name === dlg.original) : null
   pDraft.name = p?.name ?? ''
   pDraft.path = p?.path ?? ''
@@ -542,6 +594,7 @@ watch(() => ui.projectDlg, (dlg) => {
   pDraft.ll_key = ''  // 不回填明文：只显示掩码占位，留空即保持原值
   llKeyTouched.value = false
   pDraft.ll_model = pl?.model ?? ''
+  pDraft.ll_reasoning_effort = (pl?.reasoning_effort || '') as ReasoningEffort
   pModels.value = []
   const pr = p?.repo ?? null
   pDraft.use_repo = !!pr
@@ -578,6 +631,7 @@ watch(() => ui.projectDlg, (dlg) => {
   pDraft.review_ll_key = ''  // 不回填明文：掩码占位，留空保持原值
   reviewKeyTouched.value = false
   pDraft.review_ll_model = prl?.model ?? ''
+  pDraft.review_ll_reasoning_effort = (prl?.reasoning_effort || '') as ReasoningEffort
   pDraft.review_rounds = p?.review_max_rounds ?? null
   pDraft.debug_hosts_text = (p?.debug_allowed_hosts ?? []).join('\n')
   pDraft.use_cam = p?.commit_and_merge !== undefined && p?.commit_and_merge !== null
@@ -629,6 +683,7 @@ watch(() => ui.projectDlg, (dlg) => {
       description: m.description || '',
       ll_model: m.llm?.model || '',
       ll_protocol: m.llm?.tool_protocol || '',
+      ll_reasoning_effort: m.llm?.reasoning_effort || '',
       ll_base: m.llm?.base_url || '',
       ll_key: '',
       ll_key_masked: m.llm?.api_key_masked || '',
@@ -657,6 +712,26 @@ const pModels = ref<ModelInfo[]>([])
 const pFetching = shallowRef(false)
 const pTesting = shallowRef(false)
 const pModelOptions = computed(() => pModels.value.map(m => ({ label: m.id, value: m.id })))
+// ---- 模型推理档位（仅对支持的厂商模型显示；留空 = 继承上级） ----
+const overrideTierOptions = computed(() => tierSelectOptions(t('继承上级（留空）')))
+const mainThinkingEnabled = computed(() => !!store.state?.llm?.enable_thinking)
+const reviewThinkingEnabled = computed(() => !!store.state?.review_cfg?.enable_thinking)
+const projectTierCap = computed(() => tierCapability(
+  pDraft.ll_provider || store.state?.llm?.provider || 'openai',
+  pDraft.ll_model.trim() || store.state?.llm?.model || '',
+))
+const reviewTierCap = computed(() => tierCapability(
+  pDraft.review_ll_provider || store.state?.review_cfg?.provider || 'openai',
+  pDraft.review_ll_model.trim() || store.state?.review_cfg?.model || '',
+))
+function memberTierCap(m: TeamMemberDraft) {
+  const prof = m.profile ? store.state?.agent_profiles?.[m.profile] : null
+  const projProvider = pDraft.use_llm ? pDraft.ll_provider : ''
+  const projModel = pDraft.use_llm ? pDraft.ll_model.trim() : ''
+  const provider = prof?.llm?.provider || projProvider || store.state?.llm?.provider || 'openai'
+  const model = m.ll_model.trim() || prof?.llm?.model || projModel || store.state?.llm?.model || ''
+  return tierCapability(provider, model)
+}
 // 选项标签随语言切换更新（tNow 一次性取值，须包 computed）
 const llProviderOptions = computed(() => [
   { label: t('继承全局'), value: '' },
@@ -1266,6 +1341,8 @@ async function saveProject(): Promise<void> {
         ...(pDraft.ll_provider ? { provider: pDraft.ll_provider } : {}),
         ...(pDraft.ll_base.trim() ? { base_url: pDraft.ll_base.trim() } : {}),
         ...(pDraft.ll_protocol ? { tool_protocol: pDraft.ll_protocol } : {}),
+        ...(pDraft.ll_reasoning_effort && projectTierCap.value.supported
+          ? { reasoning_effort: pDraft.ll_reasoning_effort } : {}),
         ...(llKeyTouched.value ? { api_key: pDraft.ll_key.trim() } : {}),
         ...(pDraft.ll_model.trim() ? { model: pDraft.ll_model.trim() } : {}),
       } : null,
@@ -1302,6 +1379,8 @@ async function saveProject(): Promise<void> {
         ...(pDraft.review_ll_provider ? { provider: pDraft.review_ll_provider } : {}),
         ...(pDraft.review_ll_base.trim() ? { base_url: pDraft.review_ll_base.trim() } : {}),
         ...(pDraft.review_ll_protocol ? { tool_protocol: pDraft.review_ll_protocol } : {}),
+        ...(pDraft.review_ll_reasoning_effort && reviewTierCap.value.supported
+          ? { reasoning_effort: pDraft.review_ll_reasoning_effort } : {}),
         ...(reviewKeyTouched.value ? { api_key: pDraft.review_ll_key.trim() } : {}),
         ...(pDraft.review_ll_model.trim() ? { model: pDraft.review_ll_model.trim() } : {}),
       } : null,
@@ -1355,11 +1434,14 @@ async function saveProject(): Promise<void> {
             runner: m.runner,
             harness: m.runner === 'external' ? m.harness.trim() : '',
           }
-          if (m.ll_model.trim() || m.ll_protocol || m.ll_base.trim() || teamMemberKeyTouched[m.id]) {
+          const memberTier = m.ll_reasoning_effort && memberTierCap(m).supported
+            ? m.ll_reasoning_effort : ''
+          if (m.ll_model.trim() || m.ll_protocol || m.ll_base.trim() || memberTier || teamMemberKeyTouched[m.id]) {
             const mLlm: any = {}
             if (m.ll_model.trim()) mLlm.model = m.ll_model.trim()
             if (teamMemberKeyTouched[m.id]) mLlm.api_key = m.ll_key.trim()
             if (m.ll_protocol) mLlm.tool_protocol = m.ll_protocol
+            if (memberTier) mLlm.reasoning_effort = memberTier
             if (m.ll_base.trim()) mLlm.base_url = m.ll_base.trim()
             mObj.llm = mLlm
           }
@@ -2735,29 +2817,44 @@ async function newFolder(): Promise<void> {
 
         <!-- 小组成员列表 -->
         <div style="margin-top:10px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px; flex-wrap:wrap;">
             <span style="font-weight:600; font-size:12px; color:var(--text)">{{ t('小组成员名册与专属模型配置：') }}</span>
-            <NButton size="tiny" quaternary type="primary" @click="addTeamMember">{{ t('+ 添加成员') }}</NButton>
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <NDropdown trigger="click" :options="globalProfileAddOptions"
+                         :disabled="!globalProfileAddOptions.length"
+                         @select="addTeamMemberFromProfile">
+                <NButton size="tiny" quaternary type="primary" :disabled="!globalProfileAddOptions.length">{{ t('+ 从全局预设添加') }}</NButton>
+              </NDropdown>
+              <NButton size="tiny" quaternary type="primary" @click="addTeamMember">{{ t('+ 添加成员') }}</NButton>
+            </div>
           </div>
+          <div class="hint" style="margin-bottom:6px">{{ t('全局预设池新增角色后，可用「从全局预设添加」手动加入本项目小组成员。') }}</div>
 
           <div style="display:flex; flex-direction:column; gap:8px;">
             <div v-for="(m, mIdx) in pDraft.team.members" :key="m.id" style="border:1px solid var(--line); border-radius:6px; padding:8px 10px; background:var(--card);">
-              <div class="tm-head" style="display:flex; justify-content:space-between; align-items:center;">
+              <div class="tm-head" style="display:flex; justify-content:space-between; align-items:center; cursor:pointer;"
+                   @click="m.enabled && (expandedTeamMemberId = expandedTeamMemberId === m.id ? null : m.id)">
                 <div style="display:flex; align-items:center; gap:6px;">
-                  <NSwitch size="small" v-model:value="m.enabled" />
+                  <span @click.stop><NSwitch size="small" v-model:value="m.enabled" /></span>
                   <span style="font-weight:600; font-size:12px; display:inline-flex; align-items:center;"><i class="ms sm">{{ getMemberRoleIcon(m.role || m.id) }}</i> {{ m.name || m.id }}</span>
                   <NTag size="tiny" round type="info">{{ (m.role || m.id).toUpperCase() }}</NTag>
                   <NTag size="tiny" round :bordered="false" style="font-family:Consolas, monospace; font-size:10.5px; background:rgba(128,128,160,0.12); color:var(--dim);">id: {{ m.id }}</NTag>
                 </div>
-                <div style="display:flex; align-items:center; gap:6px;">
+                <div style="display:flex; align-items:center; gap:6px;" @click.stop>
                   <NButton size="tiny" quaternary type="error" @click="removeTeamMember(mIdx)">{{ t('删除') }}</NButton>
+                  <span v-if="m.enabled" style="font-size:11px; color:var(--dim); display:inline-flex; align-items:center; gap:2px;">
+                    <i class="ms sm">{{ expandedTeamMemberId === m.id ? 'expand_less' : 'edit' }}</i>
+                    {{ expandedTeamMemberId === m.id ? t('收起') : t('编辑') }}
+                  </span>
                 </div>
               </div>
 
+              <template v-if="m.enabled && expandedTeamMemberId === m.id">
               <div v-if="m.enabled" class="tm-grid" style="margin-top:8px; display:grid; grid-template-columns: 1fr 1fr; gap:8px;">
                 <div>
                   <label style="font-size:11px">{{ t('引用全局预设') }}</label>
-                  <NSelect size="small" v-model:value="m.profile" :options="globalProfileOptions" clearable :placeholder="t('自定义配置')" />
+                  <NSelect size="small" v-model:value="m.profile" :options="globalProfileOptions" clearable :placeholder="t('自定义配置')"
+                           @update:value="(v: string | null) => onMemberProfileChange(m, v)" />
                 </div>
                 <div>
                   <label style="font-size:11px">{{ t('角色类型') }}</label>
@@ -2809,6 +2906,12 @@ async function newFolder(): Promise<void> {
                   { label: 'text — 文本协议兜底（解析器互斥的中转用）', value: 'text' },
                 ]" />
               </div>
+              <div v-if="memberTierCap(m).supported" style="margin-top:6px">
+                <label style="font-size:11px">{{ t('模型推理档位（留空 = 继承预设/项目/全局）') }}</label>
+                <NSelect size="small" v-model:value="m.ll_reasoning_effort" :options="overrideTierOptions"
+                         :disabled="memberTierCap(m).needsThinking && !mainThinkingEnabled" />
+                <div class="hint">{{ tierHintText(memberTierCap(m)) }}</div>
+              </div>
 
               <div v-if="m.enabled" style="margin-top:6px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px;">
@@ -2825,6 +2928,7 @@ async function newFolder(): Promise<void> {
                   <span style="font-size:11.5px">{{ t('允许 QA 编写自动化测试脚本并纳入提交') }}</span>
                 </label>
               </div>
+              </template>
             </div>
           </div>
         </div>
@@ -2859,6 +2963,14 @@ async function newFolder(): Promise<void> {
           <NInput v-model:value="pDraft.ll_key" type="password"
                   :show-password-on="pDraft.ll_key ? 'click' : undefined"
                   :placeholder="llKeyPlaceholder" @update:value="llKeyTouched = true" /></div>
+      </div>
+      <div class="duo" v-if="projectTierCap.supported">
+        <div class="f1">
+          <label>{{ t('模型推理档位（留空继承全局）') }}</label>
+          <NSelect v-model:value="pDraft.ll_reasoning_effort" :options="overrideTierOptions"
+                   :disabled="projectTierCap.needsThinking && !mainThinkingEnabled" />
+          <div class="hint">{{ tierHintText(projectTierCap) }}</div>
+        </div>
       </div>
       <div class="hint" v-if="pDraft.ll_provider === 'anthropic'">
         {{ t('Anthropic 协议：程序自动补 /v1（已含 /v1 则不重复）；多数兼容服务不提供 /models 列表端点，拉取 404 时直接手填模型名即可。') }}
@@ -2899,6 +3011,14 @@ async function newFolder(): Promise<void> {
           <NInput v-model:value="pDraft.review_ll_key" type="password"
                   :show-password-on="pDraft.review_ll_key ? 'click' : undefined"
                   :placeholder="reviewKeyPlaceholder" @update:value="reviewKeyTouched = true" /></div>
+      </div>
+      <div class="duo" v-if="reviewTierCap.supported">
+        <div class="f1">
+          <label>{{ t('模型推理档位（留空继承全局）') }}</label>
+          <NSelect v-model:value="pDraft.review_ll_reasoning_effort" :options="overrideTierOptions"
+                   :disabled="reviewTierCap.needsThinking && !reviewThinkingEnabled" />
+          <div class="hint">{{ tierHintText(reviewTierCap) }}</div>
+        </div>
       </div>
       <div class="duo">
         <div class="f1"><label>{{ t('返工审查轮数上限（-1 表示不上限）') }}</label>

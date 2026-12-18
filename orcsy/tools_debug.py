@@ -316,187 +316,187 @@ def tool_browser_close(ctx: ToolContext, args: dict) -> str:
 
 DEBUG_TOOLS: dict[str, tuple[str, dict, object]] = {
     "dev_server_start": (
-        "在后台启动一个本地开发/测试服务（如 npm run dev、python app.py），支持自动分配端口。"
-        "命令或参数中可使用 {PORT} 占位符，系统会自动替换为分配的端口并在环境变量中注入 PORT。"
-        "可配置 ready_url（如 http://127.0.0.1:{PORT}/health）等待服务就绪。",
+        "Start a local dev/test service in the background (e.g. npm run dev, python app.py), with automatic port allocation."
+        " Use {PORT} in the command or arguments; the system replaces it with the allocated port and sets PORT in the environment."
+        " Optionally configure ready_url (e.g. http://127.0.0.1:{PORT}/health) to wait for readiness.",
         {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "服务标识名，如 web、api"},
+                "name": {"type": "string", "description": "Service identifier, e.g. web, api"},
                 "command": {"type": "array", "items": {"type": "string"},
-                            "description": "启动命令参数列表，支持 {PORT} 占位符，如 [\"npm\", \"run\", \"dev\", \"--\", \"--port\", \"{PORT}\"]"},
-                "cwd": {"type": "string", "description": "工作目录（相对项目根，默认 .）"},
-                "ready_url": {"type": "string", "description": "可选健康探测 URL，支持 {PORT}，如 http://127.0.0.1:{PORT}/"},
-                "ready_timeout_seconds": {"type": "integer", "description": "就绪超时（秒，默认 60）"},
-                "env": {"type": "object", "description": "可选额外注入的环境变量键值对"},
+                            "description": "Command argv list, supports {PORT}, e.g. [\"npm\", \"run\", \"dev\", \"--\", \"--port\", \"{PORT}\"]"},
+                "cwd": {"type": "string", "description": "Working directory (relative to project root, default .)"},
+                "ready_url": {"type": "string", "description": "Optional health-check URL, supports {PORT}, e.g. http://127.0.0.1:{PORT}/"},
+                "ready_timeout_seconds": {"type": "integer", "description": "Readiness timeout seconds (default 60)"},
+                "env": {"type": "object", "description": "Optional extra environment variables"},
             },
             "required": ["name", "command"],
         },
         tool_dev_server_start,
     ),
     "dev_server_logs": (
-        "读取指定后台开发服务的最新标准输出与错误日志，用于排查服务运行状态或错误堆栈。",
+        "Read latest stdout/stderr logs of a background dev service to inspect status or stack traces.",
         {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "服务名称"},
-                "tail": {"type": "integer", "description": "返回最新日志行数，默认 80"},
-                "since_last": {"type": "boolean", "description": "是否仅返回自上次读取以来的新增日志，默认 false"},
+                "name": {"type": "string", "description": "Service name"},
+                "tail": {"type": "integer", "description": "Number of latest log lines, default 80"},
+                "since_last": {"type": "boolean", "description": "Only return lines added since the last read, default false"},
             },
             "required": ["name"],
         },
         tool_dev_server_logs,
     ),
     "dev_server_stop": (
-        "停止后台运行的开发服务。建议在测试任务交付前停止启动的服务；若未停止，任务结束时系统也会自动清理。",
+        "Stop a background dev service. Prefer stopping started services before finishing; if not stopped, the system cleans them up at task end.",
         {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "要停止的服务名称，留空则停止所有后台服务"},
+                "name": {"type": "string", "description": "Service name to stop; empty stops all background services"},
             },
             "required": [],
         },
         tool_dev_server_stop,
     ),
     "http_request": (
-        "对本地或内网开发服务发起 HTTP 请求，调试 REST/GraphQL 接口或测试服务状态。"
-        "受主机白名单限制（默认仅允许 localhost / 127.0.0.1 等调试主机），支持方法、请求头、JSON/文本 Body 及 Cookie 会话保持。",
+        "Send an HTTP request to a local/intranet dev service to debug REST/GraphQL APIs or check service health."
+        " Restricted by host allowlist (default only localhost / 127.0.0.1 etc.); supports method, headers, JSON/text body, and cookie sessions.",
         {
             "type": "object",
             "properties": {
-                "url": {"type": "string", "description": "请求目标 URL，如 http://127.0.0.1:8080/api/v1/users"},
+                "url": {"type": "string", "description": "Target URL, e.g. http://127.0.0.1:8080/api/v1/users"},
                 "method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
-                           "description": "HTTP 请求方法，默认 GET"},
-                "headers": {"type": "object", "description": "请求头键值对字典"},
-                "json": {"type": "object", "description": "JSON 请求体（会自动设置 Content-Type 为 application/json）"},
-                "body": {"type": "string", "description": "原始文本请求体"},
-                "timeout_seconds": {"type": "integer", "description": "请求超时秒数，默认 20"},
-                "follow_redirects": {"type": "boolean", "description": "是否自动跟随重定向（每一跳均过白名单检查），默认 true"},
+                           "description": "HTTP method, default GET"},
+                "headers": {"type": "object", "description": "Request headers dictionary"},
+                "json": {"type": "object", "description": "JSON body (sets Content-Type: application/json automatically)"},
+                "body": {"type": "string", "description": "Raw text request body"},
+                "timeout_seconds": {"type": "integer", "description": "Request timeout seconds, default 20"},
+                "follow_redirects": {"type": "boolean", "description": "Follow redirects (each hop checked by allowlist), default true"},
             },
             "required": ["url"],
         },
         tool_http_request,
     ),
     "browser_navigate": (
-        "驱动本地浏览器导航至指定 URL（仅放行白名单内的本地/内网调试服务），"
-        "若浏览器尚未启动则自动拉起独立临时环境浏览器。",
+        "Navigate the local browser to a URL (only allowlisted local/intranet debug services);"
+        " starts an isolated temporary browser automatically if none is running.",
         {
             "type": "object",
             "properties": {
-                "url": {"type": "string", "description": "要导航的目标页面 URL，如 http://127.0.0.1:3000/login"},
-                "wait_until": {"type": "string", "enum": ["load", "networkidle"], "description": "等待页面加载完成的条件，默认 load"},
-                "browser": {"type": "string", "enum": ["chrome", "edge"], "description": "可选指定本次调用的浏览器引擎（默认跟随全局设置）"},
+                "url": {"type": "string", "description": "Target page URL, e.g. http://127.0.0.1:3000/login"},
+                "wait_until": {"type": "string", "enum": ["load", "networkidle"], "description": "Wait condition for page load, default load"},
+                "browser": {"type": "string", "enum": ["chrome", "edge"], "description": "Optional browser engine for this call (default follows global setting)"},
             },
             "required": ["url"],
         },
         tool_browser_navigate,
     ),
     "browser_snapshot": (
-        "获取当前页面的结构化文本快照树，列出视口内的可见元素及其引用标识（如 [e12] button \"登录\"）。"
-        "后续点击、输入等操作均直接使用元素 ref 标识。建议在任何页面交互前后调用它查看页面最新状态。",
+        "Get a structured text snapshot tree of the current page, listing visible elements and their refs"
+        " (e.g. [e12] button \"Sign in\"). Use element refs for click/type actions. Prefer calling before and after interactions.",
         {
             "type": "object",
             "properties": {
-                "ref": {"type": "string", "description": "可选指定某个容器元素的 ref，仅查看该元素及其子树"},
-                "max_chars": {"type": "integer", "description": "文本上限字符数，默认 6000"},
+                "ref": {"type": "string", "description": "Optional container ref to view only that element and its subtree"},
+                "max_chars": {"type": "integer", "description": "Text limit in chars, default 6000"},
             },
             "required": [],
         },
         tool_browser_snapshot,
     ),
     "browser_click": (
-        "点击页面上的指定元素。优先使用 browser_snapshot 中返回的元素 ref（如 \"e12\"）；也可传 CSS 选择器。",
+        "Click an element on the page. Prefer the ref from browser_snapshot (e.g. \"e12\"); CSS selector also accepted.",
         {
             "type": "object",
             "properties": {
-                "ref": {"type": "string", "description": "元素 ref 标识（如 \"e12\"）"},
-                "selector": {"type": "string", "description": "CSS 选择器（ref 与 selector 二选一）"},
-                "double": {"type": "boolean", "description": "是否为双击，默认 false"},
+                "ref": {"type": "string", "description": "Element ref (e.g. \"e12\")"},
+                "selector": {"type": "string", "description": "CSS selector (use either ref or selector)"},
+                "double": {"type": "boolean", "description": "Whether to double-click, default false"},
             },
             "required": [],
         },
         tool_browser_click,
     ),
     "browser_type": (
-        "在页面上的输入框或可编辑元素中输入文本。支持清空已有内容，或在输入后自动触发回车提交。",
+        "Type text into an input or editable element on the page. Supports clearing existing content or submitting with Enter.",
         {
             "type": "object",
             "properties": {
-                "ref": {"type": "string", "description": "目标元素 ref 标识（如 \"e13\"）"},
-                "text": {"type": "string", "description": "要输入的文本内容"},
-                "clear": {"type": "boolean", "description": "输入前是否先清空输入框，默认 true"},
-                "submit": {"type": "boolean", "description": "输入后是否按下 Enter 键，默认 false"},
+                "ref": {"type": "string", "description": "Target element ref (e.g. \"e13\")"},
+                "text": {"type": "string", "description": "Text to type"},
+                "clear": {"type": "boolean", "description": "Clear the field before typing, default true"},
+                "submit": {"type": "boolean", "description": "Press Enter after typing, default false"},
             },
             "required": ["text"],
         },
         tool_browser_type,
     ),
     "browser_wait": (
-        "等待页面发生预期变化，如指定文本出现、选择器元素就绪或 URL 发生跳转。",
+        "Wait for an expected page change, such as text appearing, selector becoming ready, or URL changing.",
         {
             "type": "object",
             "properties": {
-                "text": {"type": "string", "description": "等待出现的页面文本内容"},
-                "selector": {"type": "string", "description": "等待出现的 CSS 选择器"},
-                "url_contains": {"type": "string", "description": "等待 URL 包含特定片段"},
-                "timeout_seconds": {"type": "integer", "description": "最大等待超时秒数，默认 15"},
+                "text": {"type": "string", "description": "Page text to wait for"},
+                "selector": {"type": "string", "description": "CSS selector to wait for"},
+                "url_contains": {"type": "string", "description": "URL fragment to wait for"},
+                "timeout_seconds": {"type": "integer", "description": "Max wait timeout seconds, default 15"},
             },
             "required": [],
         },
         tool_browser_wait,
     ),
     "browser_screenshot": (
-        "截取当前页面并保存为 PNG 图片至工件目录（仅供人工查验留证，模型自身无法直接解析图片）。"
-        "返回图片在磁盘上的保存路径与宽高尺寸。",
+        "Capture the current page as a PNG in the artifacts directory (for human review; the model cannot parse images)."
+        " Returns the saved path and dimensions.",
         {
             "type": "object",
             "properties": {
-                "ref": {"type": "string", "description": "可选仅截取指定元素区域"},
-                "full_page": {"type": "boolean", "description": "是否截取整个滚动长页面，默认 false"},
+                "ref": {"type": "string", "description": "Optional element ref to capture only that element"},
+                "full_page": {"type": "boolean", "description": "Capture the full scrollable page, default false"},
             },
             "required": [],
         },
         tool_browser_screenshot,
     ),
     "browser_console": (
-        "获取浏览器在页面执行过程中捕获的 Console 日志、前端警告与未捕获的 JavaScript 异常。",
+        "Get console logs, warnings, and uncaught JavaScript errors captured by the browser.",
         {
             "type": "object",
             "properties": {
-                "level": {"type": "string", "enum": ["all", "error", "warn", "info"], "description": "过滤日志级别，默认 all"},
-                "clear": {"type": "boolean", "description": "读取后是否清空已捕获日志缓冲，默认 false"},
+                "level": {"type": "string", "enum": ["all", "error", "warn", "info"], "description": "Filter log level, default all"},
+                "clear": {"type": "boolean", "description": "Clear captured buffer after reading, default false"},
             },
             "required": [],
         },
         tool_browser_console,
     ),
     "browser_network": (
-        "获取浏览器捕获的 HTTP 网络请求历史列表，用于排查前端接口调用失败（4xx/5xx）或资源加载问题。"
-        "支持传 reqid 查看特定请求的响应体前 4KB 内容。",
+        "Get the browser's captured HTTP request history to diagnose failed API calls (4xx/5xx) or resource loading issues."
+        " Pass reqid to inspect the first 4KB of that request's response body.",
         {
             "type": "object",
             "properties": {
-                "failed_only": {"type": "boolean", "description": "是否只列出失败（4xx、5xx 或网络中断）的请求，默认 false"},
-                "url_contains": {"type": "string", "description": "按 URL 片段过滤请求"},
-                "reqid": {"type": "string", "description": "查看指定网络请求的详细响应正文"},
+                "failed_only": {"type": "boolean", "description": "Only list failed requests (4xx, 5xx, or network errors), default false"},
+                "url_contains": {"type": "string", "description": "Filter requests by URL fragment"},
+                "reqid": {"type": "string", "description": "Inspect response body of a specific network request"},
             },
             "required": [],
         },
         tool_browser_network,
     ),
     "browser_eval": (
-        "在当前页面的全局执行上下文中运行 JavaScript 表达式，并返回执行结果的序列化字符串（如读取前端全局变量、localStorage 等）。",
+        "Evaluate a JavaScript expression in the current page's global context and return a serialized result (e.g. read globals, localStorage).",
         {
             "type": "object",
             "properties": {
-                "expression": {"type": "string", "description": "要执行的 JavaScript 表达式，如 \"localStorage.getItem('token')\""},
+                "expression": {"type": "string", "description": "JavaScript expression to run, e.g. \"localStorage.getItem('token')\""},
             },
             "required": ["expression"],
         },
         tool_browser_eval,
     ),
     "browser_close": (
-        "显式关闭当前浏览器实例并销毁临时会话。任务结束时系统会自动关闭，无需必须调用。",
+        "Explicitly close the current browser instance and destroy the temporary session. The system also closes it at task end; no need to call unless desired.",
         {
             "type": "object",
             "properties": {},

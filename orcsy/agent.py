@@ -167,6 +167,15 @@ def recover_interrupted_tasks(project: ProjectConfig,
                     path,
                     "**进程意外退出，审查未出结论**：已重置为待办，等待补审扫描"
                     "（只重跑审查，不重跑执行 Agent）。")
+                try:
+                    from .task_state import update_state
+                    update_state(
+                        tasks_dir, task_id, status="open",
+                        phase="review_interrupted",
+                        summary="Process interrupted before review concluded; pending re-review",
+                        resume=True)
+                except Exception:  # noqa: BLE001 — 状态外化旁路
+                    pass
                 reset.append(task_id)
             continue
         try:
@@ -200,6 +209,16 @@ def recover_interrupted_tasks(project: ProjectConfig,
                 get_logger(f"agent.{project.name}").warning(
                     "释放中断任务租约失败（忽略）", exc_info=True)
         if set_task_file_status(path, "open"):
+            try:
+                from .task_state import update_state
+                update_state(
+                    tasks_dir, task_id, status="open", phase="interrupted",
+                    summary=(
+                        f"Run interrupted (last activity {last}); "
+                        + ("resume preserved artifacts" if resumed else "queued for fresh execution")),
+                    resume=resumed)
+            except Exception:  # noqa: BLE001 — 状态外化旁路
+                pass
             reset.append(task_id)
     return reset
 
@@ -290,6 +309,11 @@ class ProjectAgent:
 
         tx_enabled = bool(self.transactional_sandbox
                           and getattr(self.transactional_sandbox, "enabled", False))
+        # ORC-02：所有共享分支写入共用同一把合并锁与单写协调器
+        from .candidates import MergeCoordinator
+        self.merge_lock = threading.Lock()
+        self.merge_coordinator = MergeCoordinator(
+            self.project.path / self.project.tasks_dir, lock=self.merge_lock)
         self.executor = TaskExecutor(project, llm, tools=tools,
                                      permission_mode=permission_mode,
                                      permission_timeout_minutes=permission_timeout_minutes,
@@ -322,6 +346,8 @@ class ProjectAgent:
                                                   or tx_enabled) else None),
                                      per_task_worktree=(
                                          project.runner == "external" or tx_enabled),
+                                     merge_lock=self.merge_lock,
+                                     merge_coordinator=self.merge_coordinator,
                                      skills_base=skills_base,
                                      claims=self.claims)
         self.log = get_logger(f"agent.{project.name}")
@@ -329,7 +355,6 @@ class ProjectAgent:
         # 项目小组（多模型协同模式）初始化
         self.team_cfg = project.team
         self.team_enabled = bool(self.team_cfg and self.team_cfg.enabled)
-        self.merge_lock = threading.Lock()
         self._active_lock = threading.Lock()
         # 任务审批门串行锁：调度线程「领取→标 in_progress」与 Web 线程「发起/响应
         # 审批」共用（按任务目录共享，看板的 Agent 实例拿到的是同一把），避免
@@ -414,6 +439,7 @@ class ProjectAgent:
                     max_agent_turns=m["max_turns"],
                     extra_system_prompt=extra_sys,
                     merge_lock=self.merge_lock,
+                    merge_coordinator=self.merge_coordinator,
                     skills_base=skills_base,
                     claims=self.claims,
                 )
@@ -805,6 +831,14 @@ class ProjectAgent:
                 if total_claimed:
                     continue
                 break
+            # ORC-02：同一波次并行任务共享 parallel_group，写入候选补丁元数据
+            if len(wave) > 1:
+                wg = "wave-" + _dt.datetime.now().strftime("%Y%m%d%H%M%S%f")
+                for t, _mid, _ex in wave:
+                    try:
+                        t._parallel_group = wg  # type: ignore[attr-defined]
+                    except Exception:  # noqa: BLE001
+                        pass
 
             def _finalize_wave_item(t: Task, res: TaskResult) -> None:
                 """单个并行任务一结束就回写，不等待同波其他任务。"""

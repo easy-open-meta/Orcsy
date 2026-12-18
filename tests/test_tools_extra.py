@@ -57,7 +57,7 @@ def check_delete() -> None:
         except ValueError:
             pass
         assert T.dispatch_tool(ctx, "delete_file", {"path": "../outside"}
-                               ).startswith("错误：路径越界")
+                               ).startswith("Error:")
         print("ok: delete_file（文件/目录 recursive/根保护/穿越拒绝）")
     finally:
         shutil.rmtree(root, ignore_errors=True)
@@ -227,7 +227,7 @@ def check_web_fetch() -> None:
         out = _fetch(f"http://127.0.0.1:{port}/page")
         assert "正文段落 内容" in out and "标题" in out, out
         assert "evil()" not in out and "b{}" not in out, "script/style 应被剥离"
-        assert "不可信数据" in out, "web_fetch 输出应带外部内容安全声明"
+        assert "untrusted data" in out, "web_fetch output must carry the untrusted content notice"
         for hidden in ("HIDDEN_ATTR", "HIDDEN_ARIA", "HIDDEN_DISPLAY",
                        "HIDDEN_VIS", "HIDDEN_INPUT", "HIDDEN_IFRAME"):
             assert hidden not in out, f"不可见内容 {hidden} 应被剥离"

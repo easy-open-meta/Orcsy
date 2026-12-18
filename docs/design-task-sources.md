@@ -1,7 +1,7 @@
 # 批量添加与第三方 DevOps 任务面板接入设计
 
 > 状态：**M1/M2/M3/M4/M5/M6 均已实现（2026-12-12 ~ 2026-12-16）：M2 内核、M3 禅道适配器（REST API v1；离线契约测试 + 临时 Docker 禅道 23.0 开源版真实实例验收通过：task/story/bug）、M4 Azure DevOps 适配器 + HTML→MD（离线契约测试 + 真实实例验收通过：eom-official/orcsy-test）、M5 前端来源管理（三语 + 移动端验收通过；2026-12-16 补禅道对象/scope 字段）、M6 文档/配置样本/全量回归/安全复核**｜2026-12-09
-> 目标版本：0.42.1+
+> 目标版本：0.43.0+
 > 关联：[`task_batch.py`](../orcsy/task_batch.py)、[`issues.py`](../orcsy/issues.py)（现有仓库 Issues 导入）、
 > [`scheduler.py`](../orcsy/scheduler.py)、[`task_service.py`](../orcsy/task_service.py)、
 > [`secret_store.py`](../orcsy/secret_store.py)、[`egress.py`](../orcsy/egress.py)、

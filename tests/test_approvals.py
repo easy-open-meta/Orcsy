@@ -136,7 +136,7 @@ def check_dispatch_gate() -> None:
             raise RuntimeError("审批基础设施故障")
         ctx = ToolContext(root=tmp, approval_gate=boom)
         r = dispatch_tool(ctx, "delete_file", {"path": "y.txt"})
-        assert r.startswith("错误：审批系统异常"), r
+        assert r.startswith("Error: approval system error"), r
         assert (tmp / "y.txt").exists(), "异常按拒绝处理，文件应还在"
         # 无门（默认 None）：与历史行为一致
         plain = ToolContext(root=tmp)

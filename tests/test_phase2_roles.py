@@ -36,9 +36,9 @@ def check_role_registration() -> None:
 def check_role_prompt_extra() -> None:
     devops = build_role_prompt_extra("devops", "运维", None)
     assert "DevOps" in devops and "docker" in devops.lower()
-    assert "明文密钥" in devops
+    assert "plaintext secrets" in devops
     ui = build_role_prompt_extra("ui_critic", "视觉审查", None)
-    assert "report_bug" in ui and "browser_snapshot" in ui and "不修改业务源码" in ui
+    assert "report_bug" in ui and "browser_snapshot" in ui and "do not modify business source code" in ui
     sec = build_role_prompt_extra("security", "安全审计", None)
     assert "run_command" in sec and "report_bug" in sec and "CVE" in sec
     # 团队附加要求仍然透传

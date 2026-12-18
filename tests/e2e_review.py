@@ -47,7 +47,7 @@ class ScriptedLLM:
                 raise FinishSignal(args)
             out = dispatch_tool(ctx, name, json.dumps(args, ensure_ascii=False))
             print(f"  [{self.role}] {name} -> {out[:100].replace(chr(10), ' / ')}")
-            assert not out.startswith("错误"), f"[{self.role}] 工具返回错误：{out}"
+            assert not out.startswith(("错误", "Error")), f"[{self.role}] 工具返回错误：{out}"
         raise AssertionError(f"[{self.role}] 脚本执行完仍未 finish")
 
 
@@ -460,9 +460,9 @@ def check_review_tools_gate() -> None:
         ctx = ToolContext(root=proj.path, enabled_tools=frozenset(
             {"list_dir", "read_file", "finish"}))
         out = dispatch_tool(ctx, "run_command", json.dumps({"command": ["git", "status"]}))
-        assert out.startswith("错误"), f"禁用 run_command 应被拒：{out[:60]}"
+        assert out.startswith(("错误", "Error")), f"禁用 run_command 应被拒：{out[:60]}"
         sp = build_review_system_prompt(proj, proj.path, "指南", allow_test_commands=False)
-        assert "run_command" not in sp.split("# 工作环境")[1].split("#")[0] or \
+        assert "run_command" not in sp.split("# Workspace")[1].split("#")[0] or \
             "不可改动任何文件" not in sp, "关闭时提示词不应宣传测试命令"
     print("⑧ 审查工具面：allow_test_commands 开关与只读约束 ✅")
 

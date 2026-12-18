@@ -140,12 +140,15 @@ def check_auto_mode() -> None:
         # 失败退避：1 小时内不再重试
         X.current(_cfg())
         assert len(f.calls) == 2, "退避期内不应重试"
-        # 退避期过后重试成功 → 使用新汇率并落盘
+        # 退避期过后重试成功 → 使用新汇率并落盘；回退值同步为最近一次成功汇率
         X._CACHE["failed_at"] = time.time() - X.RETRY_SECONDS - 1
         good = FakeFetcher(china=_CHINA_BODY)
         X.configure(fetcher=good)
-        info = X.current(_cfg())
+        cfg_sync = _cfg()
+        assert cfg_sync.usd_to_cny == 7.2
+        info = X.current(cfg_sync)
         assert info["rate"] == 7.1234 and info["source"] == "chinamoney" and not info["stale"]
+        assert cfg_sync.usd_to_cny == 7.1234, "自动获取成功后默认回退值应同步为新汇率"
         state_file = Path(td) / "state" / X.STATE_FILENAME
         saved = json.loads(state_file.read_text(encoding="utf-8"))
         assert saved["rate"] == 7.1234 and saved["source"] == "chinamoney"
@@ -185,13 +188,15 @@ def check_manual_and_persistence() -> None:
         assert X.effective_usd_to_cny(BudgetConfig(usd_to_cny=6.9, usd_to_cny_source="manual")) == 6.9
         assert X.start_background_refresh(BudgetConfig(usd_to_cny_source="manual")) is None
         assert X.refresh_now(BudgetConfig(usd_to_cny=6.9, usd_to_cny_source="manual"))["rate"] == 6.9
-        # 跨重启：内存清空后从状态文件恢复，不触网
+        # 跨重启：内存清空后从状态文件恢复，不触网；同时把回退值同步为缓存汇率
         X.refresh_now(_cfg())
         X.reset()                       # 模拟进程重启
         assert X._CACHE == {}
         f.calls.clear()
-        assert X.current(_cfg())["rate"] == 7.1234
+        cfg_after = _cfg()
+        assert X.current(cfg_after)["rate"] == 7.1234
         assert f.calls == [], "重启后应从缓存恢复，而不是重新获取"
+        assert cfg_after.usd_to_cny == 7.1234, "缓存恢复时也应同步回退值"
         # 状态文件损坏：当作没有缓存
         (Path(td) / "state" / X.STATE_FILENAME).write_text("{not json", encoding="utf-8")
         X.reset()
@@ -289,6 +294,37 @@ def check_config_and_settings() -> None:
     print("⑥ 配置：缺省自动、大小写归一、非法拒绝、往返稳定、设置保存保留手动值 ✅")
 
 
+def check_default_rate_sync() -> None:
+    """自动获取成功后 usd_to_cny 同步为最近一次成功汇率；手动模式/失败不动。"""
+    with tempfile.TemporaryDirectory() as td:
+        f = FakeFetcher(china={"records": [{"vrtEName": "USD/CNY", "price": "6.7061"}]})
+        _use(f, td)
+        cfg = BudgetConfig(usd_to_cny=7.2, usd_to_cny_source="auto")
+        info = X.current(cfg)
+        assert info["rate"] == 6.7061 and cfg.usd_to_cny == 6.7061
+        # AppConfig 形态也要识别 budget 子对象（后台预取传的是整个配置）
+        app = types.SimpleNamespace(
+            budget=BudgetConfig(usd_to_cny=7.2, usd_to_cny_source="auto"))
+        assert X.source_mode(app) == "auto"
+        info = X.current(app)
+        assert info["rate"] == 6.7061 and app.budget.usd_to_cny == 6.7061
+        app_manual = types.SimpleNamespace(
+            budget=BudgetConfig(usd_to_cny=7.2, usd_to_cny_source="manual"))
+        assert X.source_mode(app_manual) == "manual"
+        assert X.start_background_refresh(app_manual) is None
+        assert X.current(app_manual)["source"] == "manual"
+        assert app_manual.budget.usd_to_cny == 7.2, "手动模式不得改写手动值"
+        # 从未成功 + 获取失败：保留默认值不变
+        X.reset()
+        (Path(td) / "state" / X.STATE_FILENAME).unlink(missing_ok=True)
+        bad = FakeFetcher(china=RuntimeError("down"), jsdelivr=RuntimeError("down"))
+        X.configure(fetcher=bad)
+        cfg_fail = BudgetConfig(usd_to_cny=7.2, usd_to_cny_source="auto")
+        info = X.current(cfg_fail)
+        assert info["source"] == "fallback" and cfg_fail.usd_to_cny == 7.2
+    print("⑦ 自动汇率成功后 usd_to_cny 同步为最近汇率；手动/失败不改写；AppConfig 形态兼容 ✅")
+
+
 def main() -> int:
     try:
         check_parsers()
@@ -297,6 +333,7 @@ def main() -> int:
         check_manual_and_persistence()
         check_budget_and_egress()
         check_config_and_settings()
+        check_default_rate_sync()
     finally:
         X.clear_overrides()
         X.reset()

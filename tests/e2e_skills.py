@@ -228,13 +228,13 @@ def check_prompt_and_tool(root: Path, port: int, skills_dir: Path) -> None:
 
     # 带技能：索引节出现，只有名称+描述（不含正文）
     prompt = build_system_prompt(pc, "# 指引", False, skills=active)
-    assert "# Skills 技能库" in prompt and "read_skill" in prompt, prompt
+    assert "# Skills Library" in prompt and "read_skill" in prompt, prompt
     assert "- imported-skill：从本地导入的技能" in prompt, prompt
     assert "# 导入技能" not in prompt, "正文不应进入系统提示词"
 
     # 不带技能：无技能节
     prompt_plain = build_system_prompt(pc, "# 指引", False)
-    assert "# Skills 技能库" not in prompt_plain, prompt_plain
+    assert "# Skills Library" not in prompt_plain, prompt_plain
 
     # read_skill 工具：预载正文后按名读取；未知名给出可用列表
     bodies = {"imported-skill": "导入技能全文内容"}

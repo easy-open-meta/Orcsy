@@ -112,7 +112,7 @@ def test_same_result_with_changing_args() -> None:
         finally:
             restore()
         assert resp.action == "blocked", (resp.action, resp.notes)
-        assert "重复工具结果死循环" in (resp.notes or ""), resp.notes
+        assert "repeated tool-result loop detected" in (resp.notes or ""), resp.notes
         assert client.usage["turns"] <= 10, client.usage["turns"]
     print("ok: 参数变化 + 相同结果 → 连续相同结果熔断")
 
@@ -139,7 +139,7 @@ def test_identical_args_hard_stop() -> None:
         finally:
             restore()
         assert resp.action == "blocked", (resp.action, resp.notes)
-        assert "重复工具调用死循环" in (resp.notes or ""), resp.notes
+        assert "repeated tool-call loop detected" in (resp.notes or ""), resp.notes
         assert client.usage["turns"] <= 14, client.usage["turns"]
     print("ok: 完全相同参数 → 同参重复熔断（警告不污染指纹）")
 
@@ -164,7 +164,7 @@ def test_identical_args_and_result_old_bug() -> None:
         finally:
             restore()
         assert resp.action == "blocked", (resp.action, resp.notes)
-        assert "死循环" in (resp.notes or ""), resp.notes
+        assert "loop detected" in (resp.notes or ""), resp.notes
         assert client.usage["turns"] <= 13, client.usage["turns"]
     print("ok: 同参 + 同结果旧事故原形 → 真正熔断（警告不再污染指纹）")
 
@@ -209,7 +209,7 @@ def test_alternating_results_stop() -> None:
         finally:
             restore()
         assert resp.action == "blocked", (resp.action, resp.notes)
-        assert "交替重复死循环" in (resp.notes or ""), resp.notes
+        assert "alternating repeat loop detected" in (resp.notes or ""), resp.notes
         assert client.usage["turns"] <= 14, client.usage["turns"]
     print("ok: A/B 交替结果 → 滑动窗口熔断")
 
@@ -332,7 +332,7 @@ def test_stale_and_content_guards() -> None:
         if verdict.should_stop:
             stops.append(verdict.stop_reason)
             break
-    assert stops and "复读死循环" in stops[0], stops
+    assert stops and "repetition loop detected" in stops[0], stops
 
     limits2 = LoopGuardLimits(
         repeat_stop=99, same_result_stop=99, window_repeat_stop=99,
@@ -347,7 +347,7 @@ def test_stale_and_content_guards() -> None:
         if verdict.should_stop:
             stops2.append(verdict.stop_reason)
             break
-    assert stops2 and "无进展死循环" in stops2[0], stops2
+    assert stops2 and "no-progress loop detected" in stops2[0], stops2
     print("ok: 无新信息 / 复读兜底熔断")
 
 

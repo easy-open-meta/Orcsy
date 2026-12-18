@@ -485,6 +485,72 @@ def check_member_runner_roundtrip() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def check_add_new_global_profile_to_existing_project() -> None:
+    tmp, state = _make_env()
+    try:
+        state.save_settings({"agent_profiles": {
+            "pm": {"name": "PM", "role": "pm"},
+            "backend": {"name": "后端", "role": "backend"},
+        }})
+        proj = state.config.projects[0]
+        base = {"original_name": "my_project", "name": "my_project",
+                "path": proj.path.as_posix()}
+        team = {"enabled": True, "members": [
+            {"id": "pm", "profile": "pm", "role": "pm"},
+            {"id": "backend", "profile": "backend", "role": "backend"},
+        ]}
+        assert state.save_project({**base, "team": team})["ok"]
+        # 项目 A 启用小组后，全局预设池新增角色
+        state.save_settings({"agent_profiles": {
+            "pm": {"name": "PM", "role": "pm"},
+            "backend": {"name": "后端", "role": "backend"},
+            "docs_writer": {"name": "文档工程师", "role": "custom",
+                            "description": "维护文档与示例", "produces_code": False},
+        }})
+        assert "docs_writer" in state.full_state()["agent_profiles"]
+        # 手动把新全局预设加入已有项目小组成员
+        members = team["members"] + [
+            {"id": "docs_writer", "profile": "docs_writer",
+             "name": "文档工程师", "role": "custom"}]
+        assert state.save_project({**base, "team": {"enabled": True, "members": members}})["ok"]
+        fs = state.full_state()
+        eff = {m["id"]: m for m in fs["projects"][0]["team_members_effective"]}
+        assert "docs_writer" in eff
+        assert eff["docs_writer"]["name"] == "文档工程师"
+        assert eff["docs_writer"]["description"] == "维护文档与示例"
+        assert eff["docs_writer"]["produces_code"] is False
+        reloaded = load_config(state.config.source_path, require_api_key=False)
+        assert any(m.id == "docs_writer" and m.profile == "docs_writer"
+                   for m in reloaded.projects[0].team.members)
+        print("ok: 全局预设池后续新增角色可手动加入已有项目小组成员并生效")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def check_archived_list_not_truncated() -> None:
+    tmp, state = _make_env()
+    try:
+        done_dir = tmp / "my_project" / "tasks" / "done"
+        done_dir.mkdir(parents=True, exist_ok=True)
+        for i in range(35):
+            body = chr(10).join([
+                "---", f"title: Archived {i}", "priority: P2",
+                "status: done", "---", "", "body", "",
+            ])
+            (done_dir / f"T-{i:02d}.md").write_text(body, encoding="utf-8")
+        fs = state.full_state()
+        arc = fs["projects"][0]["archived"]
+        assert len(arc) == 35, len(arc)
+        assert {a["id"] for a in arc} == {f"T-{i:02d}" for i in range(35)}
+        # 移动端 summary 同样返回全部轻量归档元数据，不能再次静默截断
+        fs_summary = state.full_state(summary=True)
+        arc_summary = fs_summary["projects"][0]["archived"]
+        assert len(arc_summary) == 35, len(arc_summary)
+        print("ok: 归档列表返回全部 done/*.md（超过 30 不截断，summary 同）")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main() -> int:
     check_full_state_and_profiles_saving()
     check_project_team_save_and_task_crud()
@@ -492,6 +558,8 @@ def main() -> int:
     check_manual_commit_and_git_init()
     check_manual_commit_exclude()
     check_discard_changes()
+    check_add_new_global_profile_to_existing_project()
+    check_archived_list_not_truncated()
     print("\nM3 Web API 状态与操作接口测试全部通过 ✅")
     return 0
 

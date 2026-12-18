@@ -58,6 +58,8 @@ EVENT_TYPES = frozenset({
     # 审查可靠性：证据降级 / 执行 Agent 申诉 / 人工逐条裁决 / 复现命令核验
     "review_evidence_downgraded", "review_dispute", "review_override",
     "review_issue_disposition", "review_repro",
+    # ORC-02 候选补丁与单写协调决策 / OBS-02 模型路由能力检查
+    "candidate_created", "merge_decision", "model_route", "model_switch",
 })
 
 # 全过程日志（S 后续/④ 回放增强）字段上限：保证单事件净负荷 < MAX_EVENT_DATA_BYTES

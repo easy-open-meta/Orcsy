@@ -202,7 +202,7 @@ footer{border-top:1px solid var(--line);padding:36px 0 44px;color:var(--faint);f
 <p>For first-time, non-technical users: install Orcsy, connect a
 project, create tasks, and understand every part of the dashboard —
 without needing to write code.</p>
-<p>Version: <strong>0.42.1</strong>　|　Default dashboard: <strong><a
+<p>Version: <strong>0.43.0</strong>　|　Default dashboard: <strong><a
 href="http://127.0.0.1:5116">http://127.0.0.1:5116</a></strong></p>
 <p><strong>In one line: let an AI dev team clear your backlog — you approve every commit.</strong></p>
 </blockquote>
@@ -467,8 +467,8 @@ required, but then you lose automatic commit/merge).</li>
 <h4 id="steps">Steps</h4>
 <ol type="1">
 <li>Download the installer for your architecture:
-<code>orcsy-setup-0.42.1-windows-amd64.exe</code>, or the native
-<code>orcsy-setup-0.42.1-windows-arm64.exe</code> on ARM64 machines (the
+<code>orcsy-setup-0.43.0-windows-amd64.exe</code>, or the native
+<code>orcsy-setup-0.43.0-windows-arm64.exe</code> on ARM64 machines (the
 amd64 build also installs and runs on ARM64 Windows 11 via emulation).
 <ul>
 <li>Gitee: <a
@@ -845,6 +845,18 @@ for long rate-limit windows</td>
 <td>Only turn on if you want to see the thinking process; unsupported
 models may fail</td>
 </tr>
+<tr>
+<td>Model reasoning tier reasoning_effort</td>
+<td>Auto (empty)</td>
+<td>Shown only for supported vendor models: OpenAI reasoning models
+(gpt-5 / o1 / o3 / o4, etc.) map to the <code>reasoning_effort</code> request
+field (<code>low</code> / <code>medium</code> / <code>high</code>);
+Anthropic maps to <code>thinking.budget_tokens</code> fractions (low 25% /
+medium 50% / high 75%, requires <strong>Enable model thinking on
+requests</strong>). Other models are left untouched and can use
+<code>extra_body</code> instead; projects, agent profiles, team members
+and review models can override or inherit from the parent</td>
+</tr>
 </tbody>
 </table>
 <p>Each AI commit-message generation request follows this timeout
@@ -931,7 +943,7 @@ change.</strong></li>
 <h3 id="55-save">5.5 Save</h3>
 <p>Click <strong>Save model settings</strong>. The top bar will show the
 current model, for example:</p>
-<pre><code>v0.42.1 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml</code></pre>
+<pre><code>v0.43.0 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml</code></pre>
 <p>If it says <strong>api_key not configured</strong>, the key was not
 saved. Go back and check.</p>
 <hr />
@@ -1412,7 +1424,10 @@ changes, while non-Git projects keep whatever was already changed.</p>
 <h3 id="77-archived-tasks">7.7 Archived tasks</h3>
 <p>Completed tasks are moved to <code>tasks/done/</code>. Expand
 <strong>Archived (N) · click for details</strong> at the bottom of the
-project card to view them; clicking a row opens a read-only view.</p>
+project card to view them; clicking a row opens a read-only view. Both
+the active task list and the archived list are paginated at 10 rows per
+page (only the current page is rendered, with page buttons below);
+archived items remain newest-first.</p>
 <h3 id="78-five-tips-for-writing-good-tasks">7.8 Five tips for writing
 good tasks</h3>
 <ol type="1">
@@ -1970,6 +1985,7 @@ multiple projects can run at the same time (1–16);</li>
 projects and a stronger one for complex projects;</li>
 <li>A dedicated model overrides only the fields you fill; the rest
 inherit the global config.</li>
+<li><strong>Model routing capability check (OBS-02)</strong>: before execution, Orcsy estimates context needs from the task body and project guide and checks the model's context window, max output, tool protocol and output stability; insufficient capabilities reject the task as blocked (reason in task notes and <code>.routes/decisions.jsonl</code>), while unverified output stability or text tool protocol is explicitly recorded as a degradation without silently switching models; model changes for the same task log <code>model_route</code> / <code>model_switch</code> events so runs stay distinguishable.</li>
 </ul>
 <h3 id="107-notifications">10.7 Notifications</h3>
 <p>Settings → <strong>🔔 Notifications</strong>:</p>
@@ -2595,6 +2611,7 @@ are never blockers.</li>
 dedicated model once, and project settings reference it with local
 overrides; every role ships with a built-in responsibility prompt
 template you can load with one click or customise.</li>
+<li><strong>🧵 Candidate patches and single-writer coordinator (ORC-02)</strong>: parallel tasks produce WIP commits on their own worktree branches and register them as candidate patches (<code>.candidates/&lt;task-id&gt;.json</code> records source branch, base/HEAD SHA, changed files, role and parallel batch); all writes to the shared stage/main branch run serially through the project-level <code>MergeCoordinator</code> using the same merge lock, and candidate provenance is checked before merge so mismatches are rejected; merged/conflict/blocked/error decisions are recorded with increasing coordinator steps in <code>.candidates/decisions.jsonl</code> and the run ledger.</li>
 </ul>
 <blockquote>
 <p><strong>Adding the three new roles after upgrading from an older
@@ -2609,11 +2626,17 @@ templates and default turn limits matching the built-in role metadata)
 enter the draft, models inheriting the global LLM by default; review
 then click "Save role presets" to apply; ② <strong>Join a
 project</strong>: in a project's Settings → Multi-Model Team, click
+<strong>"+ Add from global presets"</strong> and pick a role from the
+global preset pool to add it in one click; you can also click
 <strong>"+ Add member"</strong> and pick the role in the role-type
 dropdown (new projects already include all three as default members).
-You can also skip presets and add members directly — model and tools
-then follow the role's built-in defaults, tunable per member
-afterwards.</p>
+Newly added global presets are not pushed into existing projects
+automatically — add them to the roster manually. You can also skip
+presets and add members directly — model and tools then follow the
+role's built-in defaults, tunable per member afterwards. Member cards
+collapse via the header or the Edit/Collapse control on the right —
+only one card is expanded at a time, and a newly added member opens
+automatically.</p>
 </blockquote>
 <blockquote>
 <p><strong>Read-only verify-role semantics</strong>:
@@ -2884,12 +2907,12 @@ class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb15-1"><a href=
 </ul>
 <div class="sourceCode" id="cb91"><pre class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb91-1"><a href="#cb91-1" aria-hidden="true" tabindex="-1"></a><span class="fu">budget</span><span class="kw">:</span></span>
 <span id="cb91-2"><a href="#cb91-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">usd_to_cny_source</span><span class="kw">:</span><span class="at"> auto             # Rate source</span><span class="er">: </span><span class="at">auto (default) / manual</span></span>
-<span id="cb91-3"><a href="#cb91-3" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">usd_to_cny</span><span class="kw">:</span><span class="at"> </span><span class="fl">7.2</span><span class="at">                    # Manual rate</span><span class="er">: </span><span class="at">used only in manual mode or when fetching has never succeeded</span></span>
+<span id="cb91-3"><a href="#cb91-3" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">usd_to_cny</span><span class="kw">:</span><span class="at"> </span><span class="fl">7.2</span><span class="at">                    # Rate/fallback</span><span class="er">: </span><span class="at">used in manual mode; synced to the last fetched rate after a successful auto fetch</span></span>
 <span id="cb91-4"><a href="#cb91-4" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">prices</span><span class="kw">:</span></span>
 <span id="cb91-5"><a href="#cb91-5" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">deepseek-chat</span><span class="kw">:</span><span class="at"> </span><span class="kw">{</span><span class="fu">prompt</span><span class="kw">:</span><span class="fu"> </span><span class="fl">1.0</span><span class="kw">,</span><span class="at"> </span><span class="fu">completion</span><span class="kw">:</span><span class="fu"> </span><span class="fl">2.0</span><span class="kw">}</span><span class="at">            </span><span class="co"># CNY by default</span></span>
 <span id="cb91-6"><a href="#cb91-6" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">gpt-5</span><span class="kw">:</span><span class="at"> </span><span class="kw">{</span><span class="fu">prompt</span><span class="kw">:</span><span class="fu"> </span><span class="fl">1.25</span><span class="kw">,</span><span class="at"> </span><span class="fu">completion</span><span class="kw">:</span><span class="fu"> </span><span class="fl">10.0</span><span class="kw">,</span><span class="at"> </span><span class="fu">currency</span><span class="kw">:</span><span class="fu"> </span><span class="at">usd</span><span class="kw">}</span><span class="at">    </span><span class="co"># USD price</span></span></code></pre></div>
 <ul>
-<li><strong>Automatic exchange rate updates</strong>: by default the rate is fetched automatically once a day. The primary source is the central parity rate published by chinamoney.com.cn (China Foreign Exchange Trade System); a secondary source is used if the primary is unavailable. The primary URL is an internal website endpoint and may change in the future. If fetching fails, the last successfully fetched rate is kept; the manually entered <code>usd_to_cny</code> is only used when fetching has never succeeded. The rate is an estimate for the budget guard; actual billing follows the vendor's invoice. Under <strong>Settings → Budget &amp; cost</strong> you can switch the rate source, see the rate currently in effect, and click <strong>Update now</strong>.</li>
+<li><strong>Automatic exchange rate updates</strong>: by default the rate is fetched automatically once a day. The primary source is the central parity rate published by chinamoney.com.cn (China Foreign Exchange Trade System); a secondary source is used if the primary is unavailable. The primary URL is an internal website endpoint and may change in the future. After a successful automatic fetch, the rate field in Settings is synced to the last fetched rate (rounded to 4 decimal places); if fetching fails, the last successfully fetched rate is kept, and the manually entered <code>usd_to_cny</code> is used only when fetching has never succeeded. The rate is an estimate for the budget guard; actual billing follows the vendor's invoice. Under <strong>Settings → Budget &amp; cost</strong> you can switch the rate source, see the rate currently in effect, and click <strong>Update now</strong>.</li>
 </ul>
 <h3 id="1018-circuit-breaker-and-recovery">10.18 Circuit breaker and
 recovery</h3>
@@ -3035,6 +3058,7 @@ leading snippet per result) is used instead; the worst case is the old
 placeholder-only behavior, never worse;</li>
 <li>Token estimation now counts non-ASCII text at ~0.7 tokens/char
 (previously half of that, which underestimated Chinese about 2x).</li>
+<li><strong>Externalized task progress state (CTX-03)</strong>: progress/phase/summary/completed/remaining/checkpoints are also written to a structured sidecar <code>tasks/.state/&lt;task-id&gt;.json</code> (version, revision, created/updated timestamps, atomic writes + process lock, at most 20 checkpoints); after resume or context compaction the agent can call the read-only <code>read_task_state</code> tool for a compact summary instead of replaying history, and start/resume/interrupted recovery update the state automatically.</li>
 </ul>
 <p><strong>Requirement-batch shared clipboard</strong></p>
 <ul>
@@ -3188,13 +3212,18 @@ visualization (DAG)</h3>
 dependency topology:</p>
 <ul>
 <li><strong>Layered layout</strong>: rooted at tasks with no
-dependencies, arranged by longest path;</li>
+dependencies, arranged by longest path; nodes within each layer are ordered by dependency barycenter to reduce crossings,
+long edges span through reserved empty slots in intermediate layers instead of over cards;</li>
+<li><strong>Smooth edges</strong>: multiple edges spread across ports on the bottom/top edges;
+curves flow top-to-bottom with smooth Bézier paths;</li>
+<li><strong>Hover focus</strong>: hovering a node highlights its directly connected edges and dims unrelated edges/nodes
+so dense graphs stay readable;</li>
 <li><strong>Status colors</strong>: open (blue) / in-progress (orange) /
 blocked (red) / done (green);</li>
-<li><strong>Dependency edges</strong>: arrows point to downstream tasks,
-colored by target status;</li>
+<li><strong>Dependency edges</strong>: arrows point to downstream tasks;
+stroke and arrow colors follow the target status;</li>
 <li><strong>Click a node</strong>: opens task details (read-only).</li>
-<li>On mobile, scroll horizontally to see the full graph.</li>
+<li>On mobile, scroll horizontally/vertically to see the full graph.</li>
 </ul>
 <h3 id="1025-agent-commit-identity">10.25 Agent commit identity</h3>
 <p>When "Git auto-commit &amp; merge" is enabled, Agent-generated
@@ -3476,6 +3505,11 @@ detail).</li>
 <li>The message and the "task created" confirmation are kept in a
 persistent per-project chat log (<code>.chat/project.jsonl</code>); the
 project card shows the last message as a preview.</li>
+<li>The <strong>Tasks</strong> button at the top-right of the chat opens the task
+panel grouped into Open / In progress / Blocked / Cancelled / Archived.
+Each group renders 8 rows first; longer lists load more in batches via
+<strong>Load more (N remaining)</strong> at the bottom, and <strong>Collapse</strong> resets
+back to the first 8.</li>
 </ul>
 <h3 id="1030-operation-level-risk-policy-optional">10.30 Operation-level
 risk policy (optional)</h3>

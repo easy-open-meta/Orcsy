@@ -20,6 +20,7 @@ from .harness import HarnessError, HarnessSpec, validate_harness_spec
 from .issues import IssueError, normalize_repo
 from .task_sources import SourceError, normalize_task_sources
 from .mirrors import validate_mirrors
+from .model_tiers import REASONING_EFFORT_VALUES
 from .tool_specs import DEFAULT_ALLOWED_COMMANDS, validate_commands_map, validate_tools_map
 from .transaction import VALID_ROLLBACK_ON
 
@@ -29,8 +30,9 @@ TaskStatus = Literal["open", "in_progress", "done", "blocked", "cancelled"]
 # LLMConfig 的可覆盖字段（项目专属模型绑定按此白名单过滤）
 _LLM_FIELDS = (
     "provider", "api_key", "api_key_ref", "base_url", "model", "temperature",
-    "max_tokens", "max_context_tokens", "enable_thinking", "timeout_seconds",
-    "retry_count", "retry_cooldown_seconds", "extra_body", "tool_protocol",
+    "max_tokens", "max_context_tokens", "enable_thinking", "reasoning_effort",
+    "timeout_seconds", "retry_count", "retry_cooldown_seconds", "extra_body",
+    "tool_protocol",
 )
 
 
@@ -568,6 +570,9 @@ class LLMConfig:
     # 请求侧开启模型思考（Anthropic extended thinking / OpenAI 兼容服务的
     # enable_thinking 参数）；默认关闭——多数服务默认返回思考内容，无需开启
     enable_thinking: bool = False
+    # 模型推理档位：留空 = 不传（厂商默认）；low/medium/high。openai 推理
+    # 模型映射为 reasoning_effort；anthropic 映射为 thinking 预算比例（需开启思考）
+    reasoning_effort: str = ""
     # 单次模型请求超时（秒）。-1（或任何 ≤0，解析时归一为 -1）= 不超时：
     # 无限等待响应，挂起时靠看板「强制停止」打断（HTTP 请求在子线程执行、
     # 主线程轮询停止信号，见 llm.py）。思考型模型/长任务建议 600~900 或 -1
@@ -2431,6 +2436,11 @@ def _coerce_llm(data: dict[str, Any], *, require_api_key: bool = False,
     if not base_url.startswith(("http://", "https://")):
         raise ValueError(
             f"{context}.base_url 必须以 http:// 或 https:// 开头（当前：{base_url}）。")
+    reasoning_effort = str(data.get("reasoning_effort") or "").strip().lower()
+    if reasoning_effort and reasoning_effort not in REASONING_EFFORT_VALUES:
+        raise ValueError(
+            f"{context}.reasoning_effort 只能是 low / medium / high 或留空"
+            f"（当前：{data.get('reasoning_effort')}）。")
     try:
         # 超时 ≤0（如 -1）归一为 -1 = 不超时（无限等待，靠看板强制停止兜底）；
         # 键缺失/空值回退默认 300
@@ -2470,6 +2480,7 @@ def _coerce_llm(data: dict[str, Any], *, require_api_key: bool = False,
             max_tokens=int(data.get("max_tokens", 8192)),
             max_context_tokens=int(data.get("max_context_tokens", 131072)),
             enable_thinking=bool(data.get("enable_thinking", False)),
+            reasoning_effort=reasoning_effort,
             timeout_seconds=timeout,
             retry_count=retry_count,
             retry_cooldown_seconds=retry_cooldown,
@@ -3775,6 +3786,8 @@ def _llm_to_yaml(llm: LLMConfig | None) -> dict[str, Any] | None:
         "extra_body": dict(llm.extra_body),
         "tool_protocol": llm.tool_protocol,
     }
+    if llm.reasoning_effort:
+        out["reasoning_effort"] = llm.reasoning_effort
     if llm.api_key_ref:
         out["api_key_ref"] = llm.api_key_ref
     else:

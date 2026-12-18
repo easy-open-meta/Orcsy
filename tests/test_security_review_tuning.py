@@ -240,9 +240,9 @@ def check_security_evidence_in_review_prompt() -> None:
         task = parse_task_file(path)
     prompt = build_review_prompt(
         task, "摘要", "", "", security_summary="安全审查通过（2 个变更文件）")
-    assert "本次确定性安全审查结果（机器证据）" in prompt
+    assert "Deterministic Security Audit Results (machine evidence)" in prompt
     assert "安全审查通过（2 个变更文件）" in prompt
-    assert "密钥/CVE 类硬性问题无需重复报告" in prompt
+    assert "Do not repeat secret/CVE hard issues" in prompt
     print("⑥ 安全审查通过证据进入 AI 审查提示词 ✅")
 
 

@@ -134,7 +134,7 @@ def test_subagent_fan_out_execution() -> None:
                 ]
             })
 
-            assert "动态子代理并发探索报告" in res_str
+            assert "Dynamic Subagent Exploration Report" in res_str
             assert "调研后端模型" in res_str
             assert "发现 User 实体" in res_str
             assert "调研前端路由" in res_str
@@ -163,7 +163,7 @@ def test_subagent_stop_event_abort() -> None:
         task = SubagentTask(name="快速探索", focus="测试强停")
         res = _run_single_subagent(ctx, task, llm_cfg, max_turns=5)
         assert res.success is False
-        assert "强制停止" in res.error or "已中断" in res.summary
+        assert "force-stopped" in res.error or "Interrupted" in res.summary
     print("ok: F4 共享强停信号秒级打断验证")
 
 

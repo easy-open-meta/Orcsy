@@ -145,7 +145,7 @@ def test_read_loop_still_guarded_under_unlimited() -> None:
         assert resp.action == "blocked"
         # 熔断文案不得出现「最大轮数 -1」误导
         assert "-1" not in (resp.notes or ""), resp.notes
-        assert "只读死循环" in (resp.notes or ""), resp.notes
+        assert "read-only loop detected" in (resp.notes or ""), resp.notes
     print("ok: -1 模式下同文件重读死循环被护栏提前熔断（文案无 -1 误导）")
 
 
@@ -194,7 +194,7 @@ def test_read_command_alternation_still_guarded() -> None:
         assert 20 < client.usage["turns"] < 140, \
             f"read_file + run_command 交替也应被熔断，实际 {client.usage['turns']} 轮"
         assert resp.action == "blocked", (resp.action, resp.summary)
-        assert "只读死循环" in (resp.notes or ""), resp.notes
+        assert "read-only loop detected" in (resp.notes or ""), resp.notes
     print("ok: read_file/run_command 交替空转被只读熔断（勘察预算 60 次）")
 
 
@@ -247,7 +247,7 @@ def test_coding_survey_grace_before_first_edit() -> None:
             resp = finish_response(sig.payload)
         assert resp.action == "completed", (resp.action, resp.notes)
         assert client.usage["turns"] >= 37, client.usage["turns"]
-        assert "只读死循环" not in (resp.notes or ""), resp.notes
+        assert "read-only loop detected" not in (resp.notes or ""), resp.notes
     print("ok: 代码任务首次落盘前 25 次勘察不被 20 次阈值误杀")
 
 
@@ -290,7 +290,7 @@ def test_post_edit_strict_read_loop_still_breaks() -> None:
             resp = finish_response(sig.payload)
         assert resp.action == "blocked", (resp.action, resp.summary)
         assert 20 <= client.usage["turns"] <= 30, client.usage["turns"]
-        assert "只读死循环" in (resp.notes or ""), resp.notes
+        assert "read-only loop detected" in (resp.notes or ""), resp.notes
     print("ok: 首次落盘后连续 20 次只读进入检查点，仍按严格阈值熔断")
 
 
@@ -331,7 +331,7 @@ def test_doc_task_gets_higher_read_threshold() -> None:
         assert client.usage["turns"] < 80, \
             f"docs 任务仍应有 60 次熔断上限，实际 {client.usage['turns']} 轮"
         assert resp.action == "blocked"
-        assert "只读死循环" in (resp.notes or ""), resp.notes
+        assert "read-only loop detected" in (resp.notes or ""), resp.notes
     print("ok: docs/analysis 任务使用更高只读阈值（60 次）")
 
 

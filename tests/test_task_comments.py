@@ -202,8 +202,8 @@ def check_runner_readonly_and_idempotent() -> None:
 
             call = FakeLLM.calls[0]
             assert "write_file" not in call["tools"] and "run_command" not in call["tools"]
-            assert "已被配置禁用" in call["write"] and "已被配置禁用" in call["cmd"], call
-            assert "后端工程师" in call["system"] and "只读" in call["system"]
+            assert "disabled by configuration" in call["write"] and "disabled by configuration" in call["cmd"], call
+            assert "后端工程师" in call["system"] and "read-only" in call["system"]
             assert "这个方案可行吗" in call["prompt"] and "任务正文" in call["prompt"]
             assert call["max_turns"] == cfg.task_comments.max_turns
             # 工作区无任何改动

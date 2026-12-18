@@ -41,16 +41,16 @@ def main() -> int:
         guide_file="AGENT.md")
     sys_prompt = build_review_system_prompt(
         project, Path("."), "", allow_test_commands=False)
-    assert "测试不是必须项" in sys_prompt
+    assert "Tests are not mandatory" in sys_prompt
 
     prompt_no_cmd = build_review_prompt(
         task, "done", "", "", allow_test_commands=False)
-    assert "没有命令执行权限" in prompt_no_cmd
+    assert "no command execution permission" in prompt_no_cmd
     assert "review_no_tests" in prompt_no_cmd
 
     prompt_cmd = build_review_prompt(
         task, "done", "", "", allow_test_commands=True)
-    assert "退出码 5" in prompt_cmd
+    assert "pytest exits 5" in prompt_cmd
 
     # 任务声明 review_no_tests 后，即使全局允许也不给 run_command
     ex = TaskExecutor.__new__(TaskExecutor)

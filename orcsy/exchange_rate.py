@@ -180,8 +180,39 @@ def _view(cache: dict[str, Any], *, stale: bool) -> dict[str, Any]:
             "fetched_at": float(cache.get("fetched_at") or 0) or None}
 
 
+def _budget_cfg(cfg: Any) -> Any:
+    """兼容传 AppConfig 或 BudgetConfig（后台预取与部分调用方传整个配置）。"""
+    return getattr(cfg, "budget", cfg)
+
+
+def _sync_default_rate(cfg: Any, rate: Any) -> None:
+    """自动获取成功/读到缓存后，把回退值 usd_to_cny 同步为最近一次成功汇率（4 位小数）。
+
+    界面上的数值框与「当前生效汇率」保持一致，避免默认 7.2 与实际 6.7061 并存产生歧义。
+    只改内存中的 BudgetConfig；用户保存预算设置时自然写回 config.yaml。
+    """
+    budget = _budget_cfg(cfg)
+    try:
+        value = round(float(rate), 4)
+    except (TypeError, ValueError):
+        return
+    if not (RATE_MIN <= value <= RATE_MAX):
+        return
+    try:
+        old = float(getattr(budget, "usd_to_cny", 0) or 0)
+    except (TypeError, ValueError):
+        old = 0.0
+    if abs(old - value) < 1e-9:
+        return
+    try:
+        setattr(budget, "usd_to_cny", value)
+    except Exception:  # noqa: BLE001 — 不可变替身时忽略
+        pass
+
+
 def source_mode(cfg: Any) -> str:
-    mode = str(getattr(cfg, "usd_to_cny_source", SOURCE_AUTO) or SOURCE_AUTO).strip().lower()
+    budget = _budget_cfg(cfg)
+    mode = str(getattr(budget, "usd_to_cny_source", SOURCE_AUTO) or SOURCE_AUTO).strip().lower()
     return mode if mode in VALID_SOURCES else SOURCE_AUTO
 
 
@@ -220,8 +251,9 @@ def current(cfg: Any, *, allow_fetch: bool = True, force: bool = False,
     供看板展示状态而不触发网络请求。
     """
     global _CACHE
-    manual_rate = float(getattr(cfg, "usd_to_cny", 7.2) or 7.2)
-    if source_mode(cfg) == SOURCE_MANUAL:
+    budget = _budget_cfg(cfg)
+    manual_rate = float(getattr(budget, "usd_to_cny", 7.2) or 7.2)
+    if source_mode(budget) == SOURCE_MANUAL:
         return {"rate": manual_rate, "source": SOURCE_MANUAL, "label": "手动填写",
                 "stale": False, "fetched_at": None}
     now = time.time()
@@ -231,6 +263,7 @@ def current(cfg: Any, *, allow_fetch: bool = True, force: bool = False,
     fetched_at = float(cache.get("fetched_at") or 0)
     fresh = bool(fetched_at) and now - fetched_at < FRESH_SECONDS
     if fresh and not force:
+        _sync_default_rate(budget, cache["rate"])
         return _view(cache, stale=False)
     failed_at = float(cache.get("failed_at") or 0)
     cooled = not failed_at or now - failed_at >= RETRY_SECONDS
@@ -249,10 +282,12 @@ def current(cfg: Any, *, allow_fetch: bool = True, force: bool = False,
             with _LOCK:
                 _CACHE = fresh_cache
                 _save_unlocked()
+            _sync_default_rate(budget, fresh_cache["rate"])
             log.info("汇率已更新：1 USD = %.4f CNY（来源：%s）",
                      fresh_cache["rate"], fresh_cache["label"])
             return _view(fresh_cache, stale=False)
     if cache.get("rate"):
+        _sync_default_rate(budget, cache["rate"])
         return _view(cache, stale=not fresh)
     # 从未成功获取过：回退到手动填的值
     return {"rate": manual_rate, "source": "fallback", "label": "手动值（自动获取尚未成功）",

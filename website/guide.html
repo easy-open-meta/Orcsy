@@ -201,7 +201,7 @@ footer{border-top:1px solid var(--line);padding:36px 0 44px;color:var(--faint);f
 <blockquote>
 <p>面向第一次接触 Orcsy
 的普通使用者：不需要懂编程，也能完成安装、接入项目、创建任务，并看懂看板上的每一条信息。</p>
-<p>适用版本：<strong>0.42.1</strong>　|　默认看板地址：<strong><a
+<p>适用版本：<strong>0.43.0</strong>　|　默认看板地址：<strong><a
 href="http://127.0.0.1:5116">http://127.0.0.1:5116</a></strong></p>
 <p><strong>一句话：把积压的任务交给 AI 开发小组，最终提交仍由你确认。</strong></p>
 </blockquote>
@@ -419,9 +419,9 @@ GLM、Kimi、OpenAI、通义千问等）；</li>
 </ul>
 <h4 id="安装步骤">安装步骤</h4>
 <ol type="1">
-<li>打开项目发布页，按机器架构下载安装包：<code>orcsy-setup-0.42.1-windows-amd64.exe</code>；ARM64
+<li>打开项目发布页，按机器架构下载安装包：<code>orcsy-setup-0.43.0-windows-amd64.exe</code>；ARM64
 机器可优先用原生
-<code>orcsy-setup-0.42.1-windows-arm64.exe</code>（amd64 包也能在 ARM64
+<code>orcsy-setup-0.43.0-windows-arm64.exe</code>（amd64 包也能在 ARM64
 Win11 上通过仿真安装运行）。
 <ul>
 <li>Gitee：<a
@@ -768,6 +768,15 @@ Anthropic 兼容服务选 <code>anthropic</code></td>
 <td>默认关闭</td>
 <td>只有需要看模型思考过程时才开；不支持的模型不要开</td>
 </tr>
+<tr>
+<td>模型推理档位 reasoning_effort</td>
+<td>自动（留空）</td>
+<td>仅支持的厂商模型显示：OpenAI 推理模型（gpt-5 / o1 / o3 / o4 等）映射为请求参数
+<code>reasoning_effort</code>（<code>low</code> / <code>medium</code> /
+<code>high</code>）；Anthropic 通过 <code>thinking.budget_tokens</code>
+预算比例实现（低 25% / 中 50% / 高 75%，需开启「请求侧开启模型思考」）。其他模型不注入参数，可用
+<code>extra_body</code> 透传；项目、角色预设、小组成员与审查模型可单独覆盖或继承上级</td>
+</tr>
 </tbody>
 </table>
 <p>「AI 生成提交说明」的单次请求也遵循上述超时配置（含 <code>-1</code>
@@ -840,7 +849,7 @@ Anthropic 兼容服务选 <code>anthropic</code></td>
 </ul>
 <h3 id="55-保存">5.5 保存</h3>
 <p>点「保存模型配置」。顶部标题下方会显示当前模型，例如：</p>
-<pre><code>v0.42.1 · 模型 deepseek-chat（openai） · 配置 C:\Users\你\AppData\Roaming\Orcsy\config.yaml</code></pre>
+<pre><code>v0.43.0 · 模型 deepseek-chat（openai） · 配置 C:\Users\你\AppData\Roaming\Orcsy\config.yaml</code></pre>
 <p>如果显示「未配置 api_key」，说明密钥没保存成功，回到设置页检查。</p>
 <hr />
 <h2 id="6-接入你的第一个项目">6. 接入你的第一个项目</h2>
@@ -1253,7 +1262,8 @@ href="#1028-任务审批门执行前人工把关">10.28 任务审批门</a>。</
 <h3 id="77-已归档任务">7.7 已归档任务</h3>
 <p>任务完成后会自动移动到
 <code>tasks/done/</code>。项目卡片底部的「已归档（N）·
-点击查看详情」可以展开查看，点任务行只读查看内容。</p>
+点击查看详情」可以展开查看，点任务行只读查看内容。活动任务列表与已归档列表均按每页
+10 条分页（仅渲染当前页，底部有页码按钮），已归档仍按从新到旧排列。</p>
 <h3 id="78-写好任务的-5-个技巧">7.8 写好任务的 5 个技巧</h3>
 <ol type="1">
 <li><strong>写清楚「现在是什么样」</strong>：报错信息、截图描述、复现步骤。</li>
@@ -1637,6 +1647,7 @@ index、Node.js 安装包、JDK、Python
 <li>同一个项目同一时间只做一个任务；</li>
 <li>项目可以绑定专属模型：例如简单项目用便宜模型，复杂项目用强模型；</li>
 <li>专属模型只覆盖你填的字段，没填的自动继承全局。</li>
+<li><strong>模型路由能力检查（OBS-02）</strong>：执行前按任务正文与项目指引估算上下文需求，核对模型的上下文窗口、最大输出、工具调用协议与输出稳定性；能力不足直接拒绝并把任务标为受阻（原因写入任务备注与 <code>.routes/decisions.jsonl</code>），未知模型输出稳定性或文本工具协议只显式记录「降级」而不静默换模型；同一任务切换模型会记录 <code>model_route</code> / <code>model_switch</code> 事件，按 run 可区分。</li>
 </ul>
 <h3 id="107-通知">10.7 通知</h3>
 <p>设置页「🔔 提醒设置」：</p>
@@ -2087,6 +2098,7 @@ CVE 检索，追踪「用户输入 → 危险汇点」数据流（SQL
 <li><strong>👥 双层配置复用</strong>：全局设置页「👥 多模型项目小组
 (Team)」一次配置各角色专属模型 +
 项目设置弹窗自由引用与局部技术栈微调；每个角色都内置一套职责规范提示词模板（可一键载入或自定义）。</li>
+<li><strong>🧵 候选补丁与单写协调器（ORC-02）</strong>：并行任务先在各自 worktree 分支产出 WIP 提交并登记为候选补丁（<code>.candidates/&lt;任务ID&gt;.json</code> 记录来源分支、基准/HEAD SHA、改动文件、角色与并行批次）；所有对共享 stage/主分支的写入由项目级 <code>MergeCoordinator</code> 用同一把合并锁串行执行，合入前核对候选来源，不一致直接拒绝；合并/冲突/阻断/异常按递增协调步骤记入 <code>.candidates/decisions.jsonl</code> 与运行台账。</li>
 </ul>
 <blockquote>
 <p><strong>老版本升级后如何加入三个新角色（0.31.0 的 <code>devops</code>
@@ -2096,8 +2108,7 @@ CVE 检索，追踪「用户输入 → 危险汇点」数据流（SQL
 多模型项目小组」点
 <strong>「补齐全部内置角色预设」</strong>，缺失的内置预设（含原四角色，带职责模板与默认轮数，与内置角色元数据一致）进入草稿，模型默认继承全局，检查后点「保存角色预设池」生效；
 ② <strong>进驻项目</strong>：项目「设置 → 多模型 Agent 项目小组」里点
-<strong>「+
-添加成员」</strong>，角色类型下拉选对应角色即可（新建项目的默认成员名单已含三者）。不建预设直接加成员也可以——模型与工具走角色内置默认，可再在成员卡里微调。</p>
+<strong>「+ 从全局预设添加」</strong>，从全局预设池下拉选择角色一键加入名册；也可以点 <strong>「+ 添加成员」</strong> 在角色类型下拉选对应角色（新建项目的默认成员名单已含三者）。全局预设池新增角色后不会自动写进已有项目，需要手动点到项目名册里。不建预设直接加成员也可以——模型与工具走角色内置默认，可再在成员卡里微调。成员卡可点击标题或右侧「编辑/收起」折叠，同一时间只展开一名成员，新增成员后自动展开新卡片。</p>
 </blockquote>
 <blockquote>
 <p><strong>只读验证角色语义</strong>：<code>ui_critic</code> /
@@ -2315,12 +2326,12 @@ class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb15-1"><a href=
 </ul>
 <div class="sourceCode" id="cb91"><pre class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb91-1"><a href="#cb91-1" aria-hidden="true" tabindex="-1"></a><span class="fu">budget</span><span class="kw">:</span></span>
 <span id="cb91-2"><a href="#cb91-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">usd_to_cny_source</span><span class="kw">:</span><span class="at"> auto             # 汇率来源：auto 自动获取（缺省）/ manual 只用手动值</span></span>
-<span id="cb91-3"><a href="#cb91-3" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">usd_to_cny</span><span class="kw">:</span><span class="at"> </span><span class="fl">7.2</span><span class="at">                    # 手动汇率：只在手动模式或自动获取从未成功时使用</span></span>
+<span id="cb91-3"><a href="#cb91-3" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">usd_to_cny</span><span class="kw">:</span><span class="at"> </span><span class="fl">7.2</span><span class="at">                    # 汇率/回退值：manual 模式使用；auto 模式获取成功后会同步为最近一次成功汇率</span></span>
 <span id="cb91-4"><a href="#cb91-4" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">prices</span><span class="kw">:</span></span>
 <span id="cb91-5"><a href="#cb91-5" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">deepseek-chat</span><span class="kw">:</span><span class="at"> </span><span class="kw">{</span><span class="fu">prompt</span><span class="kw">:</span><span class="fu"> </span><span class="fl">1.0</span><span class="kw">,</span><span class="at"> </span><span class="fu">completion</span><span class="kw">:</span><span class="fu"> </span><span class="fl">2.0</span><span class="kw">}</span><span class="at">            </span><span class="co"># 缺省人民币</span></span>
 <span id="cb91-6"><a href="#cb91-6" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">gpt-5</span><span class="kw">:</span><span class="at"> </span><span class="kw">{</span><span class="fu">prompt</span><span class="kw">:</span><span class="fu"> </span><span class="fl">1.25</span><span class="kw">,</span><span class="at"> </span><span class="fu">completion</span><span class="kw">:</span><span class="fu"> </span><span class="fl">10.0</span><span class="kw">,</span><span class="at"> </span><span class="fu">currency</span><span class="kw">:</span><span class="fu"> </span><span class="at">usd</span><span class="kw">}</span><span class="at">    </span><span class="co"># 美元单价</span></span></code></pre></div>
 <ul>
-<li><strong>汇率自动更新</strong>：缺省每天自动获取一次汇率，主源是中国货币网公布的人民币汇率中间价，主源不可用时改用备用源。这个主源地址是网站内部的数据接口，将来可能变更。自动获取失败时，先用上一次成功获取的汇率；从未成功过时，才用你手动填的 <code>usd_to_cny</code>。汇率是预算闸门用的估算值，实际结算价以厂商账单为准。在「设置 → 预算与成本」可以切换汇率来源、查看当前生效的汇率，也可以点「立即更新」。</li>
+<li><strong>汇率自动更新</strong>：缺省每天自动获取一次汇率，主源是中国货币网公布的人民币汇率中间价，主源不可用时改用备用源。这个主源地址是网站内部的数据接口，将来可能变更。自动获取成功后会把设置页里的汇率数值同步为最近一次成功获取的汇率（保留 4 位小数）；获取失败时先用上一次成功获取的汇率，从未成功过时才用你手动填的 <code>usd_to_cny</code>。汇率是预算闸门用的估算值，实际结算价以厂商账单为准。在「设置 → 预算与成本」可以切换汇率来源、查看当前生效的汇率，也可以点「立即更新」。</li>
 </ul>
 <h3 id="1018-熔断停机与恢复">10.18 熔断停机与恢复</h3>
 <p>在「设置 → 熔断与恢复」开启/调整（默认开启），或配置
@@ -2429,6 +2440,7 @@ Agent 用 <code>read_file</code> 按需读取。</li>
 每条结果开头片段），最坏情况与旧行为一致，不会更差；</li>
 <li>token 估算已修正：非 ASCII（中文为主）按 ~0.7
 token/字符计（旧实现约为其一半，对中文低估约 2 倍）。</li>
+<li><strong>任务进度状态外化（CTX-03）</strong>：进度/阶段/摘要/已完成/剩余/关键检查点同时写入独立结构化文件 <code>tasks/.state/&lt;任务ID&gt;.json</code>（含版本号、revision、创建/更新时间，原子写 + 进程锁，检查点上限 20）；断点续跑或上下文压缩后可调用只读工具 <code>read_task_state</code> 读取紧凑摘要，启动/恢复/中断恢复自动更新状态，不重放历史。</li>
 </ul>
 <p><strong>需求批次共享剪贴板</strong></p>
 <ul>
@@ -2552,12 +2564,14 @@ localhost。</li>
 <h3 id="1024-依赖图可视化dag">10.24 依赖图可视化（DAG）</h3>
 <p>项目卡展开「依赖图 (DAG)」可查看任务间的依赖关系拓扑：</p>
 <ul>
-<li><strong>分层布局</strong>：从无依赖的根任务起，按最长路径分层排列；</li>
+<li><strong>分层布局</strong>：从无依赖的根任务起，按最长路径分层排列；层内按依赖重心排序减少连线交叉，跨层长边经过中间层预留空位，不再压过节点卡；</li>
+<li><strong>平滑连线</strong>：多条出入连线在节点底边/顶边自动分散端口，连线保持自上而下流向并使用平滑贝塞尔曲线；</li>
+<li><strong>悬停聚焦</strong>：悬停节点高亮与它直接相连的依赖边并弱化其余连线与节点，密集图更容易读；</li>
 <li><strong>状态着色</strong>：待办（蓝）/ 执行中（橙）/ 受阻（红）/
 已完成（绿）；</li>
-<li><strong>依赖边箭头</strong>：指向被依赖的下游任务，颜色跟随目标状态；</li>
+<li><strong>依赖边箭头</strong>：指向被依赖的下游任务，线条与箭头颜色跟随目标状态；</li>
 <li><strong>点击节点</strong>：直达任务详情（只读）。</li>
-<li>移动端横向滚动可查看完整图。</li>
+<li>移动端横向/纵向滚动可查看完整图。</li>
 </ul>
 <h3 id="1025-agent-提交身份">10.25 Agent 提交身份</h3>
 <p>当开启「Git 自动提交与合并」时，Agent 自动产生的 commit
@@ -2788,6 +2802,9 @@ Key 不能代批</strong>，必须用看板登录会话。</p>
 拆单；单 Agent 模式下唯一的候选是「项目 Agent」，任务保持未指派。</li>
 <li>任务标题从消息里抽取（会去掉「帮我完成」「帮我」「完成」这类开头语；描述留空，可打开任务补充）。</li>
 <li>消息与「已创建任务」确认会持久化在项目级聊天日志（<code>.chat/project.jsonl</code>）里，项目卡片显示最后一条消息作为预览。</li>
+<li>聊天窗右上角「任务」按钮打开任务面板，按待办 / 执行中 / 受阻 / 已取消 /
+已归档分组；每组默认先显示 8 条，长列表用底部「加载更多（还有 N
+条）」懒加载，也可点「收起」回到前 8 条。</li>
 </ul>
 <h3 id="1030-操作级风险分级可选">10.30 操作级风险分级（可选）</h3>
 <p>设置 → 工具与网络 → Agent 工具与访问权限 → 权限模式与环境

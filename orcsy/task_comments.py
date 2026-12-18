@@ -521,8 +521,8 @@ class MentionRunner:
             who = a.get("name") or a.get("id") or "?"
             body = str(c.get("body") or "").strip()
             if len(body) > RECENT_COMMENT_CHARS:
-                body = body[:RECENT_COMMENT_CHARS] + "…（已截断）"
-            lines.append(f"[{a.get('type', '')}] {who}：{body}")
+                body = body[:RECENT_COMMENT_CHARS] + "... (truncated)"
+            lines.append(f"[{a.get('type', '')}] {who}: {body}")
         return "\n\n".join(lines)
 
     def _run(self, project: str, task_id: str, comment: dict, member_id: str,
@@ -639,17 +639,16 @@ class MentionRunner:
             role or "custom", member["name"], getattr(agent, "team_roles_meta", None),
             allow_test_scripts=False, extra_prompt=member.get("extra_prompt") or "")
         system_prompt = (
-            f"你是项目「{agent.project.name}」的成员 {member['name']}"
-            + (f"（角色：{role}）" if role else "") + "。\n"
-            "人类在某个任务的评论区 @ 了你，想听听你基于职责的专业意见。\n\n"
-            "## 规则\n"
-            "1. 你本次是**只读**的：只能用 list_dir / find_files / read_file / grep / read_skill 查看代码，"
-            "不能修改任何文件、不能执行命令。\n"
-            "2. 你的意见**只是建议**，不会自动改变任务状态；请直奔重点，不要客套。\n"
-            "3. 需要核对代码时再做 2~5 轮检索；信息已足够时不要为了凑轮数而检索。\n"
-            "4. 结论必须通过调用 `finish` 工具给出：action 填 \"completed\"，"
-            "`summary` 填一句话结论，`notes` 填给人类看的完整意见（Markdown，"
-            "建议 300 字以内，列出风险、建议方案与涉及的文件路径）。\n\n"
+            f"You are member {member['name']} of project \"{agent.project.name}\""
+            + (f" (role: {role})" if role else "") + ".\n"
+            "A human mentioned you in a task comment thread and wants your professional opinion based on your role.\n\n"
+            "## Rules\n"
+            "1. This run is **read-only**: you may only use list_dir / find_files / read_file / grep / read_skill to inspect code;"
+            " you cannot modify any file or run commands.\n"
+            "2. Your opinion is **advice only** and will not change task state automatically; be direct and concise.\n"
+            "3. Do 2-5 rounds of inspection when code verification is needed; stop once you have enough information.\n"
+            "4. Conclude by calling the `finish` tool: action \"completed\", `summary` one sentence, and `notes` the full"
+            " human-readable opinion in Markdown (prefer <=300 chars, list risks, suggested approach, and file paths).\n\n"
             + extra
         )
         ctx = ToolContext(
@@ -674,14 +673,14 @@ class MentionRunner:
         client.reset(system_prompt)
 
         diff = self._diff_context(agent, task_id)
-        body = (f"任务正文（截断到 6000 字）：\n{task.description[:6000]}" if task.description else "")
+        body = (f"Task body (truncated to 6000 chars):\n{task.description[:6000]}" if task.description else "")
         prompt = (
-            f"## 任务：{task.title}（ID：{task.id}，优先级 {task.priority}）\n\n"
+            f"## Task: {task.title} (ID: {task.id}, priority {task.priority})\n\n"
             f"{body}\n\n"
-            f"## 评论区讨论（最后一条里的 @ 就是在问你）\n\n"
+            f"## Comment Thread (the @ in the last comment is asking you)\n\n"
             f"{self._thread_context(comments, comment)}\n\n"
-            + (f"## 当前改动（diff，可能已截断）\n```diff\n{diff}\n```\n\n" if diff else "")
-            + "请给出你的意见（调用 finish 输出结论）。"
+            + (f"## Current Changes (diff, may be truncated)\n```diff\n{diff}\n```\n\n" if diff else "")
+            + "Please give your opinion (call finish with the conclusion)."
         )
 
         def _finish(outcome: str, reason: str, **extra_meta: Any) -> None:

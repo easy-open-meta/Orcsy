@@ -62,8 +62,8 @@ def test_gitlink_detection_and_workspace_fallback() -> None:
 
         prompt = build_system_prompt(project, "# guide", True,
                                      nested_repos=ex.gitlinks)
-        assert "嵌套 Git 仓库" in prompt and "caresy-api" in prompt
-        assert "不做 worktree 隔离" in prompt
+        assert "Nested Git Repositories" in prompt and "caresy-api" in prompt
+        assert "no worktree isolation" in prompt
 
         # 嵌套仓库改动能被工作区 diff 收集（父仓库 git diff 看不到这些文件）
         (nested / "Program.cs").write_text("class A { int x; }\n", encoding="utf-8")
@@ -127,8 +127,8 @@ def test_pending_review_root_and_env_guard() -> None:
 
         # 提示词：环境故障止损（工具整体不可读时不要穷举路径、不要判代码问题）
         prompt = build_review_system_prompt(project, parent, "# guide")
-        assert "环境级故障" in prompt and "cannot_do" in prompt, prompt[:300]
-        assert "WinError 267" in prompt and "嵌套仓库" in prompt
+        assert "Environment Failures" in prompt and "cannot_do" in prompt, prompt[:300]
+        assert "WinError 267" in prompt and "nested repo" in prompt
 
         # 根不存在：快速失败为 error（保持待补审），不启动模型循环
         import orcsy.review as review_mod

@@ -73,6 +73,15 @@ class TaskConflictError(Exception):
         self.latest_task = latest_task or {}
 
 
+def _task_running(project: str, task_id: str) -> bool:
+    """任务是否正在执行（看板写操作须先让用户强制停止，避免触发看门狗误杀）。"""
+    try:
+        from .task_control import get_task_controls
+        return get_task_controls().event(project, task_id) is not None
+    except Exception:  # noqa: BLE001 — 控制表异常按未运行处理
+        return False
+
+
 def task_version_token(path: Path, status: str = "") -> str:
     """任务文件的版本快照签名：MD5(mtime_ns + 文件大小 + 状态) 前 12 位。
 
@@ -126,6 +135,8 @@ def adopt_comments(agents: dict, data: dict) -> dict:
     if task.status not in ADOPTABLE_STATUSES:
         raise ValueError(f"任务当前状态（{task.status}）不可采纳：执行中请先强制停止，"
                          "已归档/终态任务只读回看")
+    if _task_running(project, task_id):
+        raise ValueError("任务正在执行，无法采纳评论；请先在项目卡片点「强制停止」")
     comments = {str(c["id"]): c for c in read_comments(agent.tasks_dir, task_id)}
     missing = [i for i in ids if i not in comments]
     if missing:
@@ -196,6 +207,8 @@ def create_or_update_task(agents: dict, data: dict) -> dict:
         task_id = auto_task_id(agents, project, priority, title)
 
     path = task_path(agents, project, task_id)
+    if path.exists() and _task_running(project, task_id):
+        raise ValueError("任务正在执行，无法修改任务内容；请先在项目卡片点「强制停止」")
 
     # 乐观并发校验（移动端远程编辑防脏写）：编辑已有任务时前端回传 base_version
     # （GET /api/task 下发的版本快照）。后台 Agent 已改过任务（状态流转/审查
@@ -503,6 +516,8 @@ def delete_task(agents: dict, data: dict) -> dict:
     path = task_path(agents, project, task_id)
     if not path.exists():
         raise ValueError(f"任务不存在：{task_id}")
+    if _task_running(project, task_id):
+        raise ValueError("任务正在执行，无法删除；请先在项目卡片点「强制停止」")
     t = parse_task_file(path)
     path.unlink()
     delete_comments(path.parent, task_id)
@@ -536,6 +551,9 @@ def delete_tasks_batch(agents: dict, data: dict) -> dict:
             if not path.exists():
                 failed.append(task_id)
                 continue
+            if _task_running(project, task_id):
+                failed.append(f"{task_id}（任务正在执行，请先强制停止）")
+                continue
             path.unlink()
             delete_comments(agent.tasks_dir, task_id)
             deleted += 1
@@ -556,6 +574,8 @@ def clear_tasks(agents: dict, data: dict) -> dict:
     if agent is None:
         raise ValueError(f"项目不存在：{project}")
     tasks_dir = agent.tasks_dir
+    if any(_task_running(project, path.stem) for path in tasks_dir.glob("*.md")):
+        raise ValueError("有任务正在执行，无法清空任务；请先在项目卡片点「强制停止」")
     files = list(tasks_dir.glob("*.md"))
     cleared = 0
     for path in files:

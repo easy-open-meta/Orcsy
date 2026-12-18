@@ -23,7 +23,6 @@ from .task_model import (
     parse_task_file,
     priority_rank,
     set_task_file_assignee,
-    set_task_file_status,
 )
 
 if TYPE_CHECKING:
@@ -313,10 +312,13 @@ def tool_create_tasks(ctx: ToolContext, args: dict) -> str:
     lines = [f"已创建 {len(created)} 个子任务（status=open，按优先级与手动序领取）："
              + "、".join(created)]
     if bool(args.get("close_current", True)):
-        set_task_file_status(Path(task.path), "done")
+        # 不在这里提前把任务文件改成 done：执行线程尚未结束，看门狗每 10s 巡检
+        # 发现「执行中但状态不是 in_progress」会判定状态漂移并强制停止，导致
+        # 拆分成功的任务被误记为 cancelled（实测 create_tasks 后 1~8 秒必现）。
+        # 状态写回与归档统一由执行器收到 finish(action="split") 后完成。
         append_progress(Path(task.path),
                         f"✂ 已成功拆分为 {len(created)} 个子任务：{'、'.join(created)}"
-                        "（原任务拆分完成并归档，由子任务接力推进）")
+                        "（等待 finish(split) 归档交接，由子任务接力推进）")
         lines.append(f"已创建 {len(created)} 个子任务并指派。原任务已圆满完成拆分，"
                      "请立即调用 finish(action=\"split\", summary=一句话拆分总结) 进行归档交接。")
     else:
@@ -542,21 +544,45 @@ def tool_delegate_explore(ctx: ToolContext, args: dict) -> str:
     return report
 
 
+def tool_read_task_state(ctx: ToolContext, args: dict) -> str:
+    """Read compact externalized progress state for the current task (CTX-03)."""
+    task = ctx.current_task
+    if task is None or not getattr(task, "path", None):
+        return "Error: no active task is available to read progress state for."
+    try:
+        from .task_state import progress_summary, tasks_dir_for_path
+        summary = progress_summary(tasks_dir_for_path(Path(task.path)), task.id)
+    except Exception as e:  # noqa: BLE001 — state read is best-effort
+        return f"Error: failed to read task progress state: {e}"
+    if not summary:
+        return f"No externalized progress state recorded yet for task {task.id}."
+    return summary
+
+
 TASK_TOOLS: dict[str, tuple[str, dict, object]] = {
+    "read_task_state": (
+        "Read the compact externalized progress state (revision, phase, summary, checkpoints) of the current task. Use it on resume or after context compaction to reload state without replaying the full conversation history.",
+        {
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+        tool_read_task_state,
+    ),
     "delegate_explore": (
-        "并发派生 2~4 个轻量只读子代理替自己去探索项目的不同模块或排查问题。子代理并行完成代码检索后，系统自动将调查结论汇总返回给你。适合大范围代码摸底、跨端架构调研或对比排查，大幅压缩单兵逐轮阅读的轮数与耗时。",
+        "Spawn 2-4 lightweight read-only subagents concurrently to explore different modules or investigate questions. The system aggregates their findings into one report. Best for broad code surveys, cross-stack architecture research, or comparative investigation; cuts serial reading turns and latency.",
         {
             "type": "object",
             "properties": {
                 "subagents": {
                     "type": "array",
-                    "description": "子代理任务清单（建议 2~4 个，最多 4 个）",
+                    "description": "Subagent task list (2-4 recommended, max 4)",
                     "items": {
                         "type": "object",
                         "properties": {
-                            "name": {"type": "string", "description": "子任务简短标题（如「调研后端用户数据模型」）"},
-                            "focus": {"type": "string", "description": "子代理需要调研的核心关注点与需要回答的问题"},
-                            "paths": {"type": "array", "items": {"type": "string"}, "description": "建议重点关注的相对文件或目录路径（可选）"},
+                            "name": {"type": "string", "description": "Short subtask title (e.g. \"Survey backend user data models\")"},
+                            "focus": {"type": "string", "description": "Core focus and questions the subagent must answer"},
+                            "paths": {"type": "array", "items": {"type": "string"}, "description": "Suggested relative file or directory paths (optional)"},
                         },
                         "required": ["name", "focus"],
                     },
@@ -567,14 +593,13 @@ TASK_TOOLS: dict[str, tuple[str, dict, object]] = {
         tool_delegate_explore,
     ),
     "create_tasks": (
-        "把当前任务拆分为若干子任务并写入本项目任务队列（每条生成规范任务文件，"
-        "状态 open，优先级缺省继承当前任务，手动序接在现有任务之后）。用于执行"
-        "**早期**（前几轮）就发现任务体量明显超出单轮预算（预计 15+ 轮、大量新"
-        "文件、或设计文档明确要 2 天+ 工作量）时：先拆分，再 finish(action=split)"
-        "收尾，拆分后不要再继续当前任务的实现。子任务 title 建议带执行序号"
-        "（如「1 model 层补全」）；description 写清范围、对应设计文档章节与"
-        "可执行的验收命令（如 go build ./internal/model），并把已验证的现状"
-        "（哪些文件已完成可用）写给后续任务，避免重复劳动或误判损坏。",
+        "Split the current task into subtasks and enqueue them in the project (each becomes a standard task file,"
+        " status open, priority inherited by default, appended after existing tasks). Use early (first few turns)"
+        " when the task clearly exceeds one round's budget (15+ turns, many new files, or a design doc requiring"
+        " 2+ days): split first, then finish(action=split); do not continue implementation after splitting."
+        " Subtask titles should include an order prefix (e.g. \"1. Complete model layer\"); descriptions must state"
+        " scope, relevant design-doc sections, and runnable acceptance commands (e.g. go build ./internal/model),"
+        " and document verified current state (which files are done and usable) to avoid duplicate work or false damage.",
         {
             "type": "object",
             "properties": {
@@ -584,38 +609,38 @@ TASK_TOOLS: dict[str, tuple[str, dict, object]] = {
                         "type": "object",
                         "properties": {
                             "title": {"type": "string",
-                                      "description": "子任务标题（≤80 字符，建议带序号）"},
+                                      "description": "Subtask title (<=80 chars, preferably numbered)"},
                             "description": {"type": "string",
-                                            "description": "任务正文：范围/接口契约/验收命令/已知现状"},
+                                            "description": "Task body: scope / API contract / acceptance commands / known state"},
                             "priority": {"type": "string", "enum": ["P0", "P1", "P2", "P3"],
-                                         "description": "缺省继承当前任务优先级"},
+                                         "description": "Defaults to current task priority"},
                             "assignee": {"type": "string",
-                                         "description": "负责执行该子任务的角色 ID（项目小组模式下必填，如 backend / frontend / qa）"},
+                                         "description": "Owning role ID (required in project team mode, e.g. backend / frontend / qa)"},
                             "depends_on": {"type": "array", "items": {"type": "string"},
-                                           "description": "依赖的既有前置任务 ID 列表"},
+                                           "description": "Existing prerequisite task IDs"},
                             "depends_on_refs": {"type": "array", "items": {"type": "integer"},
-                                                "description": "依赖本批 tasks 数组内其他子任务的 0-based 下标（如 [0, 1] 表示依赖第 1、2 项）"},
+                                                "description": "0-based indices of other subtasks in this tasks array (e.g. [0, 1] depends on items 1 and 2)"},
                             "labels": {"type": "array", "items": {"type": "string"},
-                                       "description": "任务标签列表（如 [\"backend\", \"api\"]）"},
+                                       "description": "Task labels (e.g. [\"backend\", \"api\"])"},
                             "requires_human_approval": {"type": "boolean",
-                                                        "description": "执行前是否需要人类审批：true 必等、false 不等、省略则跟随全局开关（高风险/不可逆或需求尚有争议的子任务建议填 true）"},
+                                                        "description": "Require human approval before execution: true=wait, false=no wait, omit=follow global setting (recommended true for high-risk/irreversible or disputed subtasks)"},
                             "estimate_minutes": {"type": "integer", "minimum": 1, "maximum": 1440,
-                                                 "description": "预估耗时（分钟）；实际耗时超过倍数时触发动态重规划（ORC-01，项目开启 replan 时生效）"},
+                                                 "description": "Estimated duration (minutes); triggers dynamic replanning when exceeded by factor (ORC-01, when project enables replan)"},
                         },
                         "required": ["title"],
                     },
-                    "description": "1~10 个子任务，按建议执行顺序排列",
+                    "description": "1-10 subtasks in suggested execution order",
                 },
                 "close_current": {"type": "boolean",
-                                  "description": "拆分后完成并归档当前任务（默认 true）"},
+                                  "description": "Complete and archive the current task after splitting (default true)"},
             },
             "required": ["tasks"],
         },
         tool_create_tasks,
     ),
     "report_bug": (
-        "测试工程师（QA）在联调验证中发现缺陷时，向项目任务列表新建 Bug 修复任务"
-        "并指派给对应开发角色（backend/frontend 等）。需写明复现步骤、期望与实际现象。",
+        "When QA finds a defect during integration testing, create a bug-fix task in the project queue"
+        " and assign it to the owning developer role (backend/frontend etc). Must include reproduction steps, expected vs actual behavior.",
         {
             "type": "object",
             "properties": {
@@ -624,20 +649,20 @@ TASK_TOOLS: dict[str, tuple[str, dict, object]] = {
                     "items": {
                         "type": "object",
                         "properties": {
-                            "title": {"type": "string", "description": "Bug 简要标题（≤80 字符）"},
-                            "assignee": {"type": "string", "description": "指派修复的开发角色 ID（如 backend / frontend）"},
+                            "title": {"type": "string", "description": "Short bug title (<=80 chars)"},
+                            "assignee": {"type": "string", "description": "Owning developer role ID (e.g. backend / frontend)"},
                             "priority": {"type": "string", "enum": ["P0", "P1", "P2", "P3"],
-                                         "description": "优先级（默认 P1）"},
+                                         "description": "Priority (default P1)"},
                             "severity": {"type": "string", "enum": ["blocker", "major", "minor"],
-                                         "description": "严重度（默认 major）"},
-                            "repro_steps": {"type": "string", "description": "详细复现步骤"},
-                            "expected": {"type": "string", "description": "期望正常行为"},
-                            "actual": {"type": "string", "description": "实际错误表现"},
-                            "evidence": {"type": "string", "description": "接口状态码/Console 报错/截图路径等证据"},
+                                         "description": "Severity (default major)"},
+                            "repro_steps": {"type": "string", "description": "Detailed reproduction steps"},
+                            "expected": {"type": "string", "description": "Expected behavior"},
+                            "actual": {"type": "string", "description": "Actual faulty behavior"},
+                            "evidence": {"type": "string", "description": "Evidence such as API status code/console errors/screenshot path"},
                         },
                         "required": ["title", "repro_steps", "expected", "actual"],
                     },
-                    "description": "1~10 个待修复 Bug 清单",
+                    "description": "1-10 bugs to fix",
                 },
             },
             "required": ["bugs"],
@@ -645,31 +670,31 @@ TASK_TOOLS: dict[str, tuple[str, dict, object]] = {
         tool_report_bug,
     ),
     "reassign_task": (
-        "项目经理（PM）判断当前需求粒度合适、无需拆分子任务时，直接将其指派给"
-        "目标开发/测试角色，避免产生多余子任务文件。",
+        "When PM determines the requirement is already the right size and needs no subtasks, assign it directly"
+        " to a target developer/test role to avoid extra task files.",
         {
             "type": "object",
             "properties": {
-                "assignee": {"type": "string", "description": "目标责任角色 ID（如 backend / frontend）"},
-                "note": {"type": "string", "description": "技术评估与交接说明（将写入任务进度）"},
+                "assignee": {"type": "string", "description": "Target owning role ID (e.g. backend / frontend)"},
+                "note": {"type": "string", "description": "Technical assessment and handoff note (written to task progress)"},
                 "priority": {"type": "string", "enum": ["P0", "P1", "P2", "P3"],
-                             "description": "可选：调整任务优先级"},
+                             "description": "Optional priority override"},
             },
             "required": ["assignee"],
         },
         tool_reassign_task,
     ),
     "finish": (
-        "任务完成或受阻时调用，给出最终结论。必须提供 action/summary 等字段。",
+        "Call when the task is complete or blocked to give the final conclusion. Must include action/summary etc.",
         {
             "type": "object",
             "properties": {
                 "action": {"type": "string",
                            "enum": ["completed", "blocked", "cannot_do", "split", "wait_retest"],
-                           "description": "completed=已完成且验证通过；blocked=受阻；"
-                                          "cannot_do=超出能力或需人工决策；"
-                                          "split=任务过大，已用 create_tasks 拆分为子任务；"
-                                          "wait_retest=QA 联调发现 Bug 已派发修复，等待修复后回归测试"},
+                           "description": "completed=done and verified; blocked=blocked;"
+                                          "cannot_do=beyond capability or needs human decision;"
+                                          "split=task too large, already split via create_tasks;"
+                                          "wait_retest=QA found bugs and dispatched fixes, waiting for regression"},
                 "summary": {"type": "string"},
                 "files_changed": {"type": "array", "items": {"type": "string"}},
                 "commit_message": {"type": "string"},
@@ -680,27 +705,27 @@ TASK_TOOLS: dict[str, tuple[str, dict, object]] = {
                         "type": "object",
                         "properties": {
                             "file": {"type": "string",
-                                     "description": "相对项目根的文件路径"},
+                                     "description": "File path relative to project root"},
                             "line": {"type": "integer",
-                                     "description": "行号（可省略）"},
+                                     "description": "Line number (optional)"},
                             "severity": {"type": "string",
                                          "enum": ["blocker", "major", "minor"],
-                                         "description": "blocker=阻断验收；major=功能缺陷；minor=次要问题"},
+                                         "description": "blocker=blocks acceptance; major=functional defect; minor=minor issue"},
                             "message": {"type": "string",
-                                        "description": "问题描述与建议"},
+                                        "description": "Issue description and suggestion"},
                             "criterion": {"type": "string",
-                                          "description": "违反的需求/验收标准原文（blocker/major 必填）"},
+                                          "description": "Violated requirement/acceptance criterion text (required for blocker/major)"},
                             "evidence": {"type": "string",
-                                         "description": "可核实证据：代码路径、复现命令输出、测试失败（blocker/major 必填）"},
+                                         "description": "Verifiable evidence: code path, repro command output, test failure (required for blocker/major)"},
                             "repro_command": {
                                 "type": "array", "items": {"type": "string"},
-                                "description": "可选：复现问题的 argv 数组（仅测试/构建/静态检查类，系统会复跑核验）"},
+                                "description": "Optional argv array reproducing the issue (test/build/static checks only; system reruns it)"},
                             "rebuttal": {"type": "string",
-                                         "description": "若该问题属于上轮申诉项：说明申诉为何不成立"},
+                                         "description": "If this issue is a prior-round dispute item: explain why the dispute is invalid"},
                         },
                         "required": ["file", "severity", "message"],
                     },
-                    "description": "结构化问题清单（审查场景使用；每条含 file/severity/message）",
+                    "description": "Structured issue list (review scenario; each has file/severity/message)",
                 },
                 "review_disputes": {
                     "type": "array",
@@ -708,18 +733,18 @@ TASK_TOOLS: dict[str, tuple[str, dict, object]] = {
                         "type": "object",
                         "properties": {
                             "issue_id": {"type": "string",
-                                         "description": "任务正文审查意见后的 [id:xxxxxxxx]"},
+                                         "description": "[id:xxxxxxxx] after the review issue in the task body"},
                             "reason": {"type": "string",
-                                       "description": "为什么该审查意见不成立/不应修改"},
+                                       "description": "Why the review issue is invalid or should not be changed"},
                             "evidence": {"type": "string",
-                                         "description": "反证：测试结果、需求原文、调用点、既有行为说明"},
+                                         "description": "Counter-evidence: test results, requirement text, call sites, existing behavior"},
                             "test_command": {
                                 "type": "array", "items": {"type": "string"},
-                                "description": "可选：能证明既有行为正常的 argv 数组"},
+                                "description": "Optional argv array proving existing behavior is correct"},
                         },
                         "required": ["issue_id", "reason"],
                     },
-                    "description": "执行 Agent 对上一轮审查意见的申诉（返工轮使用，最多 20 条）",
+                    "description": "Executor disputes against prior review issues (rework rounds, max 20)",
                 },
             },
             "required": ["action", "summary"],
@@ -734,6 +759,7 @@ __all__ = [
     "tool_create_tasks",
     "tool_delegate_explore",
     "tool_finish",
+    "tool_read_task_state",
     "tool_reassign_task",
     "tool_report_bug",
 ]

@@ -62,12 +62,14 @@ def check_create_tasks() -> None:
         assert t2.order is not None, "拆分子任务应有手动序"
         t1 = parse_task_file(d / "P1-1-model-层补全.md")
         assert t1.order == t2.order - 1, (t1.order, t2.order)
-        # close_current 默认 true：原任务已完成拆分置为 done（磁盘为准）+ 进度留痕
-        assert parse_task_file(task.path).status == "done", task.status
+        # close_current 默认 true：只留拆分进度与 finish(split) 指令；不提前改原任务
+        # 状态为 done（否则执行中会被任务看门狗误判状态漂移并强制停止）。
+        # 状态写回与归档由执行器收到 finish(action="split") 后统一完成。
+        assert parse_task_file(task.path).status == "open", task.status
         text = task.path.read_text(encoding="utf-8")
         assert "已成功拆分为 3 个子任务" in text
         assert "finish(action=\"split\"" in r
-        print("ok: create_tasks（建文件/重名避让/优先级继承/order 接尾/原任务完成留痕）")
+        print("ok: create_tasks（建文件/重名避让/优先级继承/order 接尾/拆分留痕不提前改状态）")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -230,7 +232,7 @@ def check_prompts() -> None:
     proj = ProjectConfig(name="p", path=Path("."))
     prompt = build_system_prompt(proj, "# 指引", False)
     assert "create_tasks" in prompt and "split" in prompt, prompt[:200]
-    assert "主动拆分" in prompt, prompt[-600:]
+    assert "Split proactively" in prompt, prompt[-600:]
     print("ok: 系统提示词含拆分引导（工具索引/split 动作/时机判断）")
 
 

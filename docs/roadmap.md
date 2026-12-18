@@ -1,7 +1,7 @@
 # Orcsy 未来开发路线图（Development Roadmap）
 
 > 状态：**规划与演进蓝图**
-> 初始制定版本：**v0.21.0**　|　当前版本：**v0.42.1**
+> 初始制定版本：**v0.21.0**　|　当前版本：**v0.43.0**
 > 核心演进主线：**从「单兵执行」到「多角色项目小队协同」，再到「具备自愈、长期团队记忆与智能演进的工业级无人研发组织」**。
 >
 > **当前优先级（2026-11-28 重估）**：V1 R1~R6、Phase 1/2 的角色扩展、冲突自愈与 DAG，
@@ -42,11 +42,11 @@
 > 场景的本地低权限沙箱列为 P1，LSP 运行时在线下载列为 P2。详见
 > [`design-credential-security.md`](design-credential-security.md)。
 > **2026-12-06 P0 已落地**：SEC-04 SecretStore/`api_key_ref` 启动迁移与看板保存、
-> SEC-05 Runner 健康状态/LSP 空闲回收均已实现并部署验证；剩余 Windows 本地沙箱
-> （P1）与 LSP 运行时下载（P2）不在本轮范围。
+> SEC-05 Runner 健康状态/LSP 空闲回收均已实现并部署验证；Windows 本地沙箱（P1）
+> 后于 2026-12-14 收尾并随 0.41.0 发布，LSP 运行时下载（P2）仍待实现。
 > **2026-12-09 新增需求（2026-12-10 定 P2）**：新增
 > [`design-task-sources.md`](design-task-sources.md)：批量添加（M1 已于 2026-12-12 实现）+
-> 禅道（REST API v1）/ Azure DevOps 任务源，**排 P2**，目标 0.42.1+；M1 批量添加
+> 禅道（REST API v1）/ Azure DevOps 任务源，**排 P2**，目标 0.43.0+；M1 批量添加
 > 已交付，M2~M6 合计 14~18 人日，不阻塞 1.0，详见 §8.7。0.38.0 已交付的
 > 外部告警、分层循环护栏、任务看门狗与配置热重载补登记到 §8.2。
 > **1.0 门槛剩余 S4 生产金丝雀与 S5 发布工程**，
@@ -432,10 +432,13 @@ ECO-01/02 为 P1；CTX-03、VAL-02、ORC-02、OBS-02 为 P2。逐项分析见 §
 | P1 · 安全审查 ✅ 已实现 | 安全审查与完成证据、日志回放（阶段①②） | **已实现**：离线密钥扫描、CVE 显式状态、完成证据、独立确定性安全审查轮（默认开启）与按 Agent 消息级回放（`/api/runs/detail?agent=`）已落地。**2026-12-12 调优**：新增 `review.max_issues`（默认 100，严重度优先保留，任务正文/返工输入不再无限增长）与单次门禁 200 条证据上限（verdict 仍按完整问题集计算，summary 注明未列出条数）；新增 `review.security_fail_on`（默认 `major` = 密钥 + CVE 阻断，`blocker` = 仅密钥阻断、CVE 提示），独立于项目 `quality_gate.fail_on`；安全审查结论写入独立「## 安全审查结果」节并纳入指纹系统节（修复覆盖「## 审查结果」的 bug）；安全审查通过摘要作为机器证据进入 AI 审查提示词，避免重复报告。见 [`design-quality-gates.md`](design-quality-gates.md) §11 |
 | P1 · 审查可靠性 ✅ 已实现 | 审查证据契约、申诉复核与返工回归门禁 | **2026-12-12 实现**：blocker/major 必须附 `criterion`+`evidence`（或 `repro_command`），缺失自动降级（`review.require_evidence`）；执行 Agent 可通过 `finish.review_disputes` 申诉，审查模型复核，无 `rebuttal` 的重复申诉项降级；人工可在看板运行详情逐条接受/驳回（`POST /api/task/review/disposition`，写回 `review.json`、审计/事件/进度，全部驳回后一键重新入队）；返工轮强制成功 test/build/lint/typecheck 证据（`review.require_rework_verification`，`review_no_tests` 豁免），审查提供复现命令时系统复跑核验（`review.verify_repro`）。见 [`design-review-agent.md`](design-review-agent.md) §11 |
 | P1 · Harness ✅ M3 已通过 | 通用 Harness M0→M3 + Claude Code / Codex 双端验收 | **M0/M1 已实现（2026-12-05）**：`orcsy/harness.py` 提供绝对路径/argv、`shell=False`、最小环境、JSONL 单终结事件、超时/停止杀进程树、输出上限、脱敏与 fail-closed 预检；顶层 `harnesses` 注册表 + 项目/成员 `runner`/`harness`；`TaskExecutor` external 分支把 CLI 结果映射回既有审查/提交/落地链路，改动真值由 Orcsy 重算，claims 指纹含 Harness 摘要；假 CLI 端到端测试通过。**M2 已完成（2026-12-10）**：项目设置可选执行器/Harness、设置页可视化编辑 `harnesses` 注册表（可切换 JSON，含本机 CLI 一键检测预设，安装版同样支持）、中英文说明；项目小组成员可单独覆盖执行器/Harness（留空继承项目），生效摘要回显最终执行器；项目非 Git、含嵌套仓库、未启用每任务 worktree、未注册 Harness 或非代码角色时前端禁用 external 并说明原因。**M3 首验（2026-12-11）**：Windows 真机 Claude Code 2.1.341 与 Codex CLI 0.166.0 经 `orcsy/harness_adapters/` 协议桥完成真实编码任务，均可自行执行单测；Orcsy 重算 diff 后安全合入。**M3 收尾（2026-12-12）**：Ubuntu 24.04.5 真机 Claude Code 2.1.220 / Codex 0.166.0 通过完整 TaskExecutor 任务（146.7s / 25.4s），停止 8s 内 cancelled 且无残留进程，异常退出 0.8~7.3s error，未登录 2.7s/14.2s error，断网由 150s 超时兜底且无假完成；新增 `--claude-home` 隔离凭据目录、stderr 错误行回填摘要、`tests/test_harness_adapters.py` 与可复跑 `tools/harness/m3_acceptance.py`。**剩余**：Gemini/OpenCode 与远程 Harness/强隔离（P3 轨道），不阻塞 0.40.0 |
-| P2 | 进度状态外化（CTX-03） | 进度写入独立文件或结构化存储，Agent 按需读取摘要而非全量对话历史；状态更新带版本与时间，支持断点续跑；需定义状态文件格式与并发写入策略 |
+| P2 · 进度状态外化 ✅ 已实现 | 进度状态外化（CTX-03） | **已实现（2026-12-17）**：新增 `orcsy/task_state.py`（`<tasks_dir>/.state/<id>.json`，version 1 + revision/updated_at + 原子写/进程锁 + checkpoint 上限 20）；每轮工具进度映射 phase（exploring/editing/testing/debugging/planning）并与任务 Markdown 解耦；执行启动/恢复/收尾与中断恢复自动写回；新增只读工具 `read_task_state` 与任务提示词中的紧凑 Externalized Progress State 摘要（断点续跑/上下文压缩后按需读取，不重放历史）；`tests/test_task_state.py` 覆盖并发写、版本、摘要边界与工具。 |
+
 | P2 · 审查发现验证 ✅ 已实现 | LLM 审查定位调整与审查发现验证（VAL-02） | **已实现（首版+统计）**（2026-12-06）：文件/行号核实、未核实展示、审查裁剪；OBS-01 `review_issues` 聚合采纳率/误报率（结构性代理）；结果随 `review.json` 留档 |
-| P2 | 智能并行、写入单线程（ORC-02） | 并行 Agent 只生成候选补丁或独立分支结果；共享分支写入由单一协调器串行完成；合并前检查冲突与候选来源，记录并行任务与合并决策。可复用现有 worktree 隔离与合并锁，新增候选补丁管理 |
-| P2 | 模型路由能力检查（OBS-02） | 维护上下文长度、工具调用能力、输出稳定性等能力标签；路由前检查任务所需能力，缺失时明确降级或拒绝并记录原因；模型切换写入 RunLog，不静默换模型导致不可复现失败 |
+| P2 · 智能并行、写入单线程 ✅ 已实现 | 智能并行、写入单线程（ORC-02） | **已实现（2026-12-17）**：新增 `orcsy/candidates.py`——WIP 提交登记为候选补丁（`<tasks_dir>/.candidates/<id>.json`：branch/base/head/files/role/parallel_group/run_id），`MergeCoordinator` 与 worktree setup 共用 ProjectAgent 的同一把合并锁串行执行共享分支写入；合入前校验候选 task_id/branch/head 来源，不一致拒绝并阻断；合并/冲突/阻断/异常决策写入候选及 `.candidates/decisions.jsonl`（递增 coordinator_step、target_head、原因）；发 RunLog `candidate_created` / `merge_decision` 事件；并行波次写入 `parallel_group`；`tests/test_orc02_coordinator.py` 覆盖并发单写、来源拒绝、冲突/异常账本与提交登记。 |
+
+| P2 · 模型路由能力检查 ✅ 已实现 | 模型路由能力检查（OBS-02） | **已实现（2026-12-17）**：新增 `orcsy/model_capabilities.py` 维护上下文窗口/最大输出/工具调用协议/输出稳定性标签；执行前按任务正文+指引估算上下文需求并检查工具与最小输出；不足则拒绝（`blocked + block_reason=capability_mismatch`），未知模型输出稳定性或 text 工具协议显式降级记录但不静默换模型；路由决策写入 `<tasks_dir>/.routes/decisions.jsonl` 与 RunLog `model_route`；跨模型重跑写 `model_switch` 事件（from/to model、原因、run_id 可区分）；`tests/test_obs02_model_routing.py` 覆盖标签、allow/degrade/reject、拒绝阻断与切换留痕。 |
+
 | P2 | 云下发 UI（HTML OTA，阶段④的可选通道） | 先定资产/确认应用/恢复内置界面的产品决策；只从用户配置的更新源、默认关闭，先实现运行时覆盖并核验兼容矩阵、SW、回滚和发布源信任边界；不承诺后端热修，不能绕过 latest/stable 发布政策 |
 | P2 | QA 测试资产、外部知识引用、历史召回与运行异常转任务 | 分别依赖可运行测试门禁、出网控制/格式冻结、部署监控；完整 RAG 与资产沉淀排在 1.0 后，轻量引用注入可独立评估 |
 | P2 | 文本协议 think 区兜底解析、功能开关/一键版本回滚 | 先防排练性调用误执行；开关须兼容配置迁移，版本回滚须先验证包与配置可降级边界 |
@@ -444,7 +447,7 @@ ECO-01/02 为 P1；CTX-03、VAL-02、ORC-02、OBS-02 为 P2。逐项分析见 §
 | P2 · 评测冷启动 ✅ 已实现 | 起步 eval 样例与多次运行指引（ECO-03） | **已实现**（2026-12-15）：`templates/eval.yaml` 起步清单（2 个填好示例 + 8 个占位槽，含 blind/heldout 语义、`tuning_used` 红线与「10 个黄金样例即可起步」口径注释）；新增 `GET /api/eval/template`，看板评测页「复制起步模板」按钮一键复制存为项目根 `eval.yaml`；评测页提示与双语用户指南补「同一清单至少完整执行 2 次再下结论，一过一败按失败处理」；随附模板进自检 `tests/test_evaluation.py`（防清单格式漂移）；官网 guide/guide-en 已同步。见 [`design-agent-loop-assessment.md`](design-agent-loop-assessment.md) §6 |
 | 流程 · 发布治理 ✅ 已生效（2026-12-15） | 模型升级提示词审计（流程项，零代码） | 已随本批写入 [`release-checklist.md`](release-checklist.md)「Before tagging」条件项：默认/推荐模型档或 harness preset 默认模型变更、或单次发布内角色提示词新增规则 ≥3 条时，发布前审计一次（为旧模型写的防错指令是否仍必要、规则冲突/Frankenprompt、输出协议与 `finish` 语义一致、`guide_max_chars` 阈值合理性），结论留档 CHANGELOG 或设计稿附录。见 [`design-agent-loop-assessment.md`](design-agent-loop-assessment.md) §5 |
 | P3 | Codex 及后续具名 adapter、远程 Harness/OS 强隔离 | Claude Code 证实契约后用 Codex 检验抽象；Gemini/OpenCode、强隔离和远程接入分别估算，不宣称任意 CLI 零配置 |
-| P3 | OneDrive/SharePoint、模型档位 UI、只读聚合契约 | Graph provider 与现有 S3 协议不同；`extra_body` 已可传模型参数；`GET /api/state/export` 按需启动 |
+| P3 | OneDrive/SharePoint、只读聚合契约 | Graph provider 与现有 S3 协议不同；模型档位 UI 已实现（全局/项目/预设/成员/审查，仅对支持厂商模型显示）；`GET /api/state/export` 按需启动 |
 | P3 · 可观测性 🚧 未实现 | 委派效果遥测（OBS-03） | 唯一新增记录点：`tool_delegate_explore` 完成时补写 runlog `delegation` 事件（子代理数、逐子代理轮数/耗时/token、结论长度；不改 usage 存储格式）；metrics 口径 `delegation_usage` / `delegation_token_share` / `post_delegation_exploration_rounds`（委派后主 Agent 手动只读探索轮数中位数，结构性代理信号）；指标页「委派」卡 + 有委派/委派后大量手动探索/无委派三类样例单测。v2 路径级 `delegation_path_overlap` 视 v1 数据再定，未立项。见 [`design-agent-loop-assessment.md`](design-agent-loop-assessment.md) §4 |
 | **P3 · 最后（1.0 出口，1.0 暂不发布）** | S1–S3 退出证据核验 + S4 金丝雀 | 真实旧配置迁移/升级恢复/API 契约核对；正式 4–8 周真实任务观察，发现缺陷优先修复而非继续叠功能；**排在所有非 1.0 工作之后**，退出标准不变 |
 | **P3 · 最后（1.0 出口，1.0 暂不发布）** | S5 发布支持窗口与发布验证（签名暂缓） | CHANGELOG 已有规范；当前未签名，SHA256 仅防损坏不认证发布者；支持窗口/安装验证待实证，签名出口仍未完成；随 S1–S4 一起后置 |
@@ -685,7 +688,7 @@ LSP 运行时管理器    → Windows 原生按需下载，不默认静默安装
 | --- | --- | --- |
 | **P0 ✅** | SEC-04 OS 凭据库 + `api_key_ref` + 迁移 | 已落地：直接消除 config.yaml 明文 Key；与 Runner 正交 |
 | **P0 ✅** | SEC-05 单个共享 Runner + LSP-in-Runner 硬化 | 已落地：健康状态、fail-closed 回归、LSP 空闲回收；不按任务多开 |
-| **P1** | SEC-06 Windows 无 Docker 本地低权限沙箱 | 只有无 Docker 用户需要；4~8 周，安全性仍弱于容器 |
+| **P1 ✅** | SEC-06 Windows 无 Docker 本地低权限沙箱 | **已实现（2026-12-13 MVP，2026-12-14 收尾，随 0.41.0 发布）**：AppContainer / localuser 低权限执行、WFP 三档网络、Job Object 进程树、看板配置与清理入口；无 Docker 场景不再缺失本地隔离 |
 | **P2** | LSP 运行时按需下载管理器 | 体验项，依赖 SecretStore/Runner 基线；不支持静默安装全部运行时 |
 | **P2/P3** | 短期 token / 远程凭据代理 | 进一步降低长期 Key 风险，但需服务端与策略支持 |
 
@@ -693,7 +696,7 @@ LSP 运行时管理器    → Windows 原生按需下载，不默认静默安装
 
 1. ~~先做 SecretStore（P0）~~ ✅ 已完成，Runner 继续作为默认；
 2. ~~再做 Runner/LSP 健康与回收验收（P0）~~ ✅ 已完成；
-3. Windows 无 Docker 沙箱（P1）只在明确支持该场景时启动；
+3. ~~Windows 无 Docker 沙箱（P1）只在明确支持该场景时启动~~ ✅ 已实现（2026-12-14 收尾，随 0.41.0 发布）；
 4. LSP 运行时下载（P2）最后做，避免在凭据未收口前扩大安装面。
 
 **明确不做**：
@@ -711,7 +714,7 @@ Windows 无 Docker 是否正式支持；LSP 下载源与签名策略；是否引
 ### 8.7 新增需求（2026-12-09，P2）：批量添加与第三方 DevOps 任务源
 
 > 设计稿：[`design-task-sources.md`](design-task-sources.md)（状态：**待评审**，
-> 尚未开始编码，目标 0.42.1+）。本节只登记范围、优先级与边界；未决项取值以设计
+> 尚未开始编码，目标 0.43.0+）。本节只登记范围、优先级与边界；未决项取值以设计
 > 文档 §11 的确认结果为准。
 
 **背景与目标**：现有任务来源只有手写任务文件与单个仓库 Issues 导入。新增两类：

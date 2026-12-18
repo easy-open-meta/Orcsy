@@ -80,19 +80,19 @@ def tool_session_read(ctx: ToolContext, args: dict) -> str:
 
 SESSION_TOOLS: dict[str, tuple[str, dict, object]] = {
     "session_share": (
-        "把临时运行态信息（本地服务端口、测试账号、动态 JWT、临时 DSN 等）写入"
-        "当前需求批次的共享剪贴板，供同批次的下游角色（如 QA 联调）读取；"
-        "只放非代码临时状态，不要放长期密钥或大段文本。需求验收/终止后自动清除。",
+        "Write temporary runtime state (local service ports, test accounts, dynamic JWTs, temporary DSNs, etc.)"
+        " into this requirement batch's shared clipboard for downstream roles (e.g. QA integration)."
+        " Store only non-code temporary state; do not store long-lived secrets or large text. Cleared automatically after acceptance/termination.",
         {
             "type": "object",
             "properties": {
                 "key": {
                     "type": "string",
-                    "description": "键名（1~64 位字母/数字/下划线/点/连字符），如 backend_port、qa_token",
+                    "description": "Key (1-64 letters/digits/underscore/dot/hyphen), e.g. backend_port, qa_token",
                 },
                 "value": {
                     "type": "string",
-                    "description": "要共享的值（≤8000 字符），如 http://127.0.0.1:5173、登录测试账号",
+                    "description": "Value to share (<=8000 chars), e.g. http://127.0.0.1:5173, login test account",
                 },
             },
             "required": ["key", "value"],
@@ -100,14 +100,14 @@ SESSION_TOOLS: dict[str, tuple[str, dict, object]] = {
         tool_session_share,
     ),
     "session_read": (
-        "读取当前需求批次共享剪贴板：给 key 返回对应值；key 留空时列出本批次"
-        "已共享的键（不返回敏感值）。用于 QA 获取上游开发写入的端口/测试凭证。",
+        "Read this requirement batch's shared clipboard: with key returns the value; empty key lists"
+        " shared keys in this batch (without sensitive values). Used by QA to get ports/test credentials from upstream.",
         {
             "type": "object",
             "properties": {
                 "key": {
                     "type": "string",
-                    "description": "要读取的键名；留空则列出所有可用键",
+                    "description": "Key to read; empty lists all available keys",
                 },
             },
         },

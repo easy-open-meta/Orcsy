@@ -288,7 +288,7 @@ def check_over_budget_truncation() -> None:
                                     "x" * 200000, 30)
         assert r["message"], r
         assert len(calls["prompt"]) < 60000, "prompt 应在预算内截断"
-        assert "已截断" in calls["prompt"], "截断提示应在"
+        assert "truncated" in calls["prompt"], "truncation notice should be present"
         print("ok: 超预算单文件 diff 截断且带提示")
     finally:
         llm_mod.LLMClient = orig_client

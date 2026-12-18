@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes target the latest 0.42.x release. Older releases may not receive patches; upgrade to the latest build before reporting.
+Security fixes target the latest 0.43.x release. Older releases may not receive patches; upgrade to the latest build before reporting.
 
 ## Reporting a vulnerability
 

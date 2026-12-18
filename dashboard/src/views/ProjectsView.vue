@@ -163,6 +163,27 @@ function onTaskPageChange(p: ProjectT, pg: number): void {
   taskPage[p.name] = pg
 }
 
+// ---- 归档列表分页：只渲染当前页，done/ 很多任务时不再整表铺开 ----
+const ARCH_PAGE_SIZE = 10
+const archPage = reactive<Record<string, number>>({})
+function archTotal(p: ProjectT): number {
+  return (p.archived || []).length
+}
+function archTotalPages(p: ProjectT): number {
+  return Math.max(1, Math.ceil(archTotal(p) / ARCH_PAGE_SIZE))
+}
+function curArchPage(p: ProjectT): number {
+  return Math.min(archPage[p.name] || 1, archTotalPages(p))
+}
+function pageArchived(p: ProjectT): TaskT[] {
+  const all = [...(p.archived || [])].reverse()
+  const start = (curArchPage(p) - 1) * ARCH_PAGE_SIZE
+  return all.slice(start, start + ARCH_PAGE_SIZE)
+}
+function onArchPageChange(p: ProjectT, pg: number): void {
+  archPage[p.name] = pg
+}
+
 // ---- 任务列表展开/收起：默认收起节省卡片高度；空列表同样可展开查看提示 ----
 // ---- 依赖图（DAG）开合状态：与任务列表独立 ----
 const dagOpen = ref<Record<string, boolean>>({})
@@ -751,7 +772,7 @@ async function quickAdd(p: ProjectT): Promise<void> {
             <span class="arch-count">{{ p.archived.length }} {{ it('个任务') }}</span>
             <span class="arch-hint" />
           </summary>
-          <div v-for="tk in [...p.archived].reverse()" :key="tk.id" class="task">
+          <div v-for="tk in pageArchived(p)" :key="tk.id" class="task">
             <div class="t-main clickable" :title="it('点击查看任务详情（只读）')" @click="openTaskView(p.name, tk.id)">
               <NTag size="small" :color="{ color: PRI_COLOR[tk.priority] || '#64748f', textColor: '#fff' }" :bordered="false">{{ tk.priority }}</NTag>
               <span class="title">{{ tk.title }}</span>
@@ -759,6 +780,9 @@ async function quickAdd(p: ProjectT): Promise<void> {
             </div>
             <div class="t-meta">{{ tk.id }}</div>
           </div>
+          <NPagination v-if="archTotal(p) > ARCH_PAGE_SIZE" size="small"
+                       :page="curArchPage(p)" :page-count="archTotalPages(p)"
+                       @update:page="(pg: number) => onArchPageChange(p, pg)" />
         </details>
       </NCard>
     </div>
@@ -945,6 +969,7 @@ async function quickAdd(p: ProjectT): Promise<void> {
 .arch-hint::after { content: '展开'; }
 .arch[open] > summary .arch-hint::after { content: '收起'; }
 .arch > .task { margin-top: 8px; }
+.arch .n-pagination { margin-top: 8px; }
 .pager { display: flex; justify-content: center; margin-top: 18px; }
 .replan-list { display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow: auto; }
 .replan-plan { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }

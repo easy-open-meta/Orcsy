@@ -45,19 +45,19 @@ def check_prompt_section() -> None:
             "extra_dirs": [node_dir],
         }
         p = build_system_prompt(proj, "指引", is_git_repo=False, tool_map=tool_map)
-        assert "## 本机工具" in p
+        assert "## Local Tools" in p
         assert npm_path in p
-        assert "node →" in p
+        assert "- node ->" in p
         assert "git →" not in p  # 不在注入目录里的命令不列（本来就能用）
-        assert "用裸名直接调用即可" in p
+        assert "Call them by bare name" in p
         # tool_map=None：整节约省略（回归：老调用方式行为不变）
         p2 = build_system_prompt(proj, "指引", is_git_repo=False)
-        assert "本机工具" not in p2
+        assert "Local Tools" not in p2
         # 有 extra_dirs 但命令都不属于注入目录：同样省略
         p3 = build_system_prompt(proj, "指引", is_git_repo=False, tool_map={
             "tools": {"git": git_path},
             "extra_dirs": [node_dir]})
-        assert "本机工具" not in p3
+        assert "Local Tools" not in p3
         print("ok: 提示词「本机工具」节（只列注入命令/None 省略/空注入省略）")
     finally:
         import shutil

@@ -134,7 +134,7 @@ def check_full_pipeline_and_no_auto_commit() -> None:
             if model == "m-pm":
                 # 确认 PM 不能调用 write_file
                 res_w = dispatch_tool(ctx, "write_file", {"path": "hack.txt", "content": "x"})
-                assert "已被配置禁用" in res_w, f"PM 应禁止写代码：{res_w}"
+                assert "disabled by configuration" in res_w, f"PM should not write code: {res_w}"
                 return [
                     ("list_dir", {"path": "."}),
                     ("create_tasks", {

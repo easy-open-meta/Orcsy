@@ -37,6 +37,8 @@ llm:
   max_tokens: 8192
   max_context_tokens: 131072 # 模型上下文窗口（tokens）；看板选模型时可自动填充
   enable_thinking: false     # 请求侧开启模型思考（anthropic 必须；多数兼容服务默认返回）
+  reasoning_effort: ""       # 模型推理档位：留空=不传；low/medium/high
+                             # （openai 推理模型映射 reasoning_effort；anthropic 需开启思考，按 25%/50%/75% 分配 thinking 预算）
   timeout_seconds: 300       # 单次模型请求超时（秒）；-1 = 不超时（挂起时看板「强制停止」
                              # 可打断）；思考型模型/长任务建议 600~900 或 -1
   retry_count: 5             # 厂商故障（429/5xx/超时/网络）原地重试次数（不含首次；0 = 不重试）
@@ -70,7 +72,7 @@ budget:                      # 预算硬闸：超限停止执行；默认关闭
   max_tokens_per_project_per_day: 0  # 单项目当日上限（本地自然日）；0 = 不限制
   max_cost_per_task_cny: 0           # 单任务成本上限（元）；需在 prices 配单价才生效
   usd_to_cny_source: auto            # 汇率来源：auto 自动获取（中国货币网中间价，备用 jsDelivr）/ manual 手动
-  usd_to_cny: 7.2                    # 手动汇率：source 为 manual 时使用；auto 获取失败时的回退值
+  usd_to_cny: 7.2                    # 汇率/回退值：manual 模式使用；auto 模式获取成功后会同步为最近一次成功汇率
   # prices:                          # 每百万 tokens 的单价（币种缺省人民币；美元单价另标 currency: usd）
   #   deepseek-chat: {prompt: 1.0, completion: 2.0, cache: 0.2}  # cache 缺省=按 prompt 单价
   #   gpt-5: {prompt: 1.25, completion: 10.0, currency: usd}      # 按美元计价的外国模型

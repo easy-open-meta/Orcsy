@@ -222,6 +222,27 @@ function onPageChange(p: ProjectT, page: number): void {
   taskPage[p.name] = page
 }
 
+// ---- 归档列表分页：只渲染当前页，done/ 很多任务时不再整表铺开 ----
+const ARCH_PAGE_SIZE = 10
+const archPage = reactive<Record<string, number>>({})
+function archTotal(p: ProjectT): number {
+  return (p.archived || []).length
+}
+function archTotalPages(p: ProjectT): number {
+  return Math.max(1, Math.ceil(archTotal(p) / ARCH_PAGE_SIZE))
+}
+function curArchPage(p: ProjectT): number {
+  return Math.min(archPage[p.name] || 1, archTotalPages(p))
+}
+function pageArchived(p: ProjectT): TaskT[] {
+  const all = [...(p.archived || [])].reverse()
+  const start = (curArchPage(p) - 1) * ARCH_PAGE_SIZE
+  return all.slice(start, start + ARCH_PAGE_SIZE)
+}
+function onArchPageChange(p: ProjectT, pg: number): void {
+  archPage[p.name] = pg
+}
+
 async function toggleProject(p: ProjectT, enabled: boolean): Promise<void> {
   try {
     await api.projectSave({
@@ -718,7 +739,7 @@ async function quickAdd(p: ProjectT): Promise<void> {
 
           <details v-if="p.archived.length" class="arch">
             <summary>{{ it('已归档') }}（{{ p.archived.length }}）· {{ it('点击查看详情') }}</summary>
-            <div v-for="tk in [...p.archived].reverse()" :key="tk.id" class="task">
+            <div v-for="tk in pageArchived(p)" :key="tk.id" class="task">
               <div class="t-main clickable" :title="it('点击查看任务详情（只读）')" @click="openTaskView(p.name, tk.id)">
                 <NTag size="small" :color="{ color: PRI_COLOR[tk.priority] || '#64748f', textColor: '#fff' }" :bordered="false">{{ tk.priority }}</NTag>
                 <span class="title">{{ tk.title }}</span>
@@ -726,6 +747,9 @@ async function quickAdd(p: ProjectT): Promise<void> {
               </div>
               <div class="t-meta">{{ tk.id }}</div>
             </div>
+            <NPagination v-if="archTotal(p) > ARCH_PAGE_SIZE" size="small"
+                         :page="curArchPage(p)" :page-count="archTotalPages(p)"
+                         @update:page="(pg: number) => onArchPageChange(p, pg)" />
           </details>
         </NCard>
       </div>
@@ -852,6 +876,7 @@ async function quickAdd(p: ProjectT): Promise<void> {
 .empty { color: var(--faint); font-size: 13px; text-align: center; padding: 18px 0; }
 .arch { margin-top: 10px; font-size: 13px; }
 .arch summary { cursor: pointer; color: var(--dim); }
+.arch .n-pagination { margin-top: 8px; }
 .logsec { margin: 16px 0; font-size: 13px; }
 .logsec summary { cursor: pointer; color: var(--dim); display: flex; align-items: center; gap: 6px; }
 .logsec summary .log-refresh { margin-left: auto; min-width: 78px; }

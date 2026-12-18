@@ -26,7 +26,7 @@ budget:
   max_tokens_per_project_per_day: 0  # 本地自然日；0 = 不限制
   max_cost_per_task_cny: 0           # 元；需 prices 配单价
   usd_to_cny_source: auto            # 汇率来源：auto 自动获取（缺省）/ manual 手动
-  usd_to_cny: 7.2                    # 手动汇率（manual 模式使用；auto 获取从未成功时的回退值）
+  usd_to_cny: 7.2                    # 汇率/回退值（manual 模式使用；auto 成功后同步为最近一次成功汇率）
   prices:                            # 每百万 tokens 的单价，币种缺省人民币
     deepseek-chat: {prompt: 1.0, completion: 2.0}
     gpt-5: {prompt: 1.25, completion: 10.0, currency: usd}   # 按美元计价的外国模型
@@ -47,6 +47,8 @@ budget:
   回退与备用源。**只有标了美元的单价才会触发汇率获取**：人民币单价不碰汇率，没配美元
   模型的环境不会因此联网。应用启动后在后台预取一次（`start_background_refresh`），
   看板可「立即更新」（`POST /api/budget/exchange-rate/refresh`）。
+  自动获取成功（或从缓存恢复）后会把内存中的 `usd_to_cny` 同步为最近一次成功汇率（四舍五入 4 位小数），
+  设置页数值框与当前生效汇率保持一致；用户保存预算设置时随配置写回，手动模式不自动改写。
   汇率是估算口径，不是账单结算：厂商实际结算价以账单为准；
 - 模型名精确匹配，找不到单价则成本按 0 计；
 - `save_config` 整体写回，看板任意保存不会丢单价表（含缓存价与币种）。

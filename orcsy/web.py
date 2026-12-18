@@ -1497,6 +1497,9 @@ class AppState:
         except Exception:  # noqa: BLE001 — 用量文件异常不影响看板
             budget_today = {}
         bcfg = self.config.budget
+        # 先读一次生效汇率：auto 模式会把内存回退值 usd_to_cny 同步为最近一次成功汇率，
+        # 保证下面 budget_cfg.usd_to_cny 与 usd_to_cny_live 一致。
+        budget_rate_live = exchange_rate_current(bcfg, allow_fetch=False)
         b_limit = int(bcfg.max_tokens_per_project_per_day or 0)
         pending_task_approvals_all: list[dict] = []
         try:
@@ -1526,7 +1529,8 @@ class AppState:
             all_statuses, done_ids = collect_task_statuses(agent.tasks_dir)
             archive_dir = agent.tasks_dir / "done"
             # 归档折叠条只展示 标题/优先级/id：用轻量元数据（不含 2000 字符正文），
-            # summary（移动端）与桌面都返回，30 条约 3KB，不构成流量负担
+            # summary（移动端）与桌面都返回全部归档；单条约百字节，不返回正文，
+            # 既保证折叠条计数与 done/ 目录一致，也不会把轮询流量撑爆
             archived = []
             if archive_dir.is_dir():
                 for f in sorted(archive_dir.glob("*.md")):
@@ -1630,7 +1634,7 @@ class AppState:
                 "tasks": all_tasks,
                 "parse_errors": [{"id": t.id, "path": str(t.path), "error": t.error}
                                  for t in errors],
-                "archived": archived[-30:],
+                "archived": archived,
             })
             pending_task_approvals_all.extend(pending_task_approvals)
         _mark("其他")
@@ -1662,6 +1666,7 @@ class AppState:
                 "max_tokens": self.config.llm.max_tokens,
                 "max_context_tokens": self.config.llm.max_context_tokens,
                 "enable_thinking": self.config.llm.enable_thinking,
+                "reasoning_effort": self.config.llm.reasoning_effort,
                 "timeout_seconds": self.config.llm.timeout_seconds,
                 "retry_count": self.config.llm.retry_count,
                 "retry_cooldown_seconds": self.config.llm.retry_cooldown_seconds,
@@ -1678,6 +1683,10 @@ class AppState:
                 "base_url": self.config.review.llm.base_url if self.config.review.llm else "",
                 "api_key_masked": mask_secret(self.config.review.llm.api_key) if self.config.review.llm else "",
                 "tool_protocol": self.config.review.llm.tool_protocol if self.config.review.llm else "",
+                "enable_thinking": (self.config.review.llm.enable_thinking
+                                    if self.config.review.llm else False),
+                "reasoning_effort": (self.config.review.llm.reasoning_effort
+                                     if self.config.review.llm else ""),
                 "max_turns": self.config.review.max_turns,
                 "max_review_rounds": self.config.review.max_review_rounds,
                 "allow_test_commands": self.config.review.allow_test_commands,
@@ -1762,7 +1771,7 @@ class AppState:
                 "usd_to_cny": self.config.budget.usd_to_cny,
                 "usd_to_cny_source": self.config.budget.usd_to_cny_source,
                 # 当前生效汇率（只读缓存，不触发网络请求）
-                "usd_to_cny_live": exchange_rate_current(self.config.budget, allow_fetch=False),
+                "usd_to_cny_live": budget_rate_live,
                 "prices": {k: dict(v) for k, v in self.config.budget.prices.items()},
             },
             "budget_today": budget_today,
@@ -2456,10 +2465,15 @@ class AppState:
             return {"ok": False,
                     "message": "当前没有可分析的改动（工作区干净），无法生成提交说明"}
         try:
+            gen_kwargs: dict = {
+                "enable_thinking": cfg.enable_thinking,
+                "max_tokens": cfg.max_tokens or 4096,
+            }
+            if cfg.reasoning_effort:
+                gen_kwargs["reasoning_effort"] = cfg.reasoning_effort
             r = generate_commit_message(cfg.provider, cfg.base_url, cfg.api_key,
                                         cfg.model, diff, cfg.timeout_seconds,
-                                        enable_thinking=cfg.enable_thinking,
-                                        max_tokens=cfg.max_tokens or 4096)
+                                        **gen_kwargs)
         except LLMError as e:
             log.warning("AI 生成提交说明失败（%s）：%s", name, e)
             return {"ok": False, "message": str(e)}

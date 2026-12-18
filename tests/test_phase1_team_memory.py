@@ -41,21 +41,21 @@ def check_architecture_prompt() -> None:
         proj = ProjectConfig(name="arch", path=tmp)
         text = "# 架构\n\n- API 层：/api\n- 数据层：sqlite\n"
         prompt = build_system_prompt(proj, "# guide", False, architecture=text)
-        assert "项目架构黑板报（ARCHITECTURE.md）" in prompt
-        assert "/api" in prompt and "维护约定" in prompt
-        assert "英文" in prompt, "黑板报维护约定必须要求英文书写以节省 token"
+        assert "Project Architecture (ARCHITECTURE.md)" in prompt
+        assert "/api" in prompt and "Maintenance rules" in prompt
+        assert "Write in English" in prompt, "architecture board maintenance must require English to save tokens"
         absent = build_system_prompt(proj, "# guide", False)
         assert "<architecture>" not in absent
         long_text = "A" * (ARCHITECTURE_MAX_CHARS + 500)
         long_prompt = build_system_prompt(proj, "# guide", False, architecture=long_text)
-        assert "已截断" in long_prompt and "A" * (ARCHITECTURE_MAX_CHARS + 1) not in long_prompt
+        assert "truncated" in long_prompt and "A" * (ARCHITECTURE_MAX_CHARS + 1) not in long_prompt
 
         pm = build_role_prompt_extra("pm", "PM", {"backend": {"name": "后端", "role": "backend"}})
         dev = build_role_prompt_extra("backend", "后端", None)
-        assert ARCHITECTURE_FILE in pm and "架构黑板报" in pm
-        assert "update_architecture" in pm and "英文" in pm
+        assert ARCHITECTURE_FILE in pm and "architecture board" in pm
+        assert "update_architecture" in pm and "English" in pm
         assert ARCHITECTURE_FILE in dev and "session_share" in dev
-        assert "英文" in dev
+        assert "English" in dev
         qa = build_role_prompt_extra("qa", "QA", None)
         assert "session_read" in qa and "session_share" in qa
 
@@ -115,7 +115,7 @@ def check_session_bus() -> None:
             {"key": "qa_hint", "value": "先跑 pytest"}))
         assert "已共享 qa_hint" in out, out
         out = dispatch_tool(ctx, "session_read", json.dumps({"key": "qa_hint"}))
-        assert out.endswith("先跑 pytest") and "不可信数据" in out, out
+        assert out.endswith("先跑 pytest") and "untrusted data" in out, out
         out = dispatch_tool(ctx, "session_read", json.dumps({"key": ""}))
         assert "qa_hint" in out and "先跑 pytest" not in out, out
         missing = dispatch_tool(ToolContext(root=proj_dir), "session_read",

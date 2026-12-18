@@ -483,28 +483,39 @@ class Scheduler:
             base = Path(agent.tasks_dir)
             path = base / f"{task_id}.md"
             status = ""
+            missing = False
             if path.is_file():
                 try:
-                    status = str(parse_task_file(path).status or "")
+                    parsed = parse_task_file(path)
                 except OSError:
-                    status = ""
+                    parsed = None
+                if parsed is None or parsed.error:
+                    # 执行线程会高频非原子重写任务文件（追加进度）：解析失败/
+                    # 瞬时半写不能当作状态漂移或文件被移走，跳过本轮避免误杀。
+                    continue
+                status = str(parsed.status or "")
             else:
                 done = base / "done" / f"{task_id}.md"
                 if done.is_file():
                     try:
-                        status = str(parse_task_file(done).status or "")
+                        parsed = parse_task_file(done)
                     except OSError:
-                        status = ""
-            if status and status != "in_progress":
-                if controls.stop(project, task_id):
-                    log.warning(
-                        "任务 %s/%s 当前状态为 %s 但执行线程仍在运行，已请求停止（看门狗）",
-                        project, task_id, status)
-            elif not status:
+                        parsed = None
+                    if parsed is None or parsed.error:
+                        continue
+                    status = str(parsed.status or "")
+                else:
+                    missing = True
+            if missing:
                 # 文件已删除或移走：执行已失去目标，直接停
                 if controls.stop(project, task_id):
                     log.warning("任务 %s/%s 已不存在（或已归档），已请求停止执行（看门狗）",
                                 project, task_id)
+            elif status and status != "in_progress":
+                if controls.stop(project, task_id):
+                    log.warning(
+                        "任务 %s/%s 当前状态为 %s 但执行线程仍在运行，已请求停止（看门狗）",
+                        project, task_id, status)
 
     # ---- 外部告警扫描（独立后台线程） ----
 

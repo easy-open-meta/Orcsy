@@ -290,60 +290,60 @@ def tool_grep(ctx: ToolContext, args: dict) -> str:
 
 FS_TOOLS: dict[str, tuple[str, dict, object]] = {
     "list_dir": (
-        "列出项目内的文件与目录（递归），用于了解项目结构。",
+        "List files and directories recursively inside the project to understand its structure.",
         {
             "type": "object",
-            "properties": {"path": {"type": "string", "description": "相对项目根的目录，默认 ."}},
+            "properties": {"path": {"type": "string", "description": "Directory relative to project root, default ."}},
             "required": [],
         },
         tool_list_dir,
     ),
     "read_file": (
-        "读取项目内一个文本文件的内容（按行分页）。大文件先用 grep 定位，"
-        "再用 offset/limit 读取需要的区段，避免整读。",
+        "Read a text file inside the project (paginated by lines). For large files, locate lines with grep first,"
+        " then use offset/limit to read only the needed range.",
         {
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "相对项目根的文件路径"},
-                "offset": {"type": "integer", "description": "起始行（1-based），默认 1"},
-                "limit": {"type": "integer", "description": "本次读取行数，默认 250，上限 1000"},
+                "path": {"type": "string", "description": "File path relative to project root"},
+                "offset": {"type": "integer", "description": "Start line (1-based), default 1"},
+                "limit": {"type": "integer", "description": "Number of lines to read, default 250, max 1000"},
             },
             "required": ["path"],
         },
         tool_read_file,
     ),
     "write_file": (
-        "创建或整体重写一个文件（UTF-8）。大改用这个；小改动优先用 edit_file。",
+        "Create or fully rewrite a file (UTF-8). Use for large rewrites; prefer edit_file for small changes.",
         {
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "相对项目根的文件路径"},
-                "content": {"type": "string", "description": "完整文件内容"},
+                "path": {"type": "string", "description": "File path relative to project root"},
+                "content": {"type": "string", "description": "Full file content"},
             },
             "required": ["path", "content"],
         },
         tool_write_file,
     ),
     "edit_file": (
-        "对文件做精确文本替换：old_string 必须在文件中唯一匹配。",
+        "Make an exact text replacement in a file: old_string must match uniquely.",
         {
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "相对项目根的文件路径"},
-                "old_string": {"type": "string", "description": "要替换的原文（须唯一）"},
-                "new_string": {"type": "string", "description": "替换后的文本"},
+                "path": {"type": "string", "description": "File path relative to project root"},
+                "old_string": {"type": "string", "description": "Original text to replace (must be unique)"},
+                "new_string": {"type": "string", "description": "Replacement text"},
             },
             "required": ["path", "old_string", "new_string"],
         },
         tool_edit_file,
     ),
     "multi_edit": (
-        "对同一文件一次做多处精确替换（全有或全无：任一条 old_string 不唯一或"
-        "不存在则整个调用失败，文件不变）。多处小改动优先用它，省轮次。",
+        "Make multiple exact replacements in one file atomically (all-or-nothing: if any old_string is"
+        " non-unique or missing, the whole call fails and the file is unchanged). Prefer this for several small edits.",
         {
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "相对项目根的文件路径"},
+                "path": {"type": "string", "description": "File path relative to project root"},
                 "edits": {
                     "type": "array",
                     "items": {
@@ -354,7 +354,7 @@ FS_TOOLS: dict[str, tuple[str, dict, object]] = {
                         },
                         "required": ["old_string", "new_string"],
                     },
-                    "description": "替换列表，按顺序应用；每条 old_string 须唯一匹配",
+                    "description": "Replacement list applied in order; each old_string must match uniquely",
                 },
             },
             "required": ["path", "edits"],
@@ -362,51 +362,51 @@ FS_TOOLS: dict[str, tuple[str, dict, object]] = {
         tool_multi_edit,
     ),
     "delete_file": (
-        "删除项目内的一个文件；删除目录必须显式带 recursive=true。",
+        "Delete a file inside the project; deleting a directory requires recursive=true explicitly.",
         {
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "相对项目根的文件/目录路径"},
-                "recursive": {"type": "boolean", "description": "目录递归删除，默认 false"},
+                "path": {"type": "string", "description": "File/directory path relative to project root"},
+                "recursive": {"type": "boolean", "description": "Recursively delete directory, default false"},
             },
             "required": ["path"],
         },
         tool_delete_file,
     ),
     "move_file": (
-        "移动或重命名文件/目录（两端都必须在项目内）；目标已存在需带 overwrite=true。",
+        "Move or rename a file/directory (both ends must be inside the project); existing target requires overwrite=true.",
         {
             "type": "object",
             "properties": {
-                "source": {"type": "string", "description": "源路径（相对项目根）"},
-                "destination": {"type": "string", "description": "目标路径（相对项目根）"},
-                "overwrite": {"type": "boolean", "description": "目标已存在时是否覆盖，默认 false"},
+                "source": {"type": "string", "description": "Source path (relative to project root)"},
+                "destination": {"type": "string", "description": "Destination path (relative to project root)"},
+                "overwrite": {"type": "boolean", "description": "Overwrite existing destination, default false"},
             },
             "required": ["source", "destination"],
         },
         tool_move_file,
     ),
     "grep": (
-        "在项目内按正则搜索文本行，可用 glob 过滤文件。",
+        "Search text lines with a regular expression inside the project; filter files with glob.",
         {
             "type": "object",
             "properties": {
-                "pattern": {"type": "string", "description": "正则表达式"},
-                "path": {"type": "string", "description": "搜索起点目录，默认 ."},
-                "glob": {"type": "string", "description": "文件名过滤，如 *.py，默认全部"},
+                "pattern": {"type": "string", "description": "Regular expression"},
+                "path": {"type": "string", "description": "Search start directory, default ."},
+                "glob": {"type": "string", "description": "Filename filter, e.g. *.py; default all"},
             },
             "required": ["pattern"],
         },
         tool_grep,
     ),
     "find_files": (
-        "按文件名 glob 在项目内查找文件（如 *.py、config*、test_*.md），"
-        "比 list_dir 全量列举更高效。",
+        "Find files by filename glob inside the project (e.g. *.py, config*, test_*.md);"
+        " faster than listing everything with list_dir.",
         {
             "type": "object",
             "properties": {
-                "pattern": {"type": "string", "description": "文件名 glob，如 *.py"},
-                "path": {"type": "string", "description": "查找起点目录，默认 ."},
+                "pattern": {"type": "string", "description": "Filename glob, e.g. *.py"},
+                "path": {"type": "string", "description": "Search start directory, default ."},
             },
             "required": ["pattern"],
         },

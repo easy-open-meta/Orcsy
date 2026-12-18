@@ -844,6 +844,8 @@ export interface AppStateT {
     max_tokens: number
     max_context_tokens: number
     enable_thinking: boolean
+    /** 模型推理档位：空=不传；low/medium/high */
+    reasoning_effort?: 'low' | 'medium' | 'high' | ''
     timeout_seconds: number
     /** 厂商故障（429/5xx/超时/网络）原地重试次数（不含首次） */
     retry_count: number
@@ -858,6 +860,8 @@ export interface AppStateT {
   review_cfg: {
     enabled: boolean
     tool_protocol?: 'native' | 'text'
+    enable_thinking?: boolean
+    reasoning_effort?: 'low' | 'medium' | 'high' | ''
     model_configured: boolean
     provider: 'openai' | 'anthropic'
     model: string

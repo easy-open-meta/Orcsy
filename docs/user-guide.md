@@ -4,7 +4,7 @@ English | [简体中文](用户指南.md)
 
 > For first-time, non-technical users: install Orcsy, connect a project, create tasks, and understand every part of the dashboard — without needing to write code.
 >
-> Version: **0.42.1**　|　Default dashboard: **http://127.0.0.1:5116**
+> Version: **0.43.0**　|　Default dashboard: **http://127.0.0.1:5116**
 >
 > **In one line: let an AI dev team clear your backlog — you approve every commit.**
 >
@@ -158,7 +158,7 @@ When it works, it:
 
 #### Steps
 
-1. Download the installer for your architecture: `orcsy-setup-0.42.1-windows-amd64.exe`, or the native `orcsy-setup-0.42.1-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
+1. Download the installer for your architecture: `orcsy-setup-0.43.0-windows-amd64.exe`, or the native `orcsy-setup-0.43.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
    - Gitee: <https://gitee.com/java-and-net/Orcsy/releases>
    - GitHub: <https://github.com/easy-open-meta/Orcsy/releases>
 2. Double-click it. If Windows SmartScreen appears, click **More info** → **Run anyway**.
@@ -364,6 +364,7 @@ Click **Projects & Settings** in the top bar, then find the first card: **🤖 L
 | retry_count | Default `5` | On 429 / 5xx / timeout / network errors the task **stays in progress** and retries (excluding the first attempt; `0` = no retry); it is marked blocked only after the cap is exhausted |
 | retry_cooldown_seconds | Default `0` | Minimum wait before each retry; `0` = built-in exponential backoff (2/4/8/15/30s). Set `60`–`300` for long rate-limit windows |
 | Enable model thinking | Off by default | Only turn on if you want to see the thinking process; unsupported models may fail |
+| Model reasoning tier reasoning_effort | Auto (empty) | Shown only for supported vendor models: OpenAI reasoning models (gpt-5 / o1 / o3 / o4, etc.) map to the `reasoning_effort` request field (low / medium / high); Anthropic maps to `thinking.budget_tokens` fractions (low 25% / medium 50% / high 75%, requires **Enable model thinking on requests**). Other models are left untouched and can use `extra_body` instead; projects, agent profiles, team members and review models can override or inherit from the parent |
 
 Each AI commit-message generation request follows this timeout setting, including `-1` for no timeout; it does not use the short-request caps for connection tests or model-list queries. If generation times out, retry or enter the commit message manually. Task status and workspace contents remain unchanged, so there is no need to reset any task to open.
 
@@ -393,7 +394,7 @@ A task that is executing cannot change status from the task dialog (keeping the 
 Click **Save model settings**. The top bar will show the current model, for example:
 
 ```
-v0.42.1 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml
+v0.43.0 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml
 ```
 
 If it says **api_key not configured**, the key was not saved. Go back and check.
@@ -628,7 +629,7 @@ awaiting_approval (awaiting approval) ──▶ no worktree, no tokens; waits fo
 
 ### 7.7 Archived tasks
 
-Completed tasks are moved to `tasks/done/`. Expand **Archived (N) · click for details** at the bottom of the project card to view them; clicking a row opens a read-only view.
+Completed tasks are moved to `tasks/done/`. Expand **Archived (N) · click for details** at the bottom of the project card to view them; clicking a row opens a read-only view. Both the active task list and the archived list are paginated at 10 rows per page (only the current page is rendered, with page buttons below); archived items remain newest-first.
 
 ### 7.8 Five tips for writing good tasks
 
@@ -907,6 +908,7 @@ Mirror categories include: Go installer, Go module proxy, npm registry, pip inde
 - One project still runs only one task at a time;
 - A project can bind a dedicated model: use a cheaper model for simple projects and a stronger one for complex projects;
 - A dedicated model overrides only the fields you fill; the rest inherit the global config.
+- **Model routing capability check (OBS-02)**: before execution, Orcsy estimates context needs from the task body and project guide and checks the model's context window, max output, tool protocol and output stability; insufficient capabilities reject the task as blocked (`capability_mismatch` written to task notes and `.routes/decisions.jsonl`), while unverified output stability or text tool protocol is explicitly recorded as a degradation without silently switching models; model changes for the same task log `model_route` / `model_switch` events so runs stay distinguishable.
 
 ### 10.7 Notifications
 
@@ -1173,11 +1175,13 @@ Orcsy 0.22.0 introduces **Multi-Model Agent Project Teams**. You can assemble sp
 - **👁️ UI Visual Critic (`ui_critic`, 0.31.0)**: read-only visual reviewer — renders pages in a real browser (dev server + screenshots/snapshots) and judges layout, spacing, and responsive behaviour; files each visual defect via `report_bug` with severity and viewport details for the frontend to fix, never edits business source itself, and waits for regression after reporting.
 - **🔒 Security Auditor (`security`, 0.31.0)**: read-only security reviewer — static-scans the changed scope, traces user-input-to-sink data flows (SQL injection, access control, hardcoded secrets), and looks up dependency CVEs for changed manifests; confirmed risks are filed via `report_bug` with attack scenario and fix suggestion, theoretical issues without evidence are never blockers.
 - **👥 Two-Tier Configuration**: the global **Multi-Model Team** section configures each role's dedicated model once, and project settings reference it with local overrides; every role ships with a built-in responsibility prompt template you can load with one click or customise.
+- **🎚️ Model reasoning tier**: the global LLM access section, agent profiles, project dedicated models, team members and review models can pick a reasoning tier (shown only for supported vendor models); leave empty to inherit from the parent or use the vendor default, balancing quality and token cost per role.
+- **🧵 Candidate patches and single-writer coordinator (ORC-02)**: parallel tasks produce WIP commits on their own worktree branches and register them as candidate patches (`.candidates/<task-id>.json` records source branch, base/HEAD SHA, changed files, role and parallel batch); all writes to the shared stage/main branch run serially through the project-level `MergeCoordinator` using the same merge lock, and candidate provenance is checked before merge so mismatches are rejected; merged/conflict/blocked/error decisions are recorded with increasing coordinator steps in `.candidates/decisions.jsonl` and the run ledger.
 
 > **Adding the three new roles after upgrading from an older version (0.31.0's `devops` / `ui_critic` / `security`)**:
 > the upgrade only extends the selectable role list — an old config's preset pool still has the original four defaults. Two steps to adopt them:
 > ① **Fill presets (optional)**: Settings → 🤖 Models & Team → Multi-Model Team, click **"Fill in all built-in role presets"** — the missing built-in presets (including the original four, with responsibility templates and default turn limits matching the built-in role metadata) enter the draft, models inheriting the global LLM by default; review then click "Save role presets" to apply;
-> ② **Join a project**: in a project's Settings → Multi-Model Team, click **"+ Add member"** and pick the role in the role-type dropdown (new projects already include all three as default members). You can also skip presets and add members directly — model and tools then follow the role's built-in defaults, tunable per member afterwards.
+> ② **Join a project**: in a project's Settings → Multi-Model Team, click **"+ Add from global presets"** and pick a role from the global preset pool to add it in one click; you can also click **"+ Add member"** and pick the role in the role-type dropdown (new projects already include all three as default members). Newly added global presets are not pushed into existing projects automatically — add them to the roster manually. You can also skip presets and add members directly — model and tools then follow the role's built-in defaults, tunable per member afterwards. Member cards collapse via the header or the Edit/Collapse control on the right — only one card is expanded at a time, and a newly added member opens automatically.
 
 > **Read-only verify-role semantics**: `ui_critic` / `security` share QA's semantics —
 > after filing **blocker/major** bugs via `report_bug` the task stays open awaiting
@@ -1315,13 +1319,13 @@ budget:
 ```yaml
 budget:
   usd_to_cny_source: auto             # Rate source: auto (default) / manual
-  usd_to_cny: 7.2                    # Manual rate: used only in manual mode or when fetching has never succeeded
+  usd_to_cny: 7.2                    # Rate/fallback: used in manual mode; synced to the last fetched rate after a successful auto fetch
   prices:
     deepseek-chat: {prompt: 1.0, completion: 2.0}            # CNY by default
     gpt-5: {prompt: 1.25, completion: 10.0, currency: usd}    # USD price
 ```
 
-- **Automatic exchange rate updates**: by default the rate is fetched automatically once a day. The primary source is the central parity rate published by chinamoney.com.cn (China Foreign Exchange Trade System); a secondary source is used if the primary is unavailable. The primary URL is an internal website endpoint and may change in the future. If fetching fails, the last successfully fetched rate is kept; the manually entered `usd_to_cny` is only used when fetching has never succeeded. The rate is an estimate for the budget guard; actual billing follows the vendor's invoice. Under **Settings → Budget & cost** you can switch the rate source, see the rate currently in effect, and click **Update now**.
+- **Automatic exchange rate updates**: by default the rate is fetched automatically once a day. The primary source is the central parity rate published by chinamoney.com.cn (China Foreign Exchange Trade System); a secondary source is used if the primary is unavailable. The primary URL is an internal website endpoint and may change in the future. After a successful automatic fetch, the rate field in Settings is synced to the last fetched rate (rounded to 4 decimal places); if fetching fails, the last successfully fetched rate is kept, and the manually entered `usd_to_cny` is used only when fetching has never succeeded. The rate is an estimate for the budget guard; actual billing follows the vendor's invoice. Under **Settings → Budget & cost** you can switch the rate source, see the rate currently in effect, and click **Update now**.
 
 ### 10.18 Circuit breaker and recovery
 
@@ -1382,6 +1386,7 @@ egress:
 - Before old tool results are replaced with placeholders, Orcsy asks the task model for a ≤400-char digest of the batch and appends it as a `【上下文压缩摘要】` message, so confirmed facts (paths, APIs, config values, test results, applied changes) survive the trim;
 - If that summary request fails, a deterministic digest (tool name + leading snippet per result) is used instead; the worst case is the old placeholder-only behavior, never worse;
 - Token estimation now counts non-ASCII text at ~0.7 tokens/char (previously half of that, which underestimated Chinese about 2x).
+- **Externalized task progress state (CTX-03)**: progress/phase/summary/completed/remaining/checkpoints are also written to a structured sidecar `tasks/.state/<task-id>.json` (version, revision, created/updated timestamps, atomic writes + process lock, at most 20 checkpoints); after resume or context compaction the agent can call the read-only `read_task_state` tool for a compact summary instead of replaying history, and start/resume/interrupted recovery update the state automatically.
 
 **Requirement-batch shared clipboard**
 - PM subtasks, developers, QA and bug-fix tasks under the same `parent_id` tree share one batch;
@@ -1447,11 +1452,13 @@ Enable it in Settings, Runtime & Cost, Risk approval. Phase 1 single approval re
 
 Expand "Dependency Graph (DAG)" on the project card to see task dependency topology:
 
-- **Layered layout**: rooted at tasks with no dependencies, arranged by longest path;
+- **Layered layout**: rooted at tasks with no dependencies, arranged by longest path; nodes within each layer are ordered by dependency barycenter to reduce crossings, long edges span through reserved empty slots in intermediate layers instead of over cards;
+- **Smooth edges**: multiple edges spread across ports on the bottom/top edges; curves flow top-to-bottom with smooth Bézier paths;
+- **Hover focus**: hovering a node highlights its directly connected edges and dims unrelated edges/nodes so dense graphs stay readable;
 - **Status colors**: open (blue) / in-progress (orange) / blocked (red) / done (green);
-- **Dependency edges**: arrows point to downstream tasks, colored by target status;
+- **Dependency edges**: arrows point to downstream tasks; stroke and arrow colors follow the target status;
 - **Click a node**: opens task details (read-only).
-- On mobile, scroll horizontally to see the full graph.
+- On mobile, scroll horizontally/vertically to see the full graph.
 
 ### 10.25 Agent commit identity
 
@@ -1558,6 +1565,7 @@ Send a message to dispatch a task:
 - An unknown member rejects the whole message. `@PM` (or no `@`) routes to the PM; in single-Agent mode the only candidate is the project Agent, and the task stays unassigned.
 - The task title is extracted from the message (the `帮我完成` / `帮我` / `完成` lead-ins are stripped; the description stays empty — open the task to add detail).
 - The message and the "task created" confirmation are kept in a persistent per-project chat log (`.chat/project.jsonl`); the project card shows the last message as a preview.
+- The **Tasks** button at the top-right of the chat opens the task panel grouped into Open / In progress / Blocked / Cancelled / Archived. Each group renders 8 rows first; longer lists load more in batches via **Load more (N remaining)** at the bottom, and **Collapse** resets back to the first 8.
 
 ### 10.30 Operation-level risk policy (optional)
 

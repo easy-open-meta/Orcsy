@@ -465,7 +465,12 @@ def review_task(project: ProjectConfig, task: Task, work_root: Path,
         return result
     ctx = None
     controls = get_task_controls()
-    stop_event = controls.begin(project.name, task.id)
+    # 执行器调用审查时外层已有本任务的停止信号：复用它而不要覆盖/提前注销，
+    # 否则审查结束后的合并/落地窗口会脱离看门狗与「强制停止」控制。
+    existing_stop = controls.event(project.name, task.id)
+    owns_control = existing_stop is None
+    stop_event = (existing_stop if existing_stop is not None
+                  else controls.begin(project.name, task.id))
     try:
         system_prompt = build_review_system_prompt(
             project, work_root, guide_content,
@@ -543,7 +548,15 @@ def review_task(project: ProjectConfig, task: Task, work_root: Path,
         if resp.action == "completed":
             result.verdict = VERDICT_PASS
         elif resp.action == "blocked":
-            result.verdict = VERDICT_FAIL
+            if not resp.summary:
+                # 模型未给出结构化结论（finish 参数重试耗尽 / 强制收尾 / 协议异常）：
+                # 属审查执行失败，按 error 保持待审自动补审，绝不误判为代码不通过触发返工。
+                result.verdict = VERDICT_ERROR
+                result.error = (
+                    "审查模型未给出有效结论："
+                    + (resp.notes or "未返回 finish 结论"))
+            else:
+                result.verdict = VERDICT_FAIL
         elif resp.action == "cannot_do":
             # 审查 Agent 明确报告环境不可用（工作区读不到等）：按 error 保持
             # 待审并自动补审。绝不能映射成 fail——环境故障不是代码缺陷，否则
@@ -589,7 +602,8 @@ def review_task(project: ProjectConfig, task: Task, work_root: Path,
                 ctx.close()
             except Exception:  # noqa: BLE001 — 收尾旁路
                 pass
-        controls.end(project.name, task.id)
+        if owns_control:
+            controls.end(project.name, task.id)
     log.info("任务 %s 审查结论：%s（%.1fs，%d 轮）%s",
              task.id, result.verdict, time.monotonic() - started, result.turns,
              result.summary[:80] if result.summary else result.error[:80])

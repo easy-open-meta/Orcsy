@@ -162,7 +162,7 @@ def main() -> int:
         assert result2.outcome == "blocked", result2.outcome
         assert (proj2.path / "app.py").exists(), "被拒的删除不得有副作用"
         denied = [o for n, o in ApprovalFakeLLM.outputs if n == "delete_file"]
-        assert denied and "用户拒绝" in denied[0], denied
+        assert denied and "rejected" in denied[0], denied
         progress2 = (proj2.path / "tasks" / "P1-t2.md").read_text(encoding="utf-8")
         assert "⛔ 审批被拒绝：delete_file" in progress2, progress2
         print("ok: 场景2 拒绝——零副作用、模型收到错误反馈、进度留痕")

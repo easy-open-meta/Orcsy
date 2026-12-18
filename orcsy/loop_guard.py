@@ -256,17 +256,17 @@ class LoopGuard:
                 return LoopVerdict(
                     level=1,
                     message=(
-                        f"⚠️ 循环护栏：已连续 {self.polling_streak} 次调用轮询工具"
-                        "（快照/等待/日志）。若在等待条件满足，请改用 browser_wait"
-                        f"；继续轮询达到 {self.limits.polling_stop} 次将强制收尾。"
+                        f"WARNING Loop Guard: {self.polling_streak} consecutive polling tool calls"
+                        " (snapshot/wait/logs). If waiting for a condition, use browser_wait instead;"
+                        f" reaching {self.limits.polling_stop} polling calls will force termination."
                     ),
                 )
             if self.polling_streak >= self.limits.polling_stop:
                 return LoopVerdict(
                     level=2,
                     stop_reason=(
-                        f"检测到轮询死循环：连续 {self.polling_streak} 次调用"
-                        "截图/等待/日志类工具"
+                        f"polling loop detected: {self.polling_streak} consecutive"
+                        " screenshot/wait/log tool calls"
                     ),
                 )
             return LoopVerdict()
@@ -299,17 +299,17 @@ class LoopGuard:
             return LoopVerdict(
                 level=1,
                 message=(
-                    f"⚠️ 循环护栏：{tool} 已连续 {repeats} 次使用完全相同的参数。"
-                    "重复执行不会产生新信息；请立即换策略（换工具/参数、写文件"
-                    f"推进或 finish）。达到 {repeat_stop_at} 次将强制收尾。"
+                    f"WARNING Loop Guard: {tool} has used identical arguments {repeats} times in a row."
+                    " Repeating will not produce new information; change strategy now (change tool/args, write files"
+                    f" to make progress, or finish). Reaching {repeat_stop_at} will force termination."
                 ),
             )
         if repeats >= repeat_stop_at:
             return LoopVerdict(
                 level=2,
                 stop_reason=(
-                    f"检测到重复工具调用死循环：{tool} 连续 {repeats} 次以完全"
-                    "相同的参数执行"
+                    f"repeated tool-call loop detected: {tool} ran {repeats} times in a row"
+                    " with identical arguments"
                 ),
             )
 
@@ -331,17 +331,17 @@ class LoopGuard:
             return LoopVerdict(
                 level=1,
                 message=(
-                    f"⚠️ 循环护栏：{tool} 已连续 {self.same_streak} 次返回相同结果"
-                    "（参数变了但观测没变）。当前路径大概率无效，请停止重复同一"
-                    f"检查并换策略；连续 {same_stop_at} 次将强制收尾。"
+                    f"WARNING Loop Guard: {tool} returned the same result {self.same_streak} times in a row"
+                    " (arguments changed but observation did not). This path is likely futile; stop repeating the"
+                    f" same check and change strategy; {same_stop_at} in a row will force termination."
                 ),
             )
         if self.same_streak >= same_stop_at:
             return LoopVerdict(
                 level=2,
                 stop_reason=(
-                    f"检测到重复工具结果死循环：{tool} 连续 {self.same_streak} 次"
-                    "返回相同结果"
+                    f"repeated tool-result loop detected: {tool} returned the same result"
+                    f" {self.same_streak} times in a row"
                 ),
             )
 
@@ -362,17 +362,17 @@ class LoopGuard:
             return LoopVerdict(
                 level=1,
                 message=(
-                    f"⚠️ 循环护栏：最近 {len(self.window)} 次工具调用中，同一结果"
-                    f"已出现 {occurrences} 次（即使中间穿插了其他调用）。请改为"
-                    f"推进/拆分/finish；达到 {self.limits.window_repeat_stop} 次将强制收尾。"
+                    f"WARNING Loop Guard: among the last {len(self.window)} tool calls, the same result"
+                    f" appeared {occurrences} times (even interleaved with other calls). Make progress, split, or"
+                    f" finish; reaching {self.limits.window_repeat_stop} will force termination."
                 ),
             )
         if alternating and occurrences >= self.limits.window_repeat_stop:
             return LoopVerdict(
                 level=2,
                 stop_reason=(
-                    "检测到交替重复死循环：最近 "
-                    f"{len(self.window)} 次工具调用中同一结果出现 {occurrences} 次"
+                    "alternating repeat loop detected: among the last "
+                    f"{len(self.window)} tool calls the same result appeared {occurrences} times"
                 ),
             )
         return LoopVerdict()
@@ -399,17 +399,17 @@ class LoopGuard:
             return LoopVerdict(
                 level=1,
                 message=(
-                    f"⚠️ 循环护栏：最近 {self.stale_turns} 轮既没有文件改动，也没有"
-                    "拿到新的工具结果。继续重复不会推进任务；请立即换方案，或"
-                    f"finish(blocked) 说明阻塞。达到 {self.limits.stale_stop} 轮将强制收尾。"
+                    f"WARNING Loop Guard: for {self.stale_turns} consecutive turns there were no file changes"
+                    " and no new tool results. Repeating will not advance the task; change approach now, or"
+                    f" finish(blocked) explaining the block. Reaching {self.limits.stale_stop} turns will force termination."
                 ),
             )
         if self.stale_turns >= self.limits.stale_stop:
             return LoopVerdict(
                 level=2,
                 stop_reason=(
-                    f"检测到无进展死循环：连续 {self.stale_turns} 轮没有文件改动"
-                    "且没有新的工具结果"
+                    f"no-progress loop detected: {self.stale_turns} consecutive turns without file changes"
+                    " or new tool results"
                 ),
             )
 
@@ -427,17 +427,17 @@ class LoopGuard:
             return LoopVerdict(
                 level=1,
                 message=(
-                    f"⚠️ 循环护栏：你已经连续 {self.content_streak} 轮输出相同的说明"
-                    "而没有推进任务。不要复述计划，直接执行不同操作或 finish"
-                    f"(blocked)；达到 {self.limits.content_stop} 轮将强制收尾。"
+                    f"WARNING Loop Guard: you output the same explanation {self.content_streak} turns in a row"
+                    " without advancing the task. Do not restate the plan; take a different action or finish"
+                    f"(blocked); reaching {self.limits.content_stop} turns will force termination."
                 ),
             )
         if self.content_streak >= self.limits.content_stop:
             return LoopVerdict(
                 level=2,
                 stop_reason=(
-                    f"检测到复读死循环：连续 {self.content_streak} 轮输出相同说明"
-                    "且没有任务进展"
+                    f"repetition loop detected: {self.content_streak} consecutive turns with the same"
+                    " explanation and no task progress"
                 ),
             )
         return LoopVerdict()

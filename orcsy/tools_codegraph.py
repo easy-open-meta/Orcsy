@@ -17,21 +17,21 @@ _CODE_MAP_SCHEMA = {
     "type": "object",
     "properties": {
         "query": {"type": "string",
-                  "description": "符号名/类名/函数名/文件路径片段；workspace_symbols 用符号名；document_symbols 用文件路径"},
+                  "description": "Symbol/class/function name or file path fragment; workspace_symbols uses symbol name; document_symbols uses file path"},
         "kind": {"type": "string",
                  "enum": list(_ALL_KINDS),
-                 "description": "查询类型：auto（默认）/symbol/file/imports/dependents/"
-                                "definition/references/document_symbols/workspace_symbols"},
+                 "description": "Query kind: auto (default) / symbol / file / imports / dependents / "
+                                "definition / references / document_symbols / workspace_symbols"},
         "path": {"type": "string",
-                 "description": "definition/references/document_symbols 的文件路径（相对项目根）"},
+                 "description": "File path for definition/references/document_symbols (relative to project root)"},
         "line": {"type": "integer", "minimum": 1,
-                 "description": "definition/references 的 1-based 行号"},
+                 "description": "1-based line number for definition/references"},
         "column": {"type": "integer", "minimum": 1,
-                   "description": "definition/references 的 1-based 列号"},
+                   "description": "1-based column number for definition/references"},
         "language": {"type": "string",
-                     "description": "LSP 语言（可选；默认按文件后缀识别）"},
+                     "description": "LSP language (optional; inferred from file extension by default)"},
         "limit": {"type": "integer", "minimum": 1, "maximum": 100,
-                  "description": "最多返回条数，默认 20"},
+                  "description": "Max results, default 20"},
     },
     "required": [],
 }
@@ -133,9 +133,9 @@ def tool_code_map(ctx, args: dict) -> str:
 
 CODE_TOOLS = {
     "code_map": (
-        "代码图谱查询（推荐优先使用）：先查符号/文件锁定候选范围，再 read_file。"
-        "默认走轻量图谱；kind=definition/references/document_symbols/workspace_symbols "
-        "走 LSP（需 lsp.enabled=true 且对应 language server 已安装）。",
+        "Code graph query (prefer first): locate candidate symbols/files before read_file."
+        " Uses the lightweight graph by default; kind=definition/references/document_symbols/workspace_symbols"
+        " use LSP (requires lsp.enabled=true and the matching language server installed).",
         _CODE_MAP_SCHEMA,
         tool_code_map,
     ),

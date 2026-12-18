@@ -779,13 +779,13 @@ class TaskStopped(Exception):
 
 CMD_TOOLS: dict[str, tuple[str, dict, object]] = {
     "run_command": (
-        "在项目根目录执行白名单内的命令（测试/构建/lint 等），返回退出码与输出。",
+        "Run a whitelisted command at the project root (tests/build/lint etc.) and return exit code and output.",
         {
             "type": "object",
             "properties": {
                 "command": {"type": "array", "items": {"type": "string"},
-                            "description": "argv 形式，如 [\"pytest\", \"-x\"]"},
-                "timeout_seconds": {"type": "integer", "description": "超时秒数，默认 120，上限 600"},
+                            "description": "argv list, e.g. [\"pytest\", \"-x\"]"},
+                "timeout_seconds": {"type": "integer", "description": "Timeout seconds, default 120, max 600"},
             },
             "required": ["command"],
         },

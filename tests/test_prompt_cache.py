@@ -33,10 +33,10 @@ def _prompt(name: str, architecture: str, notes: str) -> str:
 
 def check_prompt_order_and_prefix() -> None:
     base = _prompt("demo", "## 架构\n分层", "## 经验\n跑 pytest")
-    arch_at = base.find("# 项目架构黑板报")
-    notes_at = base.find("# 项目经验记忆")
+    arch_at = base.find("# Project Architecture")
+    notes_at = base.find("# Project Notes")
     guide_at = base.find("# Development Guide")
-    workspace_at = base.find("## 工作环境")
+    workspace_at = base.find("## Workspace")
     assert guide_at != -1 and workspace_at != -1
     assert arch_at > workspace_at and notes_at > workspace_at, "动态记忆必须在稳定内容之后"
     assert arch_at < notes_at  # 架构在前、经验最后（两者都在尾部）

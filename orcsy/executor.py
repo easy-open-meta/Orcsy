@@ -62,6 +62,10 @@ READONLY_VERIFY_ROLES = ("qa", "ui_critic", "security")
 BLOCKING_BUG_SEVERITIES = ("blocker", "major")
 
 
+class _RouteRejected(Exception):
+    """OBS-02：路由前能力检查拒绝执行（不进入 Agent 循环）。"""
+
+
 def _bug_gate(role: str, action: str, bug_count: int,
               blocking: bool) -> str:
     """只读验证角色的收尾策略：返回 wait / done / ""（走常规分支）。
@@ -161,6 +165,7 @@ class TaskExecutor:
                  max_agent_turns: int | None = None,
                  extra_system_prompt: str = "",
                  merge_lock: object | None = None,
+                 merge_coordinator: object | None = None,
                  skills_base: Path | None = None,
                  claims: object | None = None) -> None:
         self.project = project
@@ -198,7 +203,23 @@ class TaskExecutor:
         self.max_split_depth = max(1, int(max_split_depth or 1))
         self.max_agent_turns = max_agent_turns
         self.extra_system_prompt = str(extra_system_prompt or "").strip()
-        self.merge_lock = merge_lock
+        # ORC-02：共享分支单写协调器（由 ProjectAgent 注入共享实例与锁；
+        # 独立构造 TaskExecutor 时自建，保证旧的 merge_lock 语义不破坏）
+        from .candidates import MergeCoordinator
+        if merge_coordinator is not None:
+            self.merge_coordinator = merge_coordinator
+            self.merge_lock = (getattr(merge_coordinator, "lock", None)
+                               or merge_lock)
+        else:
+            self.merge_coordinator = MergeCoordinator(
+                Path(self.project.path) / self.project.tasks_dir,
+                lock=merge_lock)
+            self.merge_lock = self.merge_coordinator.lock
+        try:
+            self.merge_coordinator._target_head = (
+                lambda branch: self.git.rev_parse(branch))
+        except Exception:  # noqa: BLE001 — 审计元数据旁路
+            pass
         self.skills_base = skills_base
         # 生效的工具开关 map（resolve_tools 的产物，支持组名展开）；未列出的工具默认启用
         from .config import _expand_tools_map
@@ -249,6 +270,16 @@ class TaskExecutor:
             self.per_task_worktree = False
             self.worktree_mgr.worktree_isolation = False
             self.worktree_mgr.per_task_worktree = False
+        # 运行时元数据目录不进入仓库工作区状态（真实项目 tasks/ 通常已忽略；
+        # 直接测试/小型仓库也保证 .state/.candidates/.routes 不会污染 git status）
+        if self.is_git_repo:
+            try:
+                td = str(self.project.tasks_dir or "tasks").strip("/").replace("\\", "/")
+                self.git.ensure_local_exclude([
+                    f"{td}/.state/", f"{td}/.candidates/", f"{td}/.routes/",
+                ])
+            except Exception:  # noqa: BLE001 — 本地忽略配置失败不影响执行
+                pass
         self.worktree = self.worktree_mgr.default_worktree
         self.worktree_git = Git(self.worktree)
         self.log = get_logger(f"executor.{project.name}")
@@ -302,11 +333,11 @@ class TaskExecutor:
             if outcome.timed_out:
                 append_progress(task.path,
                                 f"⏱ 审批超时（{timeout_minutes} 分钟未响应），已自动拒绝：{name}")
-                return ("错误：用户未在时限内响应审批，该操作已被自动拒绝且未执行。"
-                        "不要原样重试；调整方案继续，或调用 finish（action=blocked）说明受阻原因")
+                return ("Error: the user did not approve within the time limit; the operation was auto-rejected and not executed."
+                        " Do not retry unchanged; adjust your approach or call finish(action=blocked) explaining the block")
             append_progress(task.path, f"⛔ 审批被拒绝：{name}")
-            return ("错误：用户拒绝了该操作（未执行）。不要原样重试；"
-                    "调整方案继续，或调用 finish（action=blocked）说明受阻原因")
+            return ("Error: the user rejected this operation (not executed). Do not retry unchanged;"
+                    " adjust your approach or call finish(action=blocked) explaining the block")
 
         def gate(name: str, args: dict) -> str | None:
             from .operation_policy import decide_operation
@@ -316,8 +347,8 @@ class TaskExecutor:
             if decision == "deny":
                 append_progress(task.path,
                                 f"⛔ 操作风险拒绝：{name}（{risk}，{reason}）")
-                return (f"错误：该操作被操作风险策略拒绝（风险档 {risk}：{reason}）。"
-                        "不要原样重试；改用低风险方式或调用 finish（action=blocked）说明原因")
+                return (f"Error: this operation was denied by the operation risk policy (risk {risk}: {reason})."
+                        " Do not retry unchanged; use a lower-risk approach or call finish(action=blocked) explaining why")
             if decision == "ask" and f"risk:{risk}" not in always_allowed:
                 denial = _request(name, args, f"operation:{risk}",
                                   always_key=f"risk:{risk}")
@@ -440,8 +471,16 @@ class TaskExecutor:
 
         # 运行台账（V1-R1）：本任务一个 run；旁路写入，初始化失败返回 None
         recorder = None
+        previous_model = ""
         try:
             from .runlog import get_run_store
+            try:
+                prev_runs = get_run_store().list_runs(
+                    project=self.project.name, task_id=task.id, limit=1)
+                if prev_runs:
+                    previous_model = str(prev_runs[0].get("model") or "")
+            except Exception:  # noqa: BLE001 — 历史模型读取失败不影响新 run
+                previous_model = ""
             recorder = get_run_store().new_run(
                 self.project.name, task.id, role=self.team_role,
                 agent_name=self.agent_name, model=self.llm.model)
@@ -450,6 +489,66 @@ class TaskExecutor:
         except Exception:  # noqa: BLE001 — 台账绝不能阻断任务
             self.log.warning("运行台账初始化失败（忽略）", exc_info=True)
             self._run_recorder = None
+
+        # OBS-02：路由前能力检查 + 模型切换留痕（禁止静默换模型）
+        route: dict | None = None
+        try:
+            from .model_capabilities import (
+                evaluate_route, reason_text, record_route_decision,
+            )
+            route = evaluate_route(task, self.llm, guide_content=guide_content,
+                                   role=self.team_role)
+            tasks_dir_for_route = Path(task.path).parent
+            if tasks_dir_for_route.name == "done":
+                tasks_dir_for_route = tasks_dir_for_route.parent
+            changed = bool(previous_model and previous_model != route.get("model"))
+            record_route_decision(
+                tasks_dir_for_route, self.project.name, task.id, route,
+                previous_model=previous_model, run_id=result.run_id,
+                role=self.team_role, source="task")
+            if recorder is not None:
+                try:
+                    recorder.event(
+                        "model_route", action=route["action"],
+                        model=route["model"], provider=route["provider"],
+                        previous_model=previous_model, model_changed=changed,
+                        reasons=route["reasons"], tags=route["tags"],
+                        requirements=route["requirements"], role=self.team_role)
+                    if changed:
+                        recorder.event(
+                            "model_switch", from_model=previous_model,
+                            to_model=route["model"],
+                            reason=reason_text(route) or "configuration",
+                            route_action=route["action"], role=self.team_role)
+                    recorder.update_meta(
+                        route_action=route["action"],
+                        previous_model=previous_model)
+                except Exception:  # noqa: BLE001 — 事件旁路
+                    pass
+            if route["action"] == "degrade":
+                self.log.warning(
+                    "任务 %s 模型能力降级（%s，model=%s）",
+                    task.id, reason_text(route), route["model"])
+                append_progress(
+                    task.path,
+                    f"⚠ 模型能力检查降级：{reason_text(route)}"
+                    f"（模型 {route['model']}，不静默更换）")
+        except Exception:  # noqa: BLE001 — 路由检查旁路，失败不阻断任务
+            self.log.warning("模型路由能力检查失败（忽略）", exc_info=True)
+            route = None
+
+        # CTX-03：把进度状态外化到结构化 sidecar（任务正文/历史之外），
+        # 版本号随每次进度更新递增，断点续跑/上下文压缩后可按需读取摘要。
+        try:
+            from .task_state import tasks_dir_for_path, update_state
+            update_state(
+                tasks_dir_for_path(task.path), task.id,
+                status="in_progress",
+                phase="resuming" if getattr(task, "resume_run", False) else "starting",
+                resume=bool(getattr(task, "resume_run", False)),
+                run_id=result.run_id)
+        except Exception:  # noqa: BLE001 — 状态外化旁路
+            self.log.warning("任务进度状态初始化失败（忽略）", exc_info=True)
 
         # 预算硬闸：启用时为本次任务建计量器（子代理共享）
         budget_tracker = None
@@ -464,6 +563,11 @@ class TaskExecutor:
 
         def _on_progress(line: str) -> None:
             append_progress(task.path, line)
+            try:
+                from .task_state import record_progress_line
+                record_progress_line(task.path, line, run_id=result.run_id)
+            except Exception:  # noqa: BLE001 — 状态外化旁路
+                pass
             if recorder is not None:
                 try:
                     recorder.progress(line)
@@ -471,6 +575,13 @@ class TaskExecutor:
                     pass
 
         try:
+            if route is not None and route.get("action") == "reject":
+                raise _RouteRejected(
+                    "模型路由能力检查未通过："
+                    f"{'; '.join(route.get('reasons') or [])}"
+                    f"（model={route.get('model')}，"
+                    f"context={route.get('tags', {}).get('context_tokens')}，"
+                    f"need~{route.get('requirements', {}).get('context_tokens')}）")
             response = self._agent_loop(
                 task, guide_content, skills or [], usage_out=usage,
                 stop_event=stop_event,
@@ -541,6 +652,13 @@ class TaskExecutor:
                 if use_worktree:
                     self._cleanup_worktree_changes(wt_path)
                 result.outcome = "blocked" if response.action == "blocked" else "cancelled"
+        except _RouteRejected as e:
+            self.log.warning("任务 %s %s", task.id, e)
+            result.outcome = "blocked"
+            result.block_reason = "capability_mismatch"
+            result.summary = "模型路由能力检查未通过"
+            result.notes = str(e)
+            append_progress(task.path, f"⛔ {result.notes}")
         except BudgetExceeded as e:
             self.log.warning("任务 %s 触发预算硬闸（%s）：%s", task.id, e.scope, e)
             sub_u = usage.get("_subagent_usage", {}) or {}
@@ -669,6 +787,22 @@ class TaskExecutor:
                 self.log.warning("运行台账收尾失败（可忽略）", exc_info=True)
             finally:
                 self._run_recorder = None
+        # CTX-03：收尾写回结构化进度状态（含最终阶段、摘要与续跑标记）
+        try:
+            from .task_state import tasks_dir_for_path, update_state
+            phase_for_outcome = {
+                "done": "done", "blocked": "blocked",
+                "cancelled": "cancelled", "open": "handoff",
+            }.get(str(result.outcome), str(result.outcome))
+            update_state(
+                tasks_dir_for_path(task.path), task.id,
+                status=str(result.outcome),
+                phase=phase_for_outcome,
+                summary=result.summary or result.notes or "",
+                resume=bool(result.outcome in ("blocked", "cancelled")),
+                run_id=result.run_id)
+        except Exception:  # noqa: BLE001 — 状态外化旁路
+            self.log.warning("任务进度状态收尾失败（忽略）", exc_info=True)
         self._budget_tracker = None
         return result
 
@@ -1196,29 +1330,29 @@ class TaskExecutor:
         gate = getattr(result, attr, None) if result is not None else None
         if gate is None or getattr(gate, "verdict", "") not in ("pass", "warn"):
             return ""
-        summary = str(getattr(gate, "summary", "") or "通过")
+        summary = str(getattr(gate, "summary", "") or "passed")
         issues = getattr(gate, "issues", []) or []
         if issues:
-            summary += f"；{len(issues)} 条非阻断提示"
+            summary += f"; {len(issues)} non-blocking notices"
         if attr == "quality":
-            # 安全证据必须显式：联网检查未执行时不能让审查 Agent 误以为已通过
+            # Security evidence must be explicit so the reviewer cannot mistake skipped checks for passes.
             checks = getattr(gate, "checks", None) or {}
-            labels = {"secret_scan": "密钥扫描", "dependency_cve": "依赖 CVE"}
-            states = {"pass": "通过", "fail": "失败", "not_run": "未执行",
-                      "skipped": "跳过"}
+            labels = {"secret_scan": "secret scan", "dependency_cve": "dependency CVE"}
+            states = {"pass": "passed", "fail": "failed", "not_run": "not run",
+                      "skipped": "skipped"}
             parts = []
             for key in ("secret_scan", "dependency_cve"):
                 item = checks.get(key)
                 if isinstance(item, dict) and item.get("status"):
-                    parts.append(f"{labels.get(key, key)}："
+                    parts.append(f"{labels.get(key, key)}: "
                                  f"{states.get(item['status'], item['status'])}")
             if parts:
-                summary += "；" + "、".join(parts)
+                summary += "; " + ", ".join(parts)
             rules = sorted({str(getattr(i, "rule", "") or "") for i in issues
                             if getattr(i, "rule", "")})
             if rules:
-                summary += ("；质量门已覆盖规则：" + "、".join(rules)
-                            + "（审查请勿重复报告同类硬性问题）")
+                summary += ("; quality gate already covered rules: " + ", ".join(rules)
+                            + " (do not repeat the same hard issues in review)")
         return summary
 
     def _transaction_rollback_reason(self, result: TaskResult) -> str:
@@ -1506,17 +1640,42 @@ class TaskExecutor:
                                 wt_git: Git, base_branch: str) -> None:
         """记录 WIP 提交与本次 diff；diff 计算失败不影响任务。"""
         rec = self._rec()
-        if rec is None:
-            return
+        if rec is not None:
+            try:
+                commit = str(getattr(result, "wip_commit", "") or "")
+                rec.update_meta(commit=commit)
+                rec.event("commit", hash=commit, branch=self._task_branch(task))
+                diff = wt_git.run("diff", f"{base_branch}...HEAD") or ""
+                if diff.strip():
+                    rec.artifact("diff.patch", diff)
+            except Exception:  # noqa: BLE001 — 台账旁路
+                self.log.warning("提交事件/工件记录失败（可忽略）", exc_info=True)
+        # ORC-02：WIP 提交落盘后立即登记候选补丁，供单写协调器核对来源与追溯
         try:
-            commit = str(getattr(result, "wip_commit", "") or "")
-            rec.update_meta(commit=commit)
-            rec.event("commit", hash=commit, branch=self._task_branch(task))
-            diff = wt_git.run("diff", f"{base_branch}...HEAD") or ""
-            if diff.strip():
-                rec.artifact("diff.patch", diff)
-        except Exception:  # noqa: BLE001 — 台账旁路
-            self.log.warning("提交事件/工件记录失败（可忽略）", exc_info=True)
+            head_sha = (wt_git.run("rev-parse", "HEAD") or "").strip()
+            base_sha = ""
+            try:
+                base_sha = (self.git.run("rev-parse", base_branch) or "").strip()
+            except GitError:
+                base_sha = ""
+            files_raw = wt_git.run("diff", "--name-only", f"{base_branch}...HEAD") or ""
+            files = [ln.strip() for ln in files_raw.splitlines() if ln.strip()]
+            from .candidates import register_candidate
+            cand = register_candidate(
+                Path(self.project.path) / self.project.tasks_dir, task.id,
+                branch=self._task_branch(task), base_branch=base_branch,
+                base_sha=base_sha, head_sha=head_sha or str(result.wip_commit or ""),
+                files=files, role=self.team_role, agent_name=self.agent_name,
+                run_id=str(result.run_id or ""),
+                parallel_group=str(getattr(task, "_parallel_group", "") or ""),
+                source="worktree")
+            self._rec_event(
+                "candidate_created", candidate_id=cand.get("candidate_id", task.id),
+                branch=cand.get("branch", ""), head_sha=(head_sha or "")[:12],
+                base_sha=base_sha[:12], file_count=len(files),
+                parallel_group=cand.get("parallel_group", ""))
+        except Exception:  # noqa: BLE001 — 候选登记旁路不影响合入主链路
+            self.log.warning("候选补丁登记失败（忽略）", exc_info=True)
 
     def _record_gate_artifact(self, kind: str, gate: object) -> None:
         """CI / 质量门结果入台账（ci.json / quality.json + 事件）；旁路。"""
@@ -1560,14 +1719,14 @@ class TaskExecutor:
 
     @staticmethod
     def _review_dispute_section(disputes: list[dict]) -> str:
-        lines = ["### 执行 Agent 审查申诉", ""]
+        lines = ["### Executor Review Disputes", ""]
         for idx, d in enumerate(disputes, start=1):
-            lines.append(f"#### 申诉 {idx}（issue_id: {d.get('issue_id') or '-'}）")
-            lines.append(f"- 理由：{str(d.get('reason') or '')[:1000]}")
+            lines.append(f"#### Dispute {idx} (issue_id: {d.get('issue_id') or '-'})")
+            lines.append(f"- Reason: {str(d.get('reason') or '')[:1000]}")
             if d.get("evidence"):
-                lines.append(f"- 证据：{str(d.get('evidence') or '')[:2000]}")
+                lines.append(f"- Evidence: {str(d.get('evidence') or '')[:2000]}")
             if d.get("test_command"):
-                lines.append("- 反证命令：`"
+                lines.append("- Counter-evidence command: `"
                              + " ".join(str(x) for x in d["test_command"])
                              + "`")
             lines.append("")
@@ -1704,7 +1863,7 @@ class TaskExecutor:
                         + (untracked + "\n" if untracked.strip() else "")
                         + diff)
             except GitError as e:
-                parts.append(f"### nested repo: {rel}\n（读取改动失败：{e}）")
+                parts.append(f"### nested repo: {rel}\n(failed to read changes: {e})")
         return "\n\n".join(p for p in parts if p.strip())
 
     @staticmethod
@@ -1791,17 +1950,17 @@ class TaskExecutor:
         if not head or head == old:
             return ""
         old7, head7 = old[:7], head[:7]
-        header = (f"# nested repo committed（子仓库已提交，父仓库指针待更新）："
+        header = (f"# nested repo committed (child repo committed; parent pointer pending update): "
                   f"{old7} -> {head7}")
         try:
             logs = child.run("log", "--oneline", "--no-decorate",
                              "--max-count=20", f"{old}..{head}") or ""
             numstat = child.run("diff", "--numstat", f"{old}..{head}") or ""
         except GitError:
-            return header + "\n（旧指针在子仓库中不存在，无法展开提交明细）\n"
+            return header + "\n(old pointer not found in child repo; cannot expand commit details)\n"
         rows = [ln for ln in numstat.splitlines() if ln.strip()]
         if len(rows) > 80:
-            rows = rows[:80] + [f"…（其余 {len(rows) - 80} 个变更文件省略）"]
+            rows = rows[:80] + [f"... ({len(rows) - 80} more changed files omitted)"]
         body = "\n".join(x for x in (logs.strip(), "\n".join(rows)) if x.strip())
         return header + "\n" + body + "\n"
 
@@ -1829,7 +1988,7 @@ class TaskExecutor:
         paths = candidates[:max_files]
         if not paths:
             return ""
-        more = f"\n…（未跟踪文件超过 {max_files} 个，已截断）" if len(paths) >= max_files else ""
+        more = f"\n... (more than {max_files} untracked files, truncated)" if len(paths) >= max_files else ""
         blocks: list[str] = []
         for rel in paths:
             path = root / rel
@@ -1837,7 +1996,7 @@ class TaskExecutor:
                 if not path.is_file():
                     continue
                 if path.stat().st_size > 200_000:
-                    blocks.append(f"?? {rel}（大文件，未读取内容）")
+                    blocks.append(f"?? {rel} (large file, content not read)")
                     continue
                 head = path.read_text(encoding="utf-8", errors="replace")[:max_chars_per_file]
                 indented = "\n".join("  " + ln for ln in head.splitlines())
@@ -2146,66 +2305,90 @@ class TaskExecutor:
 
     def _merge_with_premerge(self, task: Task, result: TaskResult, branch: str,
                              wt_path: Path) -> bool | None:
-        """None 表示重测/风险审批门禁受阻；False 才表示需要冲突自愈的合并失败。"""
+        """None 表示重测/风险审批门禁受阻；False 才表示需要冲突自愈的合并失败。
+
+        ORC-02：所有共享分支写入都经单写协调器串行化，并在合入前核对候选
+        来源（候选任务/分支/HEAD）与记录合并决策。
+        """
         if not self._approve_risk_merge(task, result, branch, wt_path):
             return None
+
+        def _apply() -> bool | None:
+            return self._merge_candidate_locked(task, result, branch, wt_path)
+
+        coordinator = getattr(self, "merge_coordinator", None)
+        if coordinator is not None:
+            target_branch = self._base_branch()
+            return coordinator.execute(
+                task, result, branch,
+                target_branch=target_branch,
+                apply_fn=_apply,
+                role=self.team_role,
+                agent_name=self.agent_name,
+                event_sink=self._rec_event,
+            )
         lock = self.merge_lock or contextlib.nullcontext()
         with lock:
-            if self.project.premerge_test_enabled:
-                from .premerge import PremergeConflict, PremergeError, verify_candidate
-                try:
-                    if not self.worktree_isolation:
-                        raise PremergeError("合入前重测要求独立任务 worktree")
-                    main_branch = self.project.allowed_branch or self.git.current_branch()
-                    if self.git.current_branch() != main_branch:
-                        raise PremergeError("主工作区不在项目允许的主分支")
-                    stage_mode = not self.commit_and_merge
-                    base_branch = self._stage_branch() if stage_mode else main_branch
-                    approval = self._make_approval_gate(task)
-                    if approval is not None:
-                        denied = approval("run_command", {
-                            "command": self.project.premerge_test_command or [],
-                            "timeout_seconds": 600,
-                        })
-                        if denied:
-                            raise PremergeError(denied)
-                    main_sha, output = verify_candidate(
-                        self.git, base_branch, result.wip_commit or branch,
-                        self.project.premerge_test_command or [], self.allowed_commands,
-                        stop_event=get_task_controls().event(self.project.name, task.id),
-                        extra_env=self.extra_env, allow_stage_workspace=stage_mode,
-                    )
-                    from .runlog import redact_text
-                    self._rec_event("premerge_test", verdict="pass", base=main_sha,
-                                    command=redact_text(" ".join(self.project.premerge_test_command or []), 300),
-                                    output=redact_text(output, 4000))
-                    if self.git.rev_parse(base_branch) != main_sha:
-                        raise PremergeError("合并前候选基线变化，拒绝使用过期测试结果")
-                    if stage_mode:
-                        from .premerge import stage_matches_main_workspace
-                        if not stage_matches_main_workspace(self.git, main_branch, base_branch):
-                            raise PremergeError("合并前主工作区与 stage 不再一致，拒绝落地")
-                    elif self.git.is_dirty() or self.git.current_branch() != main_branch:
-                        raise PremergeError("合并前主工作区发生变化，拒绝使用过期测试结果")
-                    ok, reason = self._verify_claim(task)
-                    if not ok:
-                        raise PremergeError(f"重测后任务租约失效，拒绝合入：{reason}")
-                except PremergeConflict as exc:
-                    from .runlog import redact_text
-                    result.notes = (result.notes + "\n" if result.notes else "") + redact_text(str(exc), 2000)
-                    self._rec_event("premerge_test", verdict="conflict", summary=redact_text(str(exc), 2000))
-                    return False
-                except (PremergeError, GitError) as exc:
-                    from .runlog import redact_text
-                    result.block_reason = "premerge_test_failed"
-                    result.notes = (result.notes + "\n" if result.notes else "") + redact_text(str(exc), 2000)
-                    self._rec_event("premerge_test", verdict="fail", summary=redact_text(str(exc), 2000))
-                    return None
-            if result.block_reason == "premerge_test_failed":
-                result.block_reason = ""
-            if self.commit_and_merge:
-                return self._merge_and_push(task, result, branch, wt_path=wt_path)
-            return self._merge_to_stage_and_land_main(task, result, branch, wt_path=wt_path)
+            return _apply()
+
+    def _merge_candidate_locked(self, task: Task, result: TaskResult,
+                                branch: str, wt_path: Path) -> bool | None:
+        """真正的候选合入体；调用方必须已持有单写合并锁。"""
+        if self.project.premerge_test_enabled:
+            from .premerge import PremergeConflict, PremergeError, verify_candidate
+            try:
+                if not self.worktree_isolation:
+                    raise PremergeError("合入前重测要求独立任务 worktree")
+                main_branch = self.project.allowed_branch or self.git.current_branch()
+                if self.git.current_branch() != main_branch:
+                    raise PremergeError("主工作区不在项目允许的主分支")
+                stage_mode = not self.commit_and_merge
+                base_branch = self._stage_branch() if stage_mode else main_branch
+                approval = self._make_approval_gate(task)
+                if approval is not None:
+                    denied = approval("run_command", {
+                        "command": self.project.premerge_test_command or [],
+                        "timeout_seconds": 600,
+                    })
+                    if denied:
+                        raise PremergeError(denied)
+                main_sha, output = verify_candidate(
+                    self.git, base_branch, result.wip_commit or branch,
+                    self.project.premerge_test_command or [], self.allowed_commands,
+                    stop_event=get_task_controls().event(self.project.name, task.id),
+                    extra_env=self.extra_env, allow_stage_workspace=stage_mode,
+                )
+                from .runlog import redact_text
+                self._rec_event("premerge_test", verdict="pass", base=main_sha,
+                                command=redact_text(" ".join(self.project.premerge_test_command or []), 300),
+                                output=redact_text(output, 4000))
+                if self.git.rev_parse(base_branch) != main_sha:
+                    raise PremergeError("合并前候选基线变化，拒绝使用过期测试结果")
+                if stage_mode:
+                    from .premerge import stage_matches_main_workspace
+                    if not stage_matches_main_workspace(self.git, main_branch, base_branch):
+                        raise PremergeError("合并前主工作区与 stage 不再一致，拒绝落地")
+                elif self.git.is_dirty() or self.git.current_branch() != main_branch:
+                    raise PremergeError("合并前主工作区发生变化，拒绝使用过期测试结果")
+                ok, reason = self._verify_claim(task)
+                if not ok:
+                    raise PremergeError(f"重测后任务租约失效，拒绝合入：{reason}")
+            except PremergeConflict as exc:
+                from .runlog import redact_text
+                result.notes = (result.notes + "\n" if result.notes else "") + redact_text(str(exc), 2000)
+                self._rec_event("premerge_test", verdict="conflict", summary=redact_text(str(exc), 2000))
+                return False
+            except (PremergeError, GitError) as exc:
+                from .runlog import redact_text
+                result.block_reason = "premerge_test_failed"
+                result.notes = (result.notes + "\n" if result.notes else "") + redact_text(str(exc), 2000)
+                self._rec_event("premerge_test", verdict="fail", summary=redact_text(str(exc), 2000))
+                return None
+        if result.block_reason == "premerge_test_failed":
+            result.block_reason = ""
+        if self.commit_and_merge:
+            return self._merge_and_push(task, result, branch, wt_path=wt_path)
+        return self._merge_to_stage_and_land_main(task, result, branch, wt_path=wt_path)
 
     def _complete_with_review(self, task: Task, response: AgentResponse,
                               result: TaskResult) -> tuple[str, object]:
@@ -2751,32 +2934,32 @@ class TaskExecutor:
                          else self.project.path / self.project.tasks_dir)
             summaries = read_done_summaries(tasks_dir, dep_ids)
             if summaries:
-                parts = ["## 上游前置任务交付摘要", ""]
+                parts = ["## Upstream Task Delivery Summary", ""]
                 for summary in summaries:
-                    who = (f"（负责角色：{summary['assignee']}）"
+                    who = (f" (role: {summary['assignee']})"
                            if summary["assignee"] else "")
                     parts.append(f"### [{summary['id']}] {summary['title']}{who}")
                     parts.append(summary["summary"])
                     parts.append("")
                 upstream = chr(10).join(parts) + chr(10)
         lines = [
-            "# 当前任务", "",
-            f"- 任务 ID：{task.id}",
-            f"- 标题：{task.title}",
-            f"- 优先级：{task.priority}",
-            f"- 负责角色：{task.assignee or self.team_role or '通用'}", "",
-            "## 任务内容", "", task.description, "",
+            "# Current Task", "",
+            f"- Task ID: {task.id}",
+            f"- Title: {task.title}",
+            f"- Priority: {task.priority}",
+            f"- Assigned role: {task.assignee or self.team_role or 'general'}", "",
+            "## Task Content", "", task.description, "",
             upstream,
-            ("## 项目指引" + chr(10) + chr(10)
+            ("## Project Guide" + chr(10) + chr(10)
              + guide_content.strip()[:8000] + chr(10)
              if guide_content.strip() else ""),
-            "## 执行约束", "",
-            "- 当前工作目录是 Orcsy 为本次任务准备的独立 git worktree；只修改该目录下的项目文件。",
-            "- 不要执行 git commit / git push / 切换分支；不要修改任务文件或 Orcsy 元数据。",
-            "- 尽量运行相关测试或构建验证；无法运行时在结果摘要中说明。",
-            "- 结束时向 stdout 输出恰好一行 JSON 终结事件："
-            '{"type":"result","status":"completed|blocked|error","summary":"<简短结论>"}；'
-            '进度事件可选：{"type":"progress","message":"..."}。',
+            "## Execution Constraints", "",
+            "- Your current working directory is an isolated git worktree prepared by Orcsy for this task; modify only project files under it.",
+            "- Do not run git commit / git push / switch branches; do not modify task files or Orcsy metadata.",
+            "- Run relevant tests or build verification when possible; explain in the summary if unable to.",
+            "- When finished, print exactly one JSON result event line to stdout:"
+            ' {"type":"result","status":"completed|blocked|error","summary":"<short conclusion>"};'
+            ' optional progress events: {"type":"progress","message":"..."}.',
         ]
         return chr(10).join(lines)
 
@@ -2788,24 +2971,24 @@ class TaskExecutor:
             return enabled is None or any(n in enabled for n in names)
 
         explore = " / ".join(n for n in ("list_dir", "read_file", "find_files", "grep")
-                             if on(n)) or "可用工具"
+                             if on(n)) or "available tools"
         modify = " / ".join(n for n in ("write_file", "edit_file", "multi_edit",
                                         "delete_file", "move_file") if on(n))
         lines = [
-            f"1. 先用 {explore} 了解项目结构与相关代码，遵守 AGENT.md 指引。",
+            f"1. First use {explore} to understand the project structure and relevant code; follow AGENT.md.",
         ]
         if modify:
-            lines.append(f"2. 用 {modify} 修改代码"
-                         + ("；用 run_command 运行测试或构建验证。" if on("run_command")
-                            else "。"))
+            lines.append(f"2. Use {modify} to modify code"
+                         + ("; use run_command to run tests or build verification." if on("run_command")
+                            else "."))
         elif on("run_command"):
-            lines.append("2. 用 run_command 运行测试或构建验证。")
+            lines.append("2. Use run_command to run tests or build verification.")
         lines += [
-            f"{len(lines) + 1}. 验证通过后调用 finish 工具（action=completed）给出结论与提交信息。",
-            f"{len(lines) + 1}. 无法完成时同样调用 finish（action=blocked 或 cannot_do），说明原因。",
-            f"{len(lines) + 1}. 所有路径都使用相对项目根的相对路径。",
+            f"{len(lines) + 1}. When verification passes, call finish (action=completed) with the conclusion and commit message.",
+            f"{len(lines) + 1}. If you cannot complete the task, also call finish (action=blocked or cannot_do) explaining why.",
+            f"{len(lines) + 1}. Use paths relative to the project root everywhere.",
         ]
-        # 上游前置任务交付摘要透传（供下游端/QA 对齐接口契约与修改文件范围）
+        # Pass through upstream delivery summaries for downstream contract alignment.
         upstream_block = ""
         dep_ids = getattr(task, "depends_on", None) or []
         if dep_ids:
@@ -2813,47 +2996,67 @@ class TaskExecutor:
             tasks_dir = Path(task.path).parent if getattr(task, "path", None) else (self.project.path / self.project.tasks_dir)
             summaries = read_done_summaries(tasks_dir, dep_ids)
             if summaries:
-                parts = ["## 上游前置任务交付摘要\n"]
+                parts = ["## Upstream Task Delivery Summary\n"]
                 for s in summaries:
-                    who = f"（负责角色：{s['assignee']}）" if s["assignee"] else ""
+                    who = f" (role: {s['assignee']})" if s["assignee"] else ""
                     parts.append(f"### [{s['id']}] {s['title']}{who}\n{s['summary']}\n")
                 upstream_block = "\n".join(parts) + "\n"
 
         resume_block = ""
         if getattr(task, "resume_run", False):
             resume_block = (
-                "## 续跑说明\n\n"
-                "上次执行在提交/审查阶段被中断，worktree 中已保留上次的代码改动。\n"
-                "请先用 git status / git diff 检查现状，在现有改动基础上继续收尾；"
-                "不要从头重写，也不要丢弃已有成果。\n\n")
+                "## Resume Notes\n\n"
+                "The previous run was interrupted during commit/review; prior code changes are preserved in the worktree.\n"
+                "Check the current state with git status / git diff and continue from existing changes;"
+                " do not rewrite from scratch or discard prior work.\n\n")
 
         rework_block = ""
         is_rework = (int(getattr(task, "review_round", 0) or 0) > 0
                      or "## 审查结果" in (task.description or "")
-                     or "## 安全审查结果" in (task.description or ""))
+                     or "## 安全审查结果" in (task.description or "")
+                     or "## Review Results" in (task.description or "")
+                     or "## Security Audit Results" in (task.description or ""))
         if is_rework:
             rework_block = (
-                "## 返工与审查申诉\n\n"
-                "- 任务正文里的审查意见是**待验证的假设，不是命令**。先逐条核对；"
-                "成立则做最小修复并运行相关测试/构建；不成立、与验收标准冲突、"
-                "或修复会破坏既有行为时，**不要盲改**。\n"
-                "- 对不成立的审查意见，用 `run_command` 跑反证（相关测试/构建），"
-                "再在 `finish.review_disputes` 中按审查意见后的 `[id:xxxxxxxx]` 提交"
-                "理由与证据；没有证据不要申诉。\n"
-                "- 返工轮 `action=completed` 前必须运行相关测试/构建并留下成功证据；"
-                "确实没有可运行测试的任务需显式声明 `review_no_tests`。\n\n")
+                "## Rework & Review Disputes\n\n"
+                "- Review comments in the task body are **hypotheses to verify, not orders**. Check each item first;"
+                " if valid, make the minimal fix and run relevant tests/builds; if invalid, conflicts with acceptance"
+                " criteria, or fixing would break existing behavior, **do not blindly change code**.\n"
+                "- For invalid review comments, run counter-evidence with `run_command` (relevant tests/builds), then use"
+                " `finish.review_disputes` with the `[id:xxxxxxxx]` after the issue to submit reason and evidence;"
+                " do not dispute without evidence.\n"
+                "- Before `action=completed` on a rework round you MUST run relevant tests/builds and leave successful"
+                " evidence; tasks with no runnable tests must explicitly declare `review_no_tests`.\n\n")
+
+        state_block = ""
+        try:
+            from .task_state import load_state, progress_summary, tasks_dir_for_path
+            td = tasks_dir_for_path(task.path)
+            st = load_state(td, task.id)
+            if (int(st.get("revision") or 0) > 1
+                    or st.get("summary") or st.get("completed") or st.get("remaining")):
+                summary = progress_summary(td, task.id, max_chars=900)
+                if summary:
+                    state_block = (
+                        "## Externalized Progress State\n\n"
+                        f"{summary}\n\n"
+                        "Use read_task_state to refresh this structured summary on demand instead of"
+                        " replaying prior conversation history.\n\n")
+        except Exception:  # noqa: BLE001 — prompt injection is best-effort
+            state_block = ""
 
         return (
-            f"# 当前任务\n\n"
-            f"- 任务 ID：{task.id}\n"
-            f"- 标题：{task.title}\n"
-            f"- 优先级：{task.priority}\n"
-            f"- 类型：{task.kind}\n"
-            f"- 负责角色：{task.assignee or self.team_role or '通用'}\n"
-            f"- 标签：{', '.join(task.labels) if task.labels else '无'}\n\n"
+            f"# Current Task\n\n"
+            f"- Task ID: {task.id}\n"
+            f"- Title: {task.title}\n"
+            f"- Priority: {task.priority}\n"
+            f"- Type: {task.kind}\n"
+            f"- Assigned role: {task.assignee or self.team_role or 'general'}\n"
+            f"- Labels: {', '.join(task.labels) if task.labels else 'none'}\n\n"
             f"{resume_block}"
             f"{rework_block}"
-            f"## 任务内容\n\n{task.description}\n\n"
+            f"{state_block}"
+            f"## Task Content\n\n{task.description}\n\n"
             f"{upstream_block}"
-            f"## 工作要求\n\n" + "\n".join(lines)
+            f"## Work Requirements\n\n" + "\n".join(lines)
         )

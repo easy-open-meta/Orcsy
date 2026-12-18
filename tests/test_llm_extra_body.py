@@ -114,7 +114,7 @@ def check_text_protocol() -> None:
     # 2) 指令注入：system 带协议标记 + 工具清单（幂等）
     client._ensure_text_protocol()
     sys1 = client.messages[0]["content"]
-    assert "工具调用协议（文本模式）" in sys1 and "read_file" in sys1
+    assert "Tool Calling Protocol (text mode)" in sys1 and "read_file" in sys1
     client._ensure_text_protocol()
     assert client.messages[0]["content"] == sys1, "重复注入应被标记判重拦截"
 
@@ -137,7 +137,7 @@ def check_text_protocol() -> None:
 
     # 5) 工具结果以用户消息回传（无 tool 角色）
     tr = client._tool_result("call_1", "文件内容")
-    assert tr["role"] == "user" and "【工具结果 call_1】" in tr["content"]
+    assert tr["role"] == "user" and "[Tool result call_1]" in tr["content"]
 
     # 6) 未闭合 think（length 截断）→ 无调用，正文空（循环走 nudge 不炸）
     clean6, c6 = LLMClient._parse_text_tool_calls("<think>思考到一半被截断")

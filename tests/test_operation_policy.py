@@ -174,7 +174,7 @@ def check_gate_integration() -> None:
             # 拒绝路径：commit 审批被拒 → 返回错误文本
             manager.approved = False
             denied = gate("run_command", {"command": ["git", "merge", "main"]})
-            assert denied and "拒绝" in denied
+            assert denied and "rejected" in denied
         finally:
             ex_mod.get_manager = old
     print("④ 审批门集成：deny 直接拒绝 / ask 走审批 / full_access 不绕过 ✅")

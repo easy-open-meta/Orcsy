@@ -163,23 +163,23 @@ def tool_update_project_notes(ctx: ToolContext, args: dict) -> str:
 
 MEMORY_TOOLS: dict[str, tuple[str, dict, object]] = {
     "update_architecture": (
-        "维护项目根 ARCHITECTURE.md（全局架构黑板报）。PM 首次拆解需求时用 "
-        "mode=replace 写入核心分层/模块边界/技术选型/公共数据模型；开发角色完成"
-        "重大接口或数据表变更后用 mode=append 追加简短增量（关键路由、"
-        "数据模型、文件导引，≤200 字符）。content 请用英文书写以节省 token"
-        "（代码路径/接口名/标识符保留原文）。仅用于长期架构事实，不写任务日志/"
-        "临时端口/调试过程。",
+        "Maintain ARCHITECTURE.md at the project root (global architecture board). PM uses "
+        "mode=replace when first decomposing requirements to write core layers/module boundaries/technology choices/shared data models;"
+        " developers use mode=append after major API or schema changes to add a short delta (key routes,"
+        " data models, file pointers, <=200 chars). Write content in English to save tokens"
+        " (keep code paths/API names/identifiers as-is). For long-lived architecture facts only; no task logs/"
+        "temporary ports/debugging steps.",
         {
             "type": "object",
             "properties": {
                 "content": {
                     "type": "string",
-                    "description": "黑板报内容；replace 为全文（≤6000 字），append 为增量（≤2000 字，建议 ≤200 字）",
+                    "description": "Board content; replace = full text (<=6000 chars), append = delta (<=2000 chars, <=200 recommended)",
                 },
                 "mode": {
                     "type": "string",
                     "enum": ["append", "replace"],
-                    "description": "append = 追加（默认）；replace = 整体重写",
+                    "description": "append = append (default); replace = full rewrite",
                 },
             },
             "required": ["content"],
@@ -187,26 +187,26 @@ MEMORY_TOOLS: dict[str, tuple[str, dict, object]] = {
         tool_update_architecture,
     ),
     "update_project_notes": (
-        "维护项目根 PROJECT_NOTES.md（项目经验记忆）。任务收尾前若发现会长期"
-        "影响后续任务的经验——测试/构建命令与坑、环境怪癖、依赖约束、易误伤"
-        "的操作、验证技巧——用 mode=append 追加 1~3 行（每条 ≤120 字符，英文"
-        "优先以省 token）。已有同类条目重复时用 mode=replace 合并重写全文。"
-        "append 因超过 8000 字符上限被拒时：先 read_file 读全文，归纳成 ≤1500 字"
-        "摘要，用 mode=archive 归档（摘要追加到 LONG_TERM_MEMORY.md，"
-        "PROJECT_NOTES.md 精简为该摘要），再 append 新经验。"
-        "不写任务日志、临时端口/凭证、当次调试过程或架构事实（后者用 "
-        "update_architecture）。",
+        "Maintain PROJECT_NOTES.md at the project root (project lessons). Before finishing, if you found"
+        " lessons that will affect future tasks -- test/build commands and pitfalls, environment quirks,"
+        " dependency constraints, risky operations, verification tips -- use mode=append to add 1-3 lines"
+        " (each <=120 chars, English preferred to save tokens). If similar entries duplicate, use mode=replace"
+        " to rewrite the whole file. If append is rejected above 8000 chars: read the full file with read_file,"
+        " summarize to <=1500 chars, use mode=archive to archive (summary appended to LONG_TERM_MEMORY.md,"
+        " PROJECT_NOTES.md compacted to that summary), then append new lessons."
+        " Do not write task logs, temporary ports/credentials, debugging steps, or architecture facts (use "
+        "update_architecture for the latter).",
         {
             "type": "object",
             "properties": {
                 "content": {
                     "type": "string",
-                    "description": "经验条目；append 单次 ≤600 字符（建议 1~3 行），replace 为全文 ≤3000 字符，archive 为当前全文的归纳摘要 ≤2000 字符（建议 ≤1500）",
+                    "description": "Lesson text; append <=600 chars per call (1-3 lines), replace <=3000 chars full text, archive <=2000 chars (<=1500 recommended) summary of current file",
                 },
                 "mode": {
                     "type": "string",
                     "enum": ["append", "replace", "archive"],
-                    "description": "append = 追加（默认）；replace = 整体重写；archive = 把当前全文归纳成摘要归档到 LONG_TERM_MEMORY.md 并精简本文件",
+                    "description": "append = append (default); replace = full rewrite; archive = summarize current file into archive at LONG_TERM_MEMORY.md and compact this file",
                 },
             },
             "required": ["content"],
