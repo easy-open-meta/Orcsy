@@ -31,6 +31,7 @@
 | `/api/logout` | POST | 注销当前会话 |
 | `/api/state` | GET | 全量看板状态（项目/任务/用量/配置回显），含 `secret_store` 凭据后端与 15s 缓存的 `runner_health`；`?summary=true` 移动端轻量摘要 |
 | `/api/logs` | GET | 轻量日志尾部（最多 60KB，`{ok, log_tail}`）；移动端日志区展开期间的实时刷新用，不带全量状态 |
+| `/api/activity` | GET | 实时 Agent 行动轨迹快照（OBS-04，纯内存无磁盘 I/O，鉴权同 `/api/state`）：`?project=&include_recent=1&max_steps=20`；返回 `revision`、`server_time`、`summary`（active_agents/active_tasks/active_projects/waiting_approval/recent_agents/truncated）与 `agents[]`（agent_id/project/task_id/task_title/run_id/agent_kind/role/agent_name/model/parent_agent_id/display_name/focus/status/phase/turn/started_at/updated_at/current/last_result/last_model_metrics/steps/is_recent）；目标与摘要脱敏截断，`max_steps` 非整数返回 400；模型调用步与 `last_model_metrics` 含 `metrics`：`prompt_tokens/completion_tokens/cached_tokens/cache_write_tokens/duration_ms/input_tps/output_tps/cache_hit_rate` |
 | `/api/metrics` | GET | 成本/质量/返工闭环指标：`?project=&days=1~180&compare=1`；含单位合格补丁成本、返工率、取消率、P95、缓存命中、等待时间、人工修订时间与审查问题采纳/误报率；响应含版本与口径定义，可直接导出 |
 | `/api/replan` | GET | ORC-01 计划快照/重规划历史：`?project=&limit=100`；返回任务数、失败数、重规划次数、history 与计划任务清单 |
 | `/api/runs/detail` | GET | 单 run 回放：`?project=&run_id=&offset=&limit=&agent=`；`agent` 按 actor/agent_name/role 过滤消息级事件；响应新增 `review_issues`（含 issue_id/criterion/evidence/repro_command/verified/disposition 等）与 `review_summary`/`review_verdict` |
@@ -51,7 +52,7 @@
 | `/api/task/transaction` | GET | 任务最近一次（或 `run_id` 指定）事务摘要：状态/base_commit/isolation/worktree_exists/rollbackable/进程端口计数 |
 | `/api/task/rollback` | POST | 人工回滚任务事务 `{project, id, run_id?}`：恢复 worktree 到事务基线并清理进程/端口；仅看板登录会话，API Key 拒绝；执行中/已回滚/worktree 不存在时 400 |
 | `/api/task/review/disposition` | POST | 人工逐条接受/驳回 AI 审查意见 `{project, id, run_id, issue_id, action: accept\|reject, reason?}`；驳回理由必填；仅看板登录会话，API Key 拒绝；执行中任务 400。写回该 run 的 `review.json`，追加 `review_issue_disposition` 事件与审计 `task.review_disposition`；返回 `{issue, blocking_remaining, rejected, all_blocking_rejected}` |
-| `/api/project` | POST | 新建/编辑项目（含小组、专属模型/审查覆盖、合入前 CI 门禁 `ci` 与确定性质量门 `quality_gate`；`original_name` 供改名） |
+| `/api/project` | POST | 新建/编辑项目（含小组、专属模型/审查覆盖、合入前 CI 门禁 `ci`、确定性质量门 `quality_gate` 与外部知识引用 `knowledge_refs`；`original_name` 供改名） |
 | `/api/project/delete` / `/api/project/discard` / `/api/project/resume` | POST | 移除 / 丢弃 / 熔断恢复 |
 | `/api/project/commit` | POST | 人工把关提交：`{project, message, push?}` |
 | `/api/project/task-sources/test` | POST | 第三方任务源「测试连接」：`{project, source, credential?}`；草稿配置 + 草稿凭据（留空时对已保存来源按 `source.id` 回查已存凭据引用）；不保存、不写任务；返回 `{ok, message, ...}` |
@@ -102,6 +103,7 @@
   的 `task_sources[]` 不回传 `credential_ref`，只出 `credential_configured` 标记与 `sync`
   状态；`GET /api/state` 另出 `task_source_types`（已注册适配器 `{type, key, label}`）。
   当前内置适配器：`azure_devops`（短键 `ado`）与 `zentao`（短键 `zt`，REST API v1 18.x+；`scope.object` 为 `task` 时按 `execution_id` 拉任务、为 `story`/`bug` 时按 `product_id` 拉需求/Bug，详见 [`design-task-sources.md`](design-task-sources.md) §5.1）。
+- `POST /api/project` 的 `knowledge_refs` 键缺失 = 保持原值；显式 `null` 或 `[]` = 清空。每项结构见 [`design-knowledge-references.md`](design-knowledge-references.md) §2（`id/title/description/kind/path|url/enabled`，单项目最多 50 条，`id` 为 `[a-z0-9][a-z0-9_-]{0,39}` 且唯一）；`kind=file/dir` 的 `path` 必须是项目根内相对路径（禁止绝对路径、`..` 与 `.git`），`kind=url` 只接受 http(s)、必须有主机名且不得带用户名/密码。`GET /api/state` 项目对象的 `knowledge_refs` 返回规范化条目（无凭据）；URL 主机随项目配置自动派生进出网白名单。
 
 ## 已知非契约端点（会变，勿依赖）
 

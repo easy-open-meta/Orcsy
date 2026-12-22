@@ -39,6 +39,7 @@ _PHASE_BY_TOOL = {
     "read_file": "exploring",
     "grep": "exploring",
     "read_skill": "exploring",
+    "read_knowledge": "exploring",
     "code_map": "exploring",
     "delegate_explore": "exploring",
     "write_file": "editing",
@@ -66,6 +67,7 @@ _PHASE_BY_TOOL = {
     "create_tasks": "planning",
     "reassign_task": "planning",
     "report_bug": "planning",
+    "post_task_comment": "planning",
     "finish": "finishing",
 }
 

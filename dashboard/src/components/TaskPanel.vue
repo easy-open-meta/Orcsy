@@ -55,7 +55,8 @@ function openTask(t: TaskT): void {
 
 function roleBadge(role: string): string {
   const map: Record<string, string> = {
-    pm: 'PM', backend: it('后端'), frontend: it('前端'), qa: it('测试'),
+    pm: 'PM', architect: it('系统架构师'), backend: it('后端'),
+    frontend: it('前端'), qa: it('测试'),
   }
   return map[role] || role
 }

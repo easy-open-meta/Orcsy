@@ -35,6 +35,7 @@ EXTERNAL_COMBINED_NOTICE = (
 # 会返回外部/环境内容的工具：输出加声明并标记本次 run 已接触外部内容。
 EXTERNAL_CONTENT_TOOLS = frozenset({
     "web_fetch",
+    "read_knowledge",
     "http_request",
     "browser_navigate",
     "browser_snapshot",

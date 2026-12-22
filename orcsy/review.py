@@ -445,7 +445,9 @@ def review_task(project: ProjectConfig, task: Task, work_root: Path,
                 prior_issues: list[dict] | None = None,
                 disputes: list[dict] | None = None,
                 require_evidence: bool = True,
-                verify_repro: bool = True) -> ReviewResult:
+                verify_repro: bool = True,
+                parent_activity_id: str = "",
+                knowledge_refs: list[dict] | None = None) -> ReviewResult:
     """执行一次审查，返回结论。本函数不抛异常——所有失败都体现在结果里。
 
     work_root：审查工具的根目录（git 项目 = worktree，非 git 项目 = 项目根），
@@ -464,6 +466,22 @@ def review_task(project: ProjectConfig, task: Task, work_root: Path,
         log.warning("任务 %s 审查跳过：工作区不存在（%s）", task.id, work_root)
         return result
     ctx = None
+    activity = None
+    try:
+        from .activity import get_activity_registry
+        activity = get_activity_registry().begin_agent(
+            project=project.name,
+            task_id=task.id,
+            task_title=str(getattr(task, "title", "") or task.id),
+            run_id=str(getattr(run_recorder, "run_id", "") or "") if run_recorder else "",
+            agent_kind="review",
+            role="review",
+            agent_name="审查 Agent",
+            model=str(getattr(review_llm, "model", "") or ""),
+            parent_agent_id=parent_activity_id or None,
+        )
+    except Exception:  # noqa: BLE001 — 实时轨迹旁路
+        activity = None
     controls = get_task_controls()
     # 执行器调用审查时外层已有本任务的停止信号：复用它而不要覆盖/提前注销，
     # 否则审查结束后的合并/落地窗口会脱离看门狗与「强制停止」控制。
@@ -475,7 +493,8 @@ def review_task(project: ProjectConfig, task: Task, work_root: Path,
         system_prompt = build_review_system_prompt(
             project, work_root, guide_content,
             allow_test_commands=allow_test_commands,
-            skill_bodies=skill_bodies or {})
+            skill_bodies=skill_bodies or {},
+            knowledge_refs=knowledge_refs or [])
         if run_recorder is not None:
             try:
                 run_recorder.event("prompt_cache", **prompt_cache_info(system_prompt))
@@ -483,16 +502,24 @@ def review_task(project: ProjectConfig, task: Task, work_root: Path,
                 pass
         if not disputes:
             disputes = disputes_from_task_body(getattr(task, "description", ""))
+        original_requirement = ""
+        if getattr(task, "parent_id", ""):
+            try:
+                from .task_model import task_original_requirement
+                original_requirement = task_original_requirement(task)
+            except Exception:  # noqa: BLE001 — prompt injection 旁路，失败不影响审查
+                original_requirement = ""
         task_prompt = build_review_prompt(
             task, agent_summary, agent_notes, diff_text,
             allow_test_commands=allow_test_commands,
             ci_summary=ci_summary, quality_summary=quality_summary,
             security_summary=security_summary, prior_issues=prior_issues,
-            disputes=disputes)
+            disputes=disputes, original_requirement=original_requirement)
 
         # 审查工具集：只读探索 + finish；allow_test_commands 时追加 run_command
         # （跑测试实测验证；受项目命令白名单与审批门约束，与任务 agent 同闸门）
-        enabled = {"list_dir", "find_files", "read_file", "grep", "read_skill", "finish"}
+        enabled = {"list_dir", "find_files", "read_file", "grep", "read_skill",
+                   "read_knowledge", "finish"}
         if allow_test_commands:
             enabled.add("run_command")
         from .lsp import get_lsp_config
@@ -503,6 +530,7 @@ def review_task(project: ProjectConfig, task: Task, work_root: Path,
         ctx = ToolContext(root=work_root,
                           allowed_commands=allowed_commands,
                           skills=skill_bodies or {},
+                          knowledge_refs=knowledge_refs or [],
                           enabled_tools=frozenset(enabled),
                           approval_gate=approval_gate,
                           stop_event=stop_event,
@@ -510,11 +538,13 @@ def review_task(project: ProjectConfig, task: Task, work_root: Path,
                           code_graph_cfg=code_graph_cfg,
                           code_graph_cache_dir=code_graph_cache_dir,
                           current_task=task,
-                          run_recorder=run_recorder)
+                          run_recorder=run_recorder,
+                          activity=activity)
         client = LLMClient(review_llm)
         if run_recorder is not None:
             # 审查的模型调用同样计入本 run 的事件流
             client.event_sink = run_recorder.event
+        client.activity = activity
         client.budget = budget_tracker
         client.reset(system_prompt)
         try:
@@ -601,6 +631,14 @@ def review_task(project: ProjectConfig, task: Task, work_root: Path,
             try:
                 ctx.close()
             except Exception:  # noqa: BLE001 — 收尾旁路
+                pass
+        if activity is not None:
+            try:
+                status = ("done" if result.verdict in ("pass", "fail")
+                          else "error")
+                activity.end(status=status,
+                             summary=result.summary or result.error or result.verdict)
+            except Exception:  # noqa: BLE001 — 实时轨迹旁路
                 pass
         if owns_control:
             controls.end(project.name, task.id)

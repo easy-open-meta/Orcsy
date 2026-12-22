@@ -53,6 +53,16 @@ interface TaskSourceDraft {
   scope_error: string
 }
 
+interface KnowledgeRefDraft {
+  id: string
+  title: string
+  description: string
+  kind: 'file' | 'dir' | 'url'
+  path: string
+  url: string
+  enabled: boolean
+}
+
 interface TeamMemberDraft {
   id: string
   profile: string
@@ -90,6 +100,8 @@ const pDraft = reactive({
   repo_auto_pull: 0,
   // 第三方任务源（M5）：列表编辑，凭据留空保持已存引用
   task_sources: [] as TaskSourceDraft[],
+  // 外部知识引用（轻量引用注入）：索引进系统提示词，按需 read_knowledge 读取
+  knowledge_refs: [] as KnowledgeRefDraft[],
   // 项目级工具开关覆盖：use_tools 关=跟随全局；开=tools 里的逐项布尔全量覆盖
   use_tools: false, tools: {} as Record<string, boolean>,
   // 项目级访问权限覆盖：'' = 跟随全局 permissions.mode
@@ -150,6 +162,7 @@ const pGit = reactive({
 // 选项标签随语言切换更新：tNow 为一次性取值，须包 computed 才响应 lang 变化
 const roleSelectOptions = computed(() => [
   { label: t('项目经理 (PM)'), value: 'pm' },
+  { label: t('系统架构师'), value: 'architect' },
   { label: t('后端开发工程师'), value: 'backend' },
   { label: t('前端开发工程师'), value: 'frontend' },
   { label: t('测试工程师 (QA)'), value: 'qa' },
@@ -161,6 +174,11 @@ const roleSelectOptions = computed(() => [
 const runnerOptions = computed(() => [
   { label: t('内置 Agent（builtin）'), value: 'builtin' },
   { label: t('外部 Harness（external）'), value: 'external', disabled: !!externalHarnessBlockReason.value },
+])
+const knowledgeKindOptions = computed(() => [
+  { label: t('本地文件'), value: 'file' },
+  { label: t('本地目录'), value: 'dir' },
+  { label: t('公网 URL'), value: 'url' },
 ])
 const harnessOptions = computed(() =>
   Object.keys(store.state?.harnesses || {}).map(name => ({ label: name, value: name })))
@@ -206,9 +224,9 @@ function memberRunnerOptions(m: TeamMemberDraft) {
 
 function getMemberRoleIcon(role: string): string {
   const map: Record<string, string> = {
-    pm: 'manage_accounts', backend: 'terminal', frontend: 'palette',
-    qa: 'science', devops: 'dns', ui_critic: 'visibility',
-    security: 'gpp_maybe', custom: 'extension',
+    pm: 'manage_accounts', architect: 'architecture', backend: 'terminal',
+    frontend: 'palette', qa: 'science', devops: 'dns',
+    ui_critic: 'visibility', security: 'gpp_maybe', custom: 'extension',
   }
   return map[role] || 'smart_toy'
 }
@@ -287,6 +305,7 @@ function addTeamMember(): void {
 function defaultTeamMembers(): TeamMemberDraft[] {
   const roles: Array<{ id: string, profile: string, role: string }> = [
     { id: 'pm', profile: 'pm_default', role: 'pm' },
+    { id: 'architect', profile: 'architect_default', role: 'architect' },
     { id: 'backend', profile: 'backend_default', role: 'backend' },
     { id: 'frontend', profile: 'frontend_default', role: 'frontend' },
     { id: 'qa', profile: 'qa_default', role: 'qa' },
@@ -373,7 +392,7 @@ const defaultProjectToolCategories = computed(() => [
     key: 'task_collab',
     label: t('任务管理与协议'),
     icon: 'task_alt',
-    tools: ['create_tasks', 'finish'],
+    tools: ['create_tasks', 'post_task_comment', 'finish'],
   },
   {
     key: 'session_bus',
@@ -391,7 +410,7 @@ const defaultProjectToolCategories = computed(() => [
     key: 'external_net',
     label: t('网络与外部知识'),
     icon: 'language',
-    tools: ['read_skill', 'web_fetch', 'speedtest_mirrors'],
+    tools: ['read_skill', 'read_knowledge', 'web_fetch', 'speedtest_mirrors'],
   },
   {
     key: 'local_debug',
@@ -608,6 +627,7 @@ watch(() => ui.projectDlg, (dlg) => {
   pDraft.repo_auto_pull = pr?.auto_pull_interval ? Math.round(pr.auto_pull_interval / 60) : 0
   // 第三方任务源（公开形态 → 编辑草稿；凭据只回「已配置」标记，不回填明文/引用）
   pDraft.task_sources = (p?.task_sources ?? []).map(s => taskSourceToDraft(s))
+  pDraft.knowledge_refs = (p?.knowledge_refs ?? []).map(r => knowledgeRefToDraft(r as Record<string, any>))
   // 工具开关覆盖：项目已有覆盖用其值；否则以当前全局生效值打底（开覆盖即所见即所得）
   // finish 只是展示行（常开且禁用），不进覆盖 map
   const pt = p?.tools ?? null
@@ -1063,6 +1083,70 @@ function taskSourceToDraft(s: Record<string, any>): TaskSourceDraft {
   }
 }
 
+function knowledgeRefToDraft(r: Record<string, any>): KnowledgeRefDraft {
+  const kind = r.kind === 'url' || r.kind === 'dir' ? r.kind : 'file'
+  return {
+    id: String(r.id ?? ''),
+    title: String(r.title ?? ''),
+    description: String(r.description ?? ''),
+    kind: kind as KnowledgeRefDraft['kind'],
+    path: String(r.path ?? ''),
+    url: String(r.url ?? ''),
+    enabled: r.enabled !== false,
+  }
+}
+
+function addKnowledgeRef(): void {
+  const used = new Set(pDraft.knowledge_refs.map(r => r.id))
+  let i = 1
+  while (used.has(`ref-${i}`)) i++
+  pDraft.knowledge_refs.push({
+    id: `ref-${i}`, title: '', description: '', kind: 'file',
+    path: '', url: '', enabled: true,
+  })
+}
+
+function knowledgeRefPayload(r: KnowledgeRefDraft): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    id: r.id.trim(),
+    title: r.title.trim(),
+    description: r.description.trim(),
+    kind: r.kind,
+    enabled: r.enabled,
+  }
+  if (r.kind === 'url') out.url = r.url.trim()
+  else out.path = r.path.trim().replace(/\\/g, '/')
+  return out
+}
+
+function validateKnowledgeRefs(): string {
+  const seen = new Set<string>()
+  for (const r of pDraft.knowledge_refs) {
+    const id = r.id.trim()
+    if (!id) return t('知识引用的 ID 不能为空')
+    if (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(id)) {
+      return tFmt('知识引用 ID 只能包含小写字母、数字、下划线和短横线（且以小写字母或数字开头）：{p0}', { p0: id })
+    }
+    if (seen.has(id)) return tFmt('知识引用 ID 重复：{p0}', { p0: id })
+    seen.add(id)
+    if (!r.title.trim()) return tFmt('知识引用 {p0}：请填写标题', { p0: id })
+    if (r.title.trim().length > 120) return tFmt('知识引用 {p0}：标题不能超过 120 字符', { p0: id })
+    if (r.description.trim().length > 300) return tFmt('知识引用 {p0}：描述不能超过 300 字符', { p0: id })
+    if (r.kind === 'url') {
+      const url = r.url.trim()
+      if (!/^https?:\/\//i.test(url)) return tFmt('知识引用 {p0}：URL 必须是 http(s) 地址', { p0: id })
+      if (/\/\/[^/@]*@/.test(url)) return tFmt('知识引用 {p0}：URL 不能包含用户名或密码', { p0: id })
+    } else {
+      const p = r.path.trim().replace(/\\/g, '/')
+      if (!p) return tFmt('知识引用 {p0}：请填写项目内相对路径', { p0: id })
+      if (p.startsWith('/') || /^[A-Za-z]:/.test(p) || p.split('/').includes('..')) {
+        return tFmt('知识引用 {p0}：路径必须是项目内相对路径（不能是绝对路径或包含 ..）', { p0: id })
+      }
+    }
+  }
+  return ''
+}
+
 function addTaskSource(): void {
   const type = store.state?.task_source_types?.[0]?.type ?? 'azure_devops'
   const prefix = type === 'zentao' ? 'zt' : 'ado'
@@ -1316,6 +1400,8 @@ async function saveProject(): Promise<void> {
   }
   const tsErr = pDraft.task_sources.length ? validateTaskSources() : ''
   if (tsErr) { pDraft.err = tsErr; return }
+  const krErr = pDraft.knowledge_refs.length ? validateKnowledgeRefs() : ''
+  if (krErr) { pDraft.err = krErr; return }
   const badMemberRunner = pDraft.team.enabled
     ? pDraft.team.members.find(m => m.runner === 'external' && !m.harness.trim())
     : undefined
@@ -1407,6 +1493,10 @@ async function saveProject(): Promise<void> {
         enabled: pDraft.replan_mode === 'on',
         ...(pDraft.replan_max_replans ? { max_replans: pDraft.replan_max_replans } : {}),
       },
+      // 外部知识引用：编辑已有项目时总是上报（[] = 清空）；新建无条目时不带该键
+      ...(pDraft.knowledge_refs.length || ui.projectDlg.original
+        ? { knowledge_refs: pDraft.knowledge_refs.map(r => knowledgeRefPayload(r)) }
+        : {}),
       runner: pDraft.runner,
       harness: pDraft.runner === 'external' ? pDraft.harness : '',
       git_author_name: pDraft.git_author_name?.trim() || null,
@@ -1999,6 +2089,7 @@ const projectAssigneeOptions = computed(() => {
   } else {
     opts.push(
       { label: t('项目经理 (pm)'), value: 'pm' },
+      { label: t('系统架构师 (architect)'), value: 'architect' },
       { label: t('后端开发 (backend)'), value: 'backend' },
       { label: t('前端开发 (frontend)'), value: 'frontend' },
       { label: t('测试工程师 (qa)'), value: 'qa' },
@@ -3224,6 +3315,46 @@ async function newFolder(): Promise<void> {
           <i class="ms sm">add</i> {{ t('添加任务来源') }}
         </NButton>
       </template>
+    </ProjectFormSection>
+    <ProjectFormSection :title="t('外部知识引用')" icon="menu_book"
+                        :summary="pDraft.knowledge_refs.length ? tFmt('{p0} 条引用', { p0: pDraft.knowledge_refs.length }) : t('未配置')">
+      <div class="hint">
+        {{ t('轻量引用注入：系统提示词只注入条目索引（ID/标题/描述/位置），Agent 需要时调用 read_knowledge 按需读取全文。支持项目内相对路径（文件/目录）与公网 http(s) URL（按需经出网白名单与 SSRF 校验抓取）。') }}
+      </div>
+      <div v-for="(r, i) in pDraft.knowledge_refs" :key="i" class="tsrc-card">
+        <div class="tsrc-head">
+          <span class="tsrc-title">#{{ i + 1 }} {{ r.title || r.id || t('新引用') }}</span>
+          <label class="checkline" style="margin:0">
+            <NSwitch v-model:value="r.enabled" size="small" />
+            <span>{{ t('启用') }}</span>
+          </label>
+          <NButton size="tiny" quaternary type="error" @click="pDraft.knowledge_refs.splice(i, 1)">
+            <i class="ms sm">delete</i>
+          </NButton>
+        </div>
+        <div class="duo">
+          <div class="f1"><label>{{ t('ID（工具按此读取）') }}</label>
+            <NInput v-model:value="r.id" size="small" /></div>
+          <div class="f1"><label>{{ t('标题') }}</label>
+            <NInput v-model:value="r.title" size="small" :placeholder="t('如：接口规范')" /></div>
+          <div class="f1"><label>{{ t('类型') }}</label>
+            <NSelect v-model:value="r.kind" size="small" :options="knowledgeKindOptions" /></div>
+        </div>
+        <div class="duo" style="margin-top:6px">
+          <div v-if="r.kind === 'url'" class="f2"><label>{{ t('URL（仅公网 http/https）') }}</label>
+            <NInput v-model:value="r.url" size="small" placeholder="https://example.com/docs" /></div>
+          <div v-else class="f2"><label>{{ r.kind === 'dir' ? t('目录路径（相对项目根）') : t('文件路径（相对项目根）') }}</label>
+            <NInput v-model:value="r.path" size="small" placeholder="docs/api.md" /></div>
+        </div>
+        <div class="duo" style="margin-top:6px">
+          <div class="f2"><label>{{ t('描述（注入索引的简短说明）') }}</label>
+            <NInput v-model:value="r.description" size="small" :placeholder="t('如：REST 接口、认证与错误码说明')" /></div>
+        </div>
+      </div>
+      <div v-if="!pDraft.knowledge_refs.length" class="hint" style="margin-top:6px">{{ t('尚未配置外部知识引用') }}</div>
+      <NButton size="small" secondary style="margin-top:8px" @click="addKnowledgeRef">
+        <i class="ms sm">add</i> {{ t('添加知识引用') }}
+      </NButton>
     </ProjectFormSection>
     </div>
     <template #footer>

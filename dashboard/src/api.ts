@@ -4,7 +4,7 @@ import { tNow, tFmt } from './lang'
 export type ThemeName = 'dark' | 'light'
 export type TaskStatus = 'open' | 'in_progress' | 'done' | 'blocked' | 'cancelled' | 'awaiting_approval'
 
-export type AgentRoleType = 'pm' | 'backend' | 'frontend' | 'qa' | 'custom'
+export type AgentRoleType = 'pm' | 'architect' | 'backend' | 'frontend' | 'qa' | 'devops' | 'ui_critic' | 'security' | 'custom'
 
 export interface BuiltInRoleInfoT {
   role: AgentRoleType
@@ -245,6 +245,16 @@ export interface TaskSourceSyncResultT {
   last_run_at?: string
 }
 
+export interface KnowledgeRefT {
+  id: string
+  title: string
+  description: string
+  kind: 'file' | 'dir' | 'url'
+  path?: string
+  url?: string
+  enabled: boolean
+}
+
 export interface ProjectT {
   name: string
   path: string
@@ -340,6 +350,8 @@ export interface ProjectT {
     max_replans?: number
     time_multiplier?: number
   } | null
+  /** 外部知识引用（轻量引用注入）：索引进系统提示词，按需 read_knowledge 读取 */
+  knowledge_refs?: KnowledgeRefT[]
   /** 编码执行器：builtin（内部 LLM 工具循环）| external（本机 Harness） */
   runner?: 'builtin' | 'external'
   /** external 时引用的顶层 harnesses 注册表名称 */
@@ -1166,7 +1178,7 @@ export interface AppStateT {
   mirror_speeds: { tested_at: string; results: Record<string, number | null> }
   /** 模型用量台账聚合（「用量」页签） */
   usage: UsageT
-  app_autostart: { enabled: boolean }
+  app_autostart: { enabled: boolean; supported?: boolean }
   skills_dir: string
   skills: SkillT[]
   projects: ProjectT[]
@@ -1422,6 +1434,82 @@ export interface AuditEntryT {
   detail: string
 }
 
+/** 每轮模型调用的吞吐/缓存指标（OBS-04） */
+export interface ActivityMetricsT {
+  prompt_tokens: number
+  completion_tokens: number
+  cached_tokens: number
+  cache_write_tokens: number
+  duration_ms: number
+  /** 输入 token / 秒（总请求平均） */
+  input_tps: number
+  /** 输出 token / 秒（总请求平均） */
+  output_tps: number
+  /** cached_tokens / prompt_tokens（0~1） */
+  cache_hit_rate: number
+}
+
+/** 实时 Agent 行动轨迹（OBS-04）：单个动作步骤 */
+export interface ActivityStepT {
+  id: string
+  seq: number
+  action: string
+  tool: string
+  target: string
+  status: string
+  at: string
+  started_at: string
+  finished_at: string
+  duration_ms: number | null
+  summary: string
+  turn?: number
+  elapsed_ms?: number
+  metrics?: ActivityMetricsT
+}
+
+/** 实时 Agent 行动轨迹：一个执行/审查/子代理 */
+export interface ActivityAgentT {
+  agent_id: string
+  project: string
+  task_id: string
+  task_title: string
+  run_id: string
+  agent_kind: string
+  role: string
+  agent_name: string
+  model: string
+  parent_agent_id: string | null
+  display_name: string
+  focus: string
+  status: string
+  phase: string
+  turn: number
+  started_at: string
+  updated_at: string
+  current: ActivityStepT | null
+  last_result: { ok: boolean; summary: string; duration_ms: number | null; status: string } | null
+  last_model_metrics?: ActivityMetricsT | null
+  steps: ActivityStepT[]
+  is_recent?: boolean
+  ended_ago_ms?: number
+}
+
+/** 实时 Agent 行动轨迹快照（GET /api/activity） */
+export interface ActivitySnapshotT {
+  ok: boolean
+  revision: number
+  server_time: string
+  summary: {
+    active_agents: number
+    active_tasks: number
+    active_projects: number
+    waiting_approval: number
+    recent_agents?: number
+    truncated?: boolean
+  }
+  agents: ActivityAgentT[]
+}
+
 /** 统一出口白名单（V1-R6）：当前策略 + 进程内放行/拒绝计数 */
 export interface EgressStatusT {
   mode: string
@@ -1440,6 +1528,15 @@ export const api = {
     get(summary ? '/api/state?summary=true' : '/api/state'),
   /** 轻量日志尾部（移动端日志区展开期间的实时刷新用，只回 60KB 日志） */
   logs: (): Promise<{ ok: boolean; log_tail: string }> => get('/api/logs'),
+  /** 实时 Agent 行动轨迹（OBS-04）：独立轻量轮询端点 */
+  activity: (p: { project?: string; include_recent?: boolean; max_steps?: number } = {}): Promise<ActivitySnapshotT> => {
+    const qs = new URLSearchParams()
+    if (p.project) qs.set('project', p.project)
+    if (p.include_recent) qs.set('include_recent', '1')
+    if (p.max_steps) qs.set('max_steps', String(p.max_steps))
+    const suffix = qs.toString()
+    return get(`/api/activity${suffix ? `?${suffix}` : ''}`) as Promise<ActivitySnapshotT>
+  },
   /** 本机外部 CLI 预设（只读探测；用于可视化注册表一键填入） */
   harnessPresets: () => get('/api/harness/presets') as Promise<{
     ok: boolean; presets: HarnessPresetT[]; message?: string
@@ -1789,7 +1886,9 @@ export const api = {
   mirrorApply: () => post('/api/mirror/apply', {}) as Promise<{
     ok: boolean; message: string; applied: Record<string, string>
   }>,
-  autostart: (enabled: boolean) => post('/api/app-autostart', { enabled }),
+  autostart: (enabled: boolean) => post('/api/app-autostart', { enabled }) as Promise<{
+    ok: boolean; enabled: boolean; supported?: boolean; message?: string
+  }>,
   /** 手动重启程序：看护脚本等旧进程退出后拉起新进程（仅 Windows 安装版） */
   restartApp: () => post('/api/app-restart', {}) as Promise<{
     ok: boolean; phase: string; message: string

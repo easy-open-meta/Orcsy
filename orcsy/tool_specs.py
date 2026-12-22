@@ -154,8 +154,8 @@ TOOL_CATEGORIES: list[dict] = [
         "key": "task_collab",
         "label": "任务管理与协议",
         "icon": "task_alt",
-        "description": "拆解多阶段子任务、角色直派、Bug 报告并在任务完成或受阻时给出结构化答复",
-        "tools": ["create_tasks", "report_bug", "reassign_task", "read_task_state", "finish"],
+        "description": "拆解多阶段子任务、角色直派、Bug 报告、Agent 任务评论并在任务完成或受阻时给出结构化答复",
+        "tools": ["create_tasks", "report_bug", "reassign_task", "read_task_state", "post_task_comment", "finish"],
     },
     {
         "key": "session_bus",
@@ -182,8 +182,8 @@ TOOL_CATEGORIES: list[dict] = [
         "key": "external_net",
         "label": "网络与外部知识",
         "icon": "language",
-        "description": "查阅专业技能库文档、抓取公网页面正文与镜像源延迟测速",
-        "tools": ["read_skill", "web_fetch", "speedtest_mirrors"],
+        "description": "查阅专业技能库文档、抓取公网页面正文、读取项目外部知识引用与镜像源延迟测速",
+        "tools": ["read_skill", "read_knowledge", "web_fetch", "speedtest_mirrors"],
     },
     {
         "key": "local_debug",

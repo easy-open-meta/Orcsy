@@ -378,6 +378,10 @@ def _collect_urls(config: object) -> list[str]:
         for src in (getattr(project, "task_sources", None) or []):
             if isinstance(src, dict):
                 add(src.get("base_url"))
+        # 外部知识引用：URL 类型按需读取，配置即允许其主机
+        for ref in (getattr(project, "knowledge_refs", None) or []):
+            if isinstance(ref, dict) and ref.get("kind") == "url":
+                add(ref.get("url"))
     add(getattr(getattr(config, "update", None), "repo", ""))
     # 汇率自动获取：来源主机自动放行（仅 auto 模式；手动模式不发请求）。
     # 延迟导入：exchange_rate 依赖本模块做请求校验

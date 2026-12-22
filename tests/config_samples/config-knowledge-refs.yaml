@@ -1,0 +1,34 @@
+config_version: 3
+llm:
+  provider: openai
+  api_key: sk-test
+  base_url: https://api.example.com/v1
+  model: test-model
+projects:
+  - name: demo
+    path: /tmp/orcsy-demo
+    knowledge_refs:
+      - id: api-guide
+        title: API Guide
+        description: REST endpoints, auth and error codes
+        kind: file
+        path: docs/api.md
+        enabled: true
+      - id: design-docs
+        title: Design Docs
+        description: Architecture and design notes
+        kind: dir
+        path: docs/design
+        enabled: true
+      - id: upstream
+        title: Upstream Reference
+        description: Public vendor documentation
+        kind: url
+        url: https://docs.example.com/reference
+        enabled: true
+      - id: archived-notes
+        title: Archived Notes
+        description: Disabled reference kept for later
+        kind: file
+        path: docs/archive/old-notes.md
+        enabled: false

@@ -1,7 +1,7 @@
 # Orcsy 未来开发路线图（Development Roadmap）
 
 > 状态：**规划与演进蓝图**
-> 初始制定版本：**v0.21.0**　|　当前版本：**v0.43.0**
+> 初始制定版本：**v0.21.0**　|　当前版本：**v0.44.0**
 > 核心演进主线：**从「单兵执行」到「多角色项目小队协同」，再到「具备自愈、长期团队记忆与智能演进的工业级无人研发组织」**。
 >
 > **当前优先级（2026-11-28 重估）**：V1 R1~R6、Phase 1/2 的角色扩展、冲突自愈与 DAG，
@@ -46,7 +46,7 @@
 > 后于 2026-12-14 收尾并随 0.41.0 发布，LSP 运行时下载（P2）仍待实现。
 > **2026-12-09 新增需求（2026-12-10 定 P2）**：新增
 > [`design-task-sources.md`](design-task-sources.md)：批量添加（M1 已于 2026-12-12 实现）+
-> 禅道（REST API v1）/ Azure DevOps 任务源，**排 P2**，目标 0.43.0+；M1 批量添加
+> 禅道（REST API v1）/ Azure DevOps 任务源，**排 P2**，目标 0.44.0+；M1 批量添加
 > 已交付，M2~M6 合计 14~18 人日，不阻塞 1.0，详见 §8.7。0.38.0 已交付的
 > 外部告警、分层循环护栏、任务看门狗与配置热重载补登记到 §8.2。
 > **1.0 门槛剩余 S4 生产金丝雀与 S5 发布工程**，
@@ -59,7 +59,8 @@
 > 在发布分级、回退与信任边界明确后实施。两者均不默认阻塞 1.0。
 > 详见 [`design-release-quality-gaps.md`](design-release-quality-gaps.md)、
 > [`design-generic-harness.md`](design-generic-harness.md)、
-> [`design-dashboard-ota.md`](design-dashboard-ota.md)；Phase 3 长期知识/测试资产仍后置。
+> [`design-dashboard-ota.md`](design-dashboard-ota.md)；Phase 3 长期知识/测试资产当时仍后置（2026-12-21 已提至 P1，见下）。
+> **2026-12-21 优先级调整**：将「QA 测试资产、外部知识引用、历史任务召回与运行异常转任务」由 P2 提至 P1（详见 §8 表行）；Phase 3 对应条目同步改为 P1，1.0 出口标准不变。其中**外部知识引用（轻量引用注入）已实现（2026-12-21）**，见 [`design-knowledge-references.md`](design-knowledge-references.md)；其余子项待做。
 > V1 依据与核查见 [`docs/plan-v1-trusted-pipeline.md`](plan-v1-trusted-pipeline.md)，
 > Phase 1 设计见 [`docs/design-team-memory-phase1.md`](design-team-memory-phase1.md)。
 
@@ -135,6 +136,8 @@
    - 利用本地 Chromium 浏览器截图工具，对照设计规范或视觉指引对前端页面排版、间距与响应式缩放做纯视觉审美与体验把关。
 3. **安全合规审计工程师（`security`）**：
    - 在代码合并前执行静态代码扫描与依赖组件 CVE 检索，识别 SQL 注入、越权与硬编码密钥风险。
+4. **系统架构师（`architect`）**（已实现）：
+   - 从零项目的冷启动：技术选型、系统架构设计、可运行示例骨架与 `ARCHITECTURE.md` / `AGENT.md` 规范输出；空项目时由 PM 先指派架构子任务，后端/前端/QA 任务依赖它后再开发。
 
 ### 3.2 可视化 DAG 依赖编排与流水线看板
 
@@ -223,10 +226,10 @@
                                    │
                                    ▼
 ┌────────────────────────────────────────────────────────────────────────┐
-│  Phase 3：长期知识库 RAG 与全自动化资产沉淀（远期，1.0.0 后）             │
-│  - 历史已完成任务向量检索与相似经验推荐【P2，依赖 S1 冻结任务文件格式】    │
-│  - QA 联调自动化测试用例沉淀与全局回归套件【P2】                          │
-│  - 外部监控告警自动捕获转待办 Bug【P2】                                  │
+│  Phase 3：长期知识库 RAG 与全自动化资产沉淀（2026-12-21 提至 P1）      │
+│  - 历史已完成任务向量检索与相似经验推荐【P1，依赖 S1 冻结任务格式】    │
+│  - QA 联调自动化测试用例沉淀与全局回归套件【P1】                       │
+│  - 外部监控告警自动捕获转待办 Bug【P1】                                │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -288,7 +291,7 @@ V1 可信流水线 R1~R6 已随 **0.24.0** 发布；**0.25.0** 为 Phase 1 团�
 ### 6.6 与 Phase 1~3 的关系
 
 Phase 1/2 已交付主要功能；剩余工作以 §7 稳定化和 §8 四阶段质量/发布增强为主，
-Phase 3 完整知识召回与测试资产沉淀排在 1.0.0 后。详细设计、数据模型、验收用例
+Phase 3 的知识召回、测试资产与运行异常转任务已提至 P1（2026-12-21），按子项分阶段交付。详细设计、数据模型、验收用例
 与风险止损见 [`plan-v1-trusted-pipeline.md`](plan-v1-trusted-pipeline.md)。
 
 ---
@@ -438,9 +441,10 @@ ECO-01/02 为 P1；CTX-03、VAL-02、ORC-02、OBS-02 为 P2。逐项分析见 §
 | P2 · 智能并行、写入单线程 ✅ 已实现 | 智能并行、写入单线程（ORC-02） | **已实现（2026-12-17）**：新增 `orcsy/candidates.py`——WIP 提交登记为候选补丁（`<tasks_dir>/.candidates/<id>.json`：branch/base/head/files/role/parallel_group/run_id），`MergeCoordinator` 与 worktree setup 共用 ProjectAgent 的同一把合并锁串行执行共享分支写入；合入前校验候选 task_id/branch/head 来源，不一致拒绝并阻断；合并/冲突/阻断/异常决策写入候选及 `.candidates/decisions.jsonl`（递增 coordinator_step、target_head、原因）；发 RunLog `candidate_created` / `merge_decision` 事件；并行波次写入 `parallel_group`；`tests/test_orc02_coordinator.py` 覆盖并发单写、来源拒绝、冲突/异常账本与提交登记。 |
 
 | P2 · 模型路由能力检查 ✅ 已实现 | 模型路由能力检查（OBS-02） | **已实现（2026-12-17）**：新增 `orcsy/model_capabilities.py` 维护上下文窗口/最大输出/工具调用协议/输出稳定性标签；执行前按任务正文+指引估算上下文需求并检查工具与最小输出；不足则拒绝（`blocked + block_reason=capability_mismatch`），未知模型输出稳定性或 text 工具协议显式降级记录但不静默换模型；路由决策写入 `<tasks_dir>/.routes/decisions.jsonl` 与 RunLog `model_route`；跨模型重跑写 `model_switch` 事件（from/to model、原因、run_id 可区分）；`tests/test_obs02_model_routing.py` 覆盖标签、allow/degrade/reject、拒绝阻断与切换留痕。 |
+| P2 · 可观测性 ✅ 已实现 | Agent 行动轨迹外化（OBS-04，暂定） | **已实现（2026-12-18）**：新增 `orcsy/activity.py` 进程内 `ActivityRegistry` / `ActivityHandle`（最多 200 Agent、每 Agent 最近 20 步、完成后保留 5 秒 recent；目标/摘要脱敏截断，不展示思考正文与完整工具输出）；LLM 循环模型等待与工具开始/完成、执行器阶段（CI/质量门/安全审查/审查/提交/合入/落地/风险审批/审批等待）、审查 Agent 独立行、子代理独立活动与父子关联 + RunLog `subagent_started`/`subagent_finished`；新增 `GET /api/activity`（鉴权同 `/api/state`，纯内存无磁盘 I/O，支持 `project`/`include_recent`/`max_steps`）；Dashboard 顶部「Agent 行动轨迹」面板独立 2s 轮询（页面隐藏暂停/失败退避/本地计时/展开最近步骤/三语/移动端）；`tests/test_activity.py` 与 `tests/e2e_web.py` 覆盖。见 [`design-agent-activity.md`](design-agent-activity.md) §15 |
 
 | P2 | 云下发 UI（HTML OTA，阶段④的可选通道） | 先定资产/确认应用/恢复内置界面的产品决策；只从用户配置的更新源、默认关闭，先实现运行时覆盖并核验兼容矩阵、SW、回滚和发布源信任边界；不承诺后端热修，不能绕过 latest/stable 发布政策 |
-| P2 | QA 测试资产、外部知识引用、历史召回与运行异常转任务 | 分别依赖可运行测试门禁、出网控制/格式冻结、部署监控；完整 RAG 与资产沉淀排在 1.0 后，轻量引用注入可独立评估 |
+| P1（2026-12-21 由 P2 提至）· 外部知识引用 ✅ 已实现 | QA 测试资产、外部知识引用、历史召回与运行异常转任务 | **外部知识引用（轻量引用注入）已实现（2026-12-21）**：新增项目级 `knowledge_refs`（本地文件/目录 + 公网 http(s) URL，最多 50 条，含路径/URL/ID 校验与 YAML 字节往返）、`orcsy/knowledge.py` 与只读工具 `read_knowledge(id)`（本地路径沙箱、目录有界列表、URL 复用 egress/SSRF 逐跳校验与 HTML 转文本，20k 截断）；任务与审查系统提示词仅注入轻量索引（`# External Knowledge References`，描述 200/整节 8000 截断，动态尾部不破坏缓存前缀，`PROMPT_CACHE_VERSION=2026-12-21.v6`）；工具纳入 `EXTERNAL_CONTENT_TOOLS`（不可信声明、注入扫描、taint）与只读策略；`GET /api/state` 暴露 `knowledge_refs`，`POST /api/project` 缺键保持/显式清空，URL 主机自动派生 egress 白名单；看板项目设置「外部知识引用」区块与三语 i18n；配置样本、`tests/test_knowledge_refs.py`、`docs/design-knowledge-references.md` 与双语用户指南 §10.37/官网指南同步。**其余子项未实现**：QA 测试资产沉淀、历史任务召回、运行异常转任务分别依赖可运行测试门禁、出网控制/格式冻结、部署监控；完整 RAG 与资产沉淀按子项分阶段推进；不自动进入 1.0 门槛。见 [`design-knowledge-references.md`](design-knowledge-references.md) |
 | P2 | 文本协议 think 区兜底解析、功能开关/一键版本回滚 | 先防排练性调用误执行；开关须兼容配置迁移，版本回滚须先验证包与配置可降级边界 |
 | P2 · 开发者体验 🚧 未实现 | LSP 运行时按需下载管理器 | Windows 原生模式优先检测系统 Node/Go/Rust/JDK/.NET；缺失时用户显式选择下载固定版本便携运行时，SHA256/签名校验、License 展示、离线导入/卸载/回滚；Docker 模式不下载 Windows 运行时 |
 | P2 · 任务源 ✅ M1–M6 已实现 | 批量添加 + 禅道 / Azure DevOps 任务源接入 | **M1 已实现（2026-12-12）**：`POST /api/task/batch-create` + `POST /api/task/import-markdown` + 项目卡片「批量添加」对话框；逐行标题 + 优先级下拉、「+ 添加一行」、MD 文档导入（frontmatter title/首个 H1 识别标题、其余写入正文）、单行 ≤200 字、单次 ≤200 行、标题归一化去重（现有/批内/可选归档）、`dry_run` 预览、部分成功不回滚；兼容纯文本列表/行首 `[P1]` 导入；审计只记行数/文档数与开关。**M2 内核已实现（2026-12-15）**：`orcsy/task_sources/`（Provider 协议 + 注册表 + 配置清洗 + 导入器 + 统一同步入口）、项目级 `task_sources` 配置节与字节级往返、凭据只存 SecretStore 引用（看板保存时入库，`/api/state` 零明文）、现有 repo 明文 token 启动自动迁入 SecretStore、出网白名单按来源 base_url 派生、任务源定时同步并入现有拉取循环（失败退避上限 1 小时）、`POST /api/project/task-sources/{test,scopes,sync}`；自检 `tests/test_task_sources.py` 9 组。**M4 Azure DevOps 适配器已实现（2026-12-15）**：`azure_devops.py`（PAT Basic 认证、项目列表 continuationToken 分页、WIQL 状态/类型白名单 + 引号加倍转义、workitemsbatch ≤200 分批、Priority 1~4→P1~P4 且标签 P0~P4 优先、关闭项过滤、api-version 7.1→6.0 自动回退、三种 base_url 形态）+ `html_md.py` 内置 HTML→Markdown（剥离 script/style、链接协议过滤、嵌套列表/表格/代码块）；`options.api_version`/`mapping.priority` 入内核清洗；契约测试 `tests/test_azure_devops.py` 8 组（离线 mock）+ 2026-12-16 真实实例验收通过（Azure DevOps 组织 eom-official / 项目 orcsy-test：测试连接/列项目/预览/导入/去重，标签优先级与验收标准映射正确）。**M5 前端来源管理已实现（2026-12-16）**：项目设置「任务来源（第三方面板）」区块（来源列表/类型/凭据留空保持/测试连接/列出项目选 scope/状态·类型·Area·Iteration·负责人过滤/拉取间隔与上限/API 版本/启用/需人工审批）、项目卡片「同步任务」下拉（拉取 Issues / 各来源 / 全部来源；看板与项目两视图同款）、同步预览弹窗（复选框/全选/导入选中/结果摘要与行级错误）、已存来源测试/选面板按 source.id 回查已存凭据不重输；三语 i18n 47 键 + 桌面/390px 移动端浏览器实测通过。**M6 已实现（2026-12-16）**：`docs/api.md` 补 task-sources 三端点与 `task_sources` 变更语义；双语用户指南新增 §10.36 第三方任务源（官网 guide/guide-en 同步拼接 + TOC 刷新）；`tests/config_samples/config-task-sources.yaml` 配置样本；安全复核（导入正文剥离保留 `<!-- orcsy:... -->` 系统节标记、`credential_ref` 仅系统生成拒手填、脱敏/注入/SSRF 复核记录入设计稿 §8）。**M3 禅道适配器已补做（2026-12-16）**：`orcsy/task_sources/zentao.py`（注册名 `zentao`、短键 `zt`）支持 REST API v1（18.x+），API Token 或 `账号:密码` 登录换 Token（内存缓存、401 自动重登，请求带 `Accept-Language` 兼容默认语言为空的实例）；`list_scopes` 按对象返回执行（task，parent=项目名）或产品（story/bug）；拉取任务/需求/Bug（需求逐条取详情映射 spec+verify→「验收标准」节，Bug steps HTML→MD），默认 task 只拉 wait/doing、story/bug 排除 closed，支持状态白名单与负责人（`@Me`）；单执行项目任务列表按 `execution` 校验回落 `/tasks?search=1`；离线契约测试 `tests/test_zentao.py` 7 组 + 临时 Docker 禅道 23.0 开源版真实实例验收通过（task 单执行/多执行、story、bug 全链路 + `tools/zentao_acceptance.py`）；M5 前端补禅道对象（task/story/bug）与执行/产品 scope 字段及三语 i18n。**M1–M6 已全部完成**。单向导入，不写回外部面板、不做附件/评论同步；外部内容按不可信输入处理，可选强制人工审批。见 [`design-task-sources.md`](design-task-sources.md) §11 |
@@ -496,7 +500,7 @@ SEC-03 最小权限基线（网络、可写路径、敏感环境变量）；SEC-
 回滚边界；VAL-01 首版语言与规则集；CTX-01 首版支持语言与索引更新方式；
 ORC-01 重规划次数/成本上限；OBS-01「单位合格补丁成本」与人工返工率的统计口径；
 ECO-01 首批盲测任务与验收测试维护人；ECO-02 脱敏规则与工件格式版本。
-Phase 3 完整 RAG 与资产沉淀排在 1.0 后；1.0 按 §7 出口标准判定，不按日历。
+Phase 3 的知识召回、测试资产与运行异常转任务已提至 P1（2026-12-21）；1.0 仍按 §7 出口标准判定，不按日历。
 
 ### 8.2 已交付参考
 
@@ -714,7 +718,7 @@ Windows 无 Docker 是否正式支持；LSP 下载源与签名策略；是否引
 ### 8.7 新增需求（2026-12-09，P2）：批量添加与第三方 DevOps 任务源
 
 > 设计稿：[`design-task-sources.md`](design-task-sources.md)（状态：**待评审**，
-> 尚未开始编码，目标 0.43.0+）。本节只登记范围、优先级与边界；未决项取值以设计
+> 尚未开始编码，目标 0.44.0+）。本节只登记范围、优先级与边界；未决项取值以设计
 > 文档 §11 的确认结果为准。
 
 **背景与目标**：现有任务来源只有手写任务文件与单个仓库 Issues 导入。新增两类：

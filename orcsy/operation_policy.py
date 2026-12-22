@@ -25,15 +25,15 @@ RISK_MERGE = "merge"
 RISK_DEPLOY = "deploy"
 
 READ_TOOLS = frozenset({
-    "read_file", "list_dir", "find_files", "grep", "read_skill", "finish",
+    "read_file", "list_dir", "find_files", "grep", "read_skill", "read_knowledge", "finish",
     "session_read", "delegate_explore", "list_tasks", "get_task",
 })
 LOCAL_WRITE_TOOLS = frozenset({
     "write_file", "edit_file", "multi_edit", "delete_file", "move_file",
-    "create_tasks", "reassign_task", "report_bug", "update_architecture",
-    "update_project_notes", "session_share", "dev_server_start",
-    "dev_server_stop", "browser_click", "browser_type", "browser_eval",
-    "http_request",
+    "create_tasks", "reassign_task", "report_bug", "post_task_comment",
+    "update_architecture", "update_project_notes", "session_share",
+    "dev_server_start", "dev_server_stop", "browser_click", "browser_type",
+    "browser_eval", "http_request",
 })
 
 # 无论配置如何都不允许的命令前缀（防灾难性操作）；按 git 规范化命令匹配

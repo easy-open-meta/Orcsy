@@ -30,9 +30,14 @@ def _current_command() -> str:
     return f'"{sys.executable}" "{Path(m.__file__)}" --tray'
 
 
+def is_supported() -> bool:
+    """当前平台是否支持开机自启（仅 Windows 注册表 Run 键）。"""
+    return sys.platform == "win32"
+
+
 def is_enabled() -> bool:
     """查询是否已开启自启（非 Windows 一律 False，注册表仅 win32 存在）。"""
-    if sys.platform != "win32":
+    if not is_supported():
         return False
     try:
         import winreg
@@ -46,7 +51,7 @@ def is_enabled() -> bool:
 
 def enable() -> bool:
     """开启自启，返回是否成功（非 Windows 返回 False）。"""
-    if sys.platform != "win32":
+    if not is_supported():
         return False
     import winreg
 
@@ -58,7 +63,7 @@ def enable() -> bool:
 
 
 def disable() -> bool:
-    if sys.platform != "win32":
+    if not is_supported():
         return False
     import winreg
 

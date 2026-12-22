@@ -185,6 +185,7 @@ from .config import (
 )
 from .git_ops import Git, GitError
 from .issues import IssueError, normalize_repo, sync_issues
+from .knowledge import normalize_knowledge_refs
 from .llm import LLMError, list_models, test_connection
 from .logging_setup import get_logger
 from .mirrors import CATEGORIES, CATEGORY_KEYS, mirror_runtime_for
@@ -1585,6 +1586,7 @@ class AppState:
                 "quality_gate": quality_to_yaml(p.quality_gate),
                 "code_graph": p.code_graph,
                 "replan": p.replan,
+                "knowledge_refs": p.knowledge_refs or [],
                 "runner": p.runner,
                 "harness": p.harness,
                 # 项目级密钥同样只出掩码（H2 同规则）：项目专属模型 api_key 与
@@ -2791,6 +2793,12 @@ class AppState:
                 data.get("replan"), context=f"项目 {name} 的 replan")
         else:
             replan = existing.replan if existing is not None else None
+        # 外部知识引用：缺键=保持原值（兼容旧调用方）；显式 null/[]=清空
+        if "knowledge_refs" in data:
+            knowledge_refs = normalize_knowledge_refs(
+                data.get("knowledge_refs"), context=f"项目 {name} 的 knowledge_refs")
+        else:
+            knowledge_refs = existing.knowledge_refs if existing is not None else None
 
         # 编码执行器：缺键=保持原值（兼容未携带 runner 的旧调用方）
         if "runner" in data:
@@ -2821,6 +2829,7 @@ class AppState:
             premerge_test_command=list(premerge_command) if premerge_command else None,
             ci=ci, quality_gate=quality,
             code_graph=code_graph, replan=replan,
+            knowledge_refs=knowledge_refs,
             runner=runner, harness=harness,
             tools=tools, permission_mode=perm,
             review_enabled=review_enabled_raw,
@@ -3526,18 +3535,20 @@ class AppState:
         return self._start_install_thread(package)
 
     def app_autostart_status(self) -> dict:
-        from .autostart import is_enabled
+        from .autostart import is_enabled, is_supported
 
         return {"ok": True, "enabled": is_enabled(),
-                "supported": sys.platform == "win32"}
+                "supported": is_supported()}
 
     def set_app_autostart(self, data: dict) -> dict:
-        from .autostart import disable, enable
+        from .autostart import disable, enable, is_enabled, is_supported
 
+        if not is_supported():
+            raise ValueError("当前系统不支持开机自启动（仅 Windows 安装版支持）")
         want = bool(data.get("enabled"))
         changed = enable() if want else disable()
         log.info("Web 开机自启动 -> %s", "开" if want else "关")
-        return {"ok": True, "enabled": want,
+        return {"ok": True, "enabled": is_enabled(), "supported": True,
                 "message": "开机自启动已" + ("开启" if want else "关闭")
                 if changed else "设置未变化"}
 
@@ -4119,6 +4130,30 @@ class WebHandler(BaseHTTPRequestHandler):
         elif path == "/api/state":
             self._json(self.state.full_state(
                 summary=self._query_params().get("summary") in ("1", "true")))
+        elif path == "/api/activity":
+            # 实时 Agent 行动轨迹（OBS-04）：纯内存快照，无磁盘 I/O
+            try:
+                q = self._query_params()
+                include_recent = str(q.get("include_recent") or "").lower() in (
+                    "1", "true", "yes", "on")
+                raw_steps = q.get("max_steps")
+                if raw_steps in (None, ""):
+                    max_steps = 20
+                else:
+                    try:
+                        max_steps = int(raw_steps)
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError("max_steps 必须是整数") from exc
+                from .activity import get_activity_registry
+                self._json(get_activity_registry().snapshot(
+                    project=str(q.get("project") or "").strip(),
+                    include_recent=include_recent,
+                    max_steps=max_steps))
+            except ValueError as e:
+                self._json({"ok": False, "message": str(e)}, 400)
+            except Exception as e:  # noqa: BLE001 — 新端点异常转 JSON 不崩连接
+                log.exception("读取 Agent 活动轨迹失败")
+                self._json({"ok": False, "message": f"读取活动轨迹失败：{e}"}, 500)
         elif path == "/api/harness/presets":
             self._json(self.state.harness_presets())
         elif path == "/api/lsp/matrix":

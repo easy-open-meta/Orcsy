@@ -8,7 +8,7 @@
 
 Orcsy 是一个自托管的 Agent 任务编排系统：把 Markdown 任务，或 GitHub / Gitee / GitLab / Gitea 的 open Issue，变成独立 git worktree 里的真实代码；经过独立审查与真实测试后，最终提交由你人工确认。
 
-![version](https://img.shields.io/badge/version-0.43.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
+![version](https://img.shields.io/badge/version-0.44.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
 
 [下载](https://github.com/easy-open-meta/Orcsy/releases/latest) · [用户指南](docs/用户指南.md) · [Docker Compose](docker-compose.yml)
 
@@ -33,7 +33,7 @@ Orcsy 是一个自托管的 Agent 任务编排系统：把 Markdown 任务，或
 | 隔离 | 每任务一个 git worktree | 共享工作区 | 无内置 |
 | 合并前审查 | 独立审查模型 + 确定性质量门 | 每次改动由你看 | 自己实现 |
 | 最终提交 | **人工确认提交页** | 你自己提交 | 你自己提交 |
-| 多角色协作 | 内置 PM / 后端 / 前端 / QA | 单 Agent | 自己编排 |
+| 多角色协作 | 内置 PM / 系统架构师 / 后端 / 前端 / QA | 单 Agent | 自己编排 |
 | 适合 | 无人值守清 backlog | 编辑器里结对编程 | 构建 Agent 产品 |
 
 <sub>对比仅指开箱默认形态；各工具都可扩展。</sub>
@@ -114,7 +114,7 @@ sudo bash deploy/linux/install.sh
 
 ## ✨ 特性
 
-- **多模型 Agent 项目小组** —— PM / 后端 / 前端 / QA 自由编排：PM 只读摸底并拆解 DAG 子任务或直接转派；开发在任务隔离 worktree 中编码，上游接口契约自动注入；QA 拉起本地服务与浏览器端到端联调、提 Bug 并自动回归——单个需求一个周期闭环。
+- **多模型 Agent 项目小组** —— PM / 系统架构师 / 后端 / 前端 / QA 自由编排：从零开发且项目尚无源码时，PM 先把「架构设计 + 可运行示例骨架」子任务派给系统架构师（产出 ARCHITECTURE.md、AGENT.md 运行/测试命令、前后端骨架与一个端到端示例及测试），后续任务依赖它；PM 也负责只读摸底并拆解 DAG 子任务或直接转派，开发在任务隔离 worktree 中编码（上游接口契约自动注入），QA 拉起本地服务与浏览器端到端联调、提 Bug 并自动回归——单个需求一个周期闭环。
 - **可信无人值守流水线** —— 独立审查模型做合并前把关（不通过自动返工）、幂等派发 + TTL 租约与 stale-lease 校验、崩溃后续跑不重复提交、人工把关提交页、高风险合入前风险审批（单人或 GitLab/GitHub/飞书/钉钉多人会签，看板可视化配置 Provider 并提供权限提示）、token/成本硬闸、熔断停机与写操作审计；合入前 CI 步骤与确定性质量门（幻觉依赖 / 未处理异步 / 明文密钥泄露）在 AI 审查前拦截坏改动，审查发现会核对真实文件与行号，每轮运行留下完成证据，任务级事务可在取消/异常时回滚 worktree 文件并清理本次任务启动的进程/端口，看板运行记录支持一键人工回滚。
 - **🧭 自适应执行** —— 计划快照 + 动态重规划：假设失效、同类型连续失败或耗时超预估时暂停下游而不是级联失败；外部编码 CLI 通过 Harness 注册表接入，按 JSONL 终结事件回报，Claude Code / Codex 已提供具名适配并在 Windows + Linux 真机验收。
 - **🧠 项目记忆与上下文** —— `ARCHITECTURE.md` 架构黑板报 + `PROJECT_NOTES.md` 经验记忆（每任务注入，满额归档到 `LONG_TERM_MEMORY.md`）、批次共享剪贴板传递临时端口/凭证、摘要式上下文裁剪让早期事实不丢、只读 `delegate_explore` 并发子代理、代码图谱（`code_map`）与提示词缓存记账，让大仓库和重复运行更省上下文/成本。

@@ -60,6 +60,8 @@ EVENT_TYPES = frozenset({
     "review_issue_disposition", "review_repro",
     # ORC-02 候选补丁与单写协调决策 / OBS-02 模型路由能力检查
     "candidate_created", "merge_decision", "model_route", "model_switch",
+    # OBS-04 子代理生命周期（实时活动在 ActivityRegistry，历史回放落台账）
+    "subagent_started", "subagent_finished",
 })
 
 # 全过程日志（S 后续/④ 回放增强）字段上限：保证单事件净负荷 < MAX_EVENT_DATA_BYTES

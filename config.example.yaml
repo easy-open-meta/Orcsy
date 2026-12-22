@@ -400,11 +400,16 @@ masking:
 # agent_profiles:              # 全局 Agent 角色预设池（多模型项目小组使用，可选）：
 #   pm_default:                #   预设 ID
 #     name: "项目经理 PM"        #   显示名称
-#     role: pm                 #   角色类型：pm | backend | frontend | qa | devops | ui_critic | security | custom
+#     role: pm                 #   角色类型：pm | architect | backend | frontend | qa | devops | ui_critic | security | custom
 #     llm:                     #   独立模型绑定（缺省字段继承全局 llm）
 #       model: claude-3-7-sonnet-20250219
 #     max_turns: 40            #   工具循环轮数上限
 #     extra_prompt: "拆分子任务时写清接口契约与验收命令"
+#   architect_default:
+#     name: "系统架构师"
+#     role: architect
+#     llm:
+#       model: claude-3-7-sonnet-20250219
 #   backend_default:
 #     name: "后端开发"
 #     role: backend
@@ -524,6 +529,17 @@ projects: []
 #    #   max_files: 2000
 #    # replan:                       # 项目级重规划覆盖（部分覆盖全局）
 #    #   max_replans: 3
+#    # knowledge_refs:                # 外部知识引用（轻量引用注入）：索引进提示词，Agent 按需 read_knowledge 读取
+#    #   - id: api-guide              #   ID：[a-z0-9][a-z0-9_-]{0,39}，项目内唯一
+#    #     title: API Guide           #   标题（1~120 字符）
+#    #     description: REST endpoints and auth notes  # 可选，<=300 字符（索引内截断到 200）
+#    #     kind: file                 #   file（本地文件）/ dir（本地目录）/ url（公网 http(s)）
+#    #     path: docs/api.md          #   file/dir：相对项目根的路径，禁止绝对路径与 ..
+#    #     enabled: true              #   默认 true
+#    #   - id: upstream
+#    #     title: Upstream Docs
+#    #     kind: url
+#    #     url: https://docs.example.com/reference  # url：仅公网 http(s)，按需经出网白名单与 SSRF 校验抓取
 #    # team:                           # 多模型 Agent 项目小组编排（自由组合角色）：
 #    #   enabled: true                 #   开启小组模式（强制开启按任务 Worktree 沙盒隔离）
 #    #   execution_mode: parallel_worktree # 并发策略：parallel_worktree（安全并发）/ sequential（串行）
@@ -534,6 +550,8 @@ projects: []
 #    #                                 #   覆盖项目执行器；external 须同时配置 harness 并引用顶层 harnesses）
 #    #     - id: pm
 #    #       profile: pm_default       #   引用全局预设
+#    #     - id: architect
+#    #       profile: architect_default #   从零项目架构与可运行示例骨架（空项目时 PM 优先指派）
 #    #     - id: backend
 #    #       profile: backend_default
 #    #       llm:                       #   项目内可单独覆盖特定成员的模型

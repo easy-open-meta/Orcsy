@@ -894,6 +894,57 @@ class LLMClient:
         self.event_sink = None
         # 预算硬闸：executor/review 注入 BudgetTracker；None = 不限制
         self.budget = None
+        # 实时行动轨迹句柄（OBS-04）：executor/review/subagent 注入；None = 不记录
+        self.activity = None
+
+    def _act_start(self, *, action: str, tool: str = "", target: str = "",
+                   phase: str = "", turn: int | None = None) -> str:
+        act = getattr(self, "activity", None)
+        if act is None:
+            return ""
+        try:
+            return str(act.start(action=action, tool=tool, target=target,
+                                 phase=phase, turn=turn) or "")
+        except Exception:  # noqa: BLE001 — 活动轨迹旁路
+            return ""
+
+    def _act_finish(self, activity_id: str | None, *, ok: bool = True,
+                    summary: str = "", status: str = "",
+                    turn: int | None = None,
+                    metrics: dict | None = None) -> None:
+        act = getattr(self, "activity", None)
+        if act is None:
+            return
+        try:
+            act.finish(activity_id, ok=ok, summary=summary, status=status,
+                       turn=turn, metrics=metrics)
+        except Exception:  # noqa: BLE001 — 活动轨迹旁路
+            pass
+
+    @staticmethod
+    def _usage_metrics(*, duration_ms: int, prompt_tokens: int,
+                       completion_tokens: int, cached_tokens: int = 0,
+                       cache_write_tokens: int = 0) -> dict | None:
+        try:
+            from .activity import build_model_metrics
+            return build_model_metrics(
+                duration_ms=duration_ms,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                cached_tokens=cached_tokens,
+                cache_write_tokens=cache_write_tokens,
+            )
+        except Exception:  # noqa: BLE001 — 指标旁路
+            return None
+
+    def _act_tool_start(self, name: str, args_json: str, turn: int) -> str:
+        try:
+            from .activity import describe_activity
+            action, tool, target, phase = describe_activity(name, args_json)
+        except Exception:  # noqa: BLE001
+            action, tool, target, phase = "call_tool", str(name or ""), "", "working"
+        return self._act_start(action=action, tool=tool, target=target,
+                               phase=phase, turn=turn)
 
     def _emit(self, kind: str, **data) -> None:
         sink = getattr(self, "event_sink", None)
@@ -1075,6 +1126,15 @@ class LLMClient:
         """
         try:
             return self._run_task_loop(task_prompt, ctx, max_turns, on_progress)
+        except TaskStopped:
+            act = getattr(self, "activity", None)
+            if act is not None:
+                try:
+                    act.finish(None, ok=False, status="stopped",
+                               summary="任务已停止")
+                except Exception:  # noqa: BLE001 — 活动轨迹旁路
+                    pass
+            raise
         finally:
             # 数据脱敏映射处理完即清除：任务结束（含异常/停止/熔断）不留任何
             # 原文↔占位符对应关系在内存
@@ -1144,7 +1204,36 @@ class LLMClient:
             # 强制停止（看板置位）：在模型请求之前先看一眼，避免多跑一轮
             if ctx.stop_event is not None and ctx.stop_event.is_set():
                 raise TaskStopped()
-            assistant_msg, tool_calls, reasoning = self._step_llm(use_tools)
+            _pt0 = int(self.usage.get("prompt_tokens") or 0)
+            _ct0 = int(self.usage.get("completion_tokens") or 0)
+            _c0 = int(self.usage.get("cached_tokens") or 0)
+            _cw0 = int(self.usage.get("cache_write_tokens") or 0)
+            _model_t0 = time.monotonic()
+            _model_act = self._act_start(
+                action="call_model",
+                target=f"{self.cfg.model or 'model'} · 第 {turn} 轮",
+                phase="waiting", turn=turn)
+            try:
+                assistant_msg, tool_calls, reasoning = self._step_llm(use_tools)
+            except TaskStopped:
+                self._act_finish(_model_act, ok=False, status="stopped",
+                                 summary="任务已停止", turn=turn)
+                raise
+            except Exception:
+                self._act_finish(_model_act, ok=False, summary="模型调用失败",
+                                 turn=turn)
+                raise
+            _pt = int(self.usage.get("prompt_tokens") or 0) - _pt0
+            _ct = int(self.usage.get("completion_tokens") or 0) - _ct0
+            _c = int(self.usage.get("cached_tokens") or 0) - _c0
+            _cw = int(self.usage.get("cache_write_tokens") or 0) - _cw0
+            _metrics = self._usage_metrics(
+                duration_ms=int((time.monotonic() - _model_t0) * 1000),
+                prompt_tokens=_pt, completion_tokens=_ct,
+                cached_tokens=_c, cache_write_tokens=_cw)
+            self._act_finish(_model_act, ok=True,
+                             summary=f"输入 {_pt} / 输出 {_ct} tokens",
+                             turn=turn, metrics=_metrics)
             self.messages.append(assistant_msg)
             # 模型返回了思考内容（DeepSeek-R1/GLM 等的 reasoning_content，
             # Anthropic 的 thinking 块）时写入运行日志，看板可展开查看；
@@ -1198,6 +1287,7 @@ class LLMClient:
                 if name == "finish":
                     # finish 不还原：结论（summary/notes）会写进任务文件落盘，
                     # 占位符保持脱敏形态正是需求效果（密钥不落盘）
+                    _finish_act = self._act_tool_start("finish", args_json, turn)
                     payload = self._parse_finish_args(args_json)
                     reason = finish_validation_error(payload)
                     if reason:
@@ -1213,6 +1303,9 @@ class LLMClient:
                             except Exception:  # noqa: BLE001 — 台账旁路
                                 pass
                         if invalid_finish_attempts >= _FINISH_MAX_ATTEMPTS:
+                            self._act_finish(_finish_act, ok=False,
+                                             summary=f"finish 参数不完整：{reason}",
+                                             turn=turn)
                             raise FinishSignal(payload)
                         correction = _finish_retry_message(reason, payload)
                         self.messages.append(self._tool_result(call_id, correction))
@@ -1225,6 +1318,9 @@ class LLMClient:
                                     f"（第 {invalid_finish_attempts + 1}/{_FINISH_MAX_ATTEMPTS} 次尝试）")
                             except Exception:  # noqa: BLE001
                                 pass
+                        self._act_finish(_finish_act, ok=False,
+                                         summary=f"finish 参数不完整：{reason}",
+                                         turn=turn)
                         continue
                     rec = getattr(ctx, "run_recorder", None)
                     if rec is not None:
@@ -1232,11 +1328,15 @@ class LLMClient:
                             rec.tool_event("finish", ok=True, ms=0, preview="finish")
                         except Exception:  # noqa: BLE001 — 台账旁路
                             pass
+                    self._act_finish(_finish_act, ok=True,
+                                     summary=f"提交结果：{payload.get('action') or 'finish'}",
+                                     turn=turn)
                     raise FinishSignal(payload)
                 # 写回还原（返回侧闭环）：模型把占位符当真实值引用时（复制密钥、
                 # 整文件回写等），dispatch 前还原原文——还原在参数日志之后，
                 # 日志里只有占位符形态不泄露
                 args_json = self._masking.restore(args_json)
+                _tool_act = self._act_tool_start(name, args_json, turn)
                 if on_progress is not None:
                     try:
                         on_progress(f"第{turn}轮 · {name} · "
@@ -1249,7 +1349,8 @@ class LLMClient:
                 # 重读同一文件」的模型连读轮数永远停在拦截前的值，护栏 2 的
                 # 熔断阈值再也达不到，`-1` 不限轮数时就会无限空转。
                 produces_code = bool(getattr(ctx, "produces_code", True))
-                is_read_op = name in ("read_file", "list_dir", "find_files", "grep", "read_skill")
+                is_read_op = name in ("read_file", "list_dir", "find_files", "grep",
+                                      "read_skill", "read_knowledge")
                 # 只有真正产生文件改动的工具才重置「只读死循环」计数。
                 # run_command 不算写操作：它常被用来跑扫描/测试/构建，若重置计数，
                 # 模型只要在 read_file 之间穿插扫描命令就能无限绕过熔断（实际事故）。
@@ -1315,10 +1416,23 @@ class LLMClient:
                                            intercepted=True)
                         except Exception:  # noqa: BLE001 — 台账旁路
                             pass
+                    self._act_finish(_tool_act, ok=False,
+                                     summary="调用被只读/重复读取护栏拦截",
+                                     status="intercepted", turn=turn)
                 else:
                     result = dispatch_tool(ctx, name, args_json)
                     tool_ok = not result.startswith(("错误", "Error"))
                     tool_ms = int((time.monotonic() - tool_t0) * 1000)
+                    try:
+                        _summary_line = ""
+                        for _line in str(result or "").splitlines():
+                            if _line.strip():
+                                _summary_line = _line.strip()
+                                break
+                        self._act_finish(_tool_act, ok=tool_ok,
+                                         summary=_summary_line[:120], turn=turn)
+                    except Exception:  # noqa: BLE001 — 活动轨迹旁路
+                        pass
                     rec = getattr(ctx, "run_recorder", None)
                     if rec is not None:
                         try:
@@ -1418,7 +1532,8 @@ class LLMClient:
                 self.messages.append(self._user(
                     f"Read/scan budget exhausted ({_read_thresholds()[1]} consecutive"
                     " read/scan calls with no file changes). From the next turn you may NOT call"
-                    " read_file / list_dir / find_files / grep / read_skill; act now with write_file / edit_file,"
+                    " read_file / list_dir / find_files / grep / read_skill / read_knowledge;"
+                    " act now with write_file / edit_file,"
                     " or create_tasks to split remaining work, or call finish(action=blocked) to report remaining"
                     f" work. More than {_READ_GUARD_MAX_VIOLATIONS} further read/scan calls will force termination."
                 ))
@@ -1446,19 +1561,49 @@ class LLMClient:
         # 不因一次被截断/漏字段的 finish 直接 blocked。
         last_incomplete: dict | None = None
         for _closing_turn in range(_FINISH_MAX_ATTEMPTS):
+            _cpt0 = int(self.usage.get("prompt_tokens") or 0)
+            _cct0 = int(self.usage.get("completion_tokens") or 0)
+            _cc0 = int(self.usage.get("cached_tokens") or 0)
+            _ccw0 = int(self.usage.get("cache_write_tokens") or 0)
+            _close_t0 = time.monotonic()
+            _close_act = self._act_start(
+                action="call_model",
+                target=f"{self.cfg.model or 'model'} · 收尾轮",
+                phase="finishing", turn=turn)
             try:
                 assistant_msg, tool_calls, reasoning = self._step_llm(True)
-                if reasoning:
-                    log.info("💭 模型思考（收尾轮）：\n%s", _clip_thinking(reasoning))
-                self.messages.append(assistant_msg)
             except LLMError:
+                self._act_finish(_close_act, ok=False, summary="收尾模型调用失败",
+                                 turn=turn)
                 break
+            except TaskStopped:
+                self._act_finish(_close_act, ok=False, status="stopped",
+                                 summary="任务已停止", turn=turn)
+                raise
+            except Exception:
+                self._act_finish(_close_act, ok=False, summary="收尾模型调用失败",
+                                 turn=turn)
+                raise
+            _cpt = int(self.usage.get("prompt_tokens") or 0) - _cpt0
+            _cct = int(self.usage.get("completion_tokens") or 0) - _cct0
+            _cc = int(self.usage.get("cached_tokens") or 0) - _cc0
+            _ccw = int(self.usage.get("cache_write_tokens") or 0) - _ccw0
+            _close_metrics = self._usage_metrics(
+                duration_ms=int((time.monotonic() - _close_t0) * 1000),
+                prompt_tokens=_cpt, completion_tokens=_cct,
+                cached_tokens=_cc, cache_write_tokens=_ccw)
+            self._act_finish(_close_act, ok=True, summary="收尾模型响应",
+                             turn=turn, metrics=_close_metrics)
+            if reasoning:
+                log.info("💭 模型思考（收尾轮）：\n%s", _clip_thinking(reasoning))
+            self.messages.append(assistant_msg)
             if not tool_calls:
                 break
             saw_incomplete_finish = False
             for call_id, name, args_json in tool_calls:
                 if name != "finish":
                     continue
+                _close_finish_act = self._act_tool_start("finish", args_json, turn)
                 payload = self._parse_finish_args(args_json)
                 reason = finish_validation_error(payload)
                 if reason:
@@ -1476,7 +1621,13 @@ class LLMClient:
                         except Exception:  # noqa: BLE001
                             pass
                     if invalid_finish_attempts >= _FINISH_MAX_ATTEMPTS:
+                        self._act_finish(_close_finish_act, ok=False,
+                                         summary=f"finish 参数不完整：{reason}",
+                                         turn=turn)
                         return self._finish_response(payload)
+                    self._act_finish(_close_finish_act, ok=False,
+                                     summary=f"finish 参数不完整：{reason}",
+                                     turn=turn)
                     continue
                 rec = getattr(ctx, "run_recorder", None)
                 if rec is not None:
@@ -1484,6 +1635,9 @@ class LLMClient:
                         rec.tool_event("finish", ok=True, ms=0, preview="finish")
                     except Exception:  # noqa: BLE001
                         pass
+                self._act_finish(_close_finish_act, ok=True,
+                                 summary=f"提交结果：{payload.get('action') or 'finish'}",
+                                 turn=turn)
                 return self._finish_response(payload)
             if not saw_incomplete_finish:
                 # 模型没有调用 finish（或只调用了其它工具）：保持旧语义，

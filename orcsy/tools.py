@@ -98,6 +98,7 @@ from .tools_task import (
 from .tools_session import SESSION_TOOLS
 from .tools_memory import MEMORY_TOOLS
 from .tools_codegraph import CODE_TOOLS
+from .tools_knowledge import KNOWLEDGE_TOOLS, tool_read_knowledge
 from .trust import (
     EXTERNAL_COMBINED_NOTICE,
     EXTERNAL_CONTENT_TOOLS,
@@ -121,6 +122,9 @@ class ToolContext:
     # 技能名 → SKILL.md 正文（执行器从技能库预载；read_skill 工具专用，
     # 不受项目根沙箱限制——技能存放在配置目录，不在项目内）
     skills: dict[str, str] | None = None
+    # 外部知识引用（项目配置 knowledge_refs 的启用条目；执行器预载）：
+    # read_knowledge 工具专用，本地路径仍受项目根沙箱约束
+    knowledge_refs: list[dict] | None = None
     # 启用的工具名集合；None = 全部启用。finish 是协议工具，恒可用，
     # 不在此集合的约束范围内（dispatch_tool 对它放行）
     enabled_tools: frozenset[str] | None = None
@@ -186,6 +190,9 @@ class ToolContext:
     # 运行台账写入句柄（orcsy.runlog.RunRecorder）：工具循环把工具调用与
     # 测试输出记进当前 run；None = 未启用台账（测试直构/关闭配置）
     run_recorder: object | None = None
+    # 实时行动轨迹句柄（orcsy.activity.ActivityHandle）：LLM/子代理事件出口；
+    # None = 不记录实时活动（测试直构/未启用）
+    activity: object | None = None
     # 完成证据（P1）：验证类命令与截图成功记录；执行器汇总进任务结果与运行台账
     evidence: dict = field(default_factory=lambda: {"verification": [], "screenshots": 0})
     # 返工轮必须附成功验证证据（review.require_rework_verification）：由执行器
@@ -228,6 +235,7 @@ TOOLS.update(TASK_TOOLS)
 TOOLS.update(SESSION_TOOLS)
 TOOLS.update(MEMORY_TOOLS)
 TOOLS.update(CODE_TOOLS)
+TOOLS.update(KNOWLEDGE_TOOLS)
 TOOLS.update(NET_TOOLS)
 
 from .tools_debug import DEBUG_TOOLS  # noqa: E402

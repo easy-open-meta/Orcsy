@@ -135,6 +135,29 @@ def main() -> int:
         assert s["scheduler"]["cycles_done"] == 0
         print("ok: 初始状态正确")
 
+        # 1b. 实时 Agent 行动轨迹端点（OBS-04）：纯内存快照，无活动空列表
+        from orcsy.activity import get_activity_registry
+        act0 = api(5199, "/api/activity")
+        assert act0["ok"] and act0["summary"]["active_agents"] == 0 and act0["agents"] == [], act0
+        reg = get_activity_registry()
+        h = reg.begin_agent(project="webproj", task_id="T-ACT", task_title="live task",
+                            run_id="r-act", role="backend", agent_name="后端开发",
+                            model="fake")
+        aid = h.start(action="run_test", tool="run_command",
+                      target="pytest -q", phase="testing", turn=2)
+        act1 = api(5199, "/api/activity?project=webproj&max_steps=5")
+        assert act1["ok"] and act1["summary"]["active_agents"] == 1, act1
+        assert act1["agents"][0]["current"]["action"] == "run_test"
+        assert act1["agents"][0]["current"]["target"] == "pytest -q"
+        h.finish(aid, ok=True, summary="3 passed")
+        h.end(status="done", summary="完成")
+        act2 = api(5199, "/api/activity?project=webproj&include_recent=1")
+        assert act2["summary"]["active_agents"] == 0 and act2["summary"]["recent_agents"] == 1, act2
+        assert act2["agents"][0]["is_recent"] is True
+        act_bad = api(5199, "/api/activity?max_steps=abc")
+        assert act_bad.get("ok") is False and "整数" in act_bad.get("message", ""), act_bad
+        print("ok: /api/activity 初始/活跃/最近/参数校验（纯内存快照）")
+
         # 2. 手动触发扫描
         # 连接层抖动重试可能让 POST 双执行：第二发报「上一轮扫描尚未结束」——
         # 即第一发已生效，按成功处理（与 reorder updated=0 同款容忍）

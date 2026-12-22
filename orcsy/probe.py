@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections import deque
 from pathlib import Path
 
@@ -49,6 +50,89 @@ _MANIFESTS = {
 }
 _FLUTTER_PLATFORM_DIRS = {"android", "ios", "web", "linux", "macos", "windows"}
 _GRADLE_MODULE_DIRS = {"app", "buildsrc"}
+
+# 空项目检测：除任务/指引/架构/记忆等元数据外，只要存在源码文件或构建清单即视为有源码。
+_SOURCE_EXTENSIONS = {
+    ".py", ".pyi", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx",
+    ".vue", ".svelte", ".astro", ".html", ".htm", ".css", ".scss", ".sass", ".less",
+    ".java", ".kt", ".kts", ".go", ".rs", ".cs", ".fs", ".vb",
+    ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".m", ".mm",
+    ".php", ".rb", ".swift", ".scala", ".sc", ".dart", ".lua", ".pl", ".pm",
+    ".r", ".sh", ".bash", ".zsh", ".ps1", ".bat", ".cmd", ".sql",
+    ".proto", ".graphql", ".gql", ".groovy", ".ex", ".exs", ".erl", ".hrl",
+    ".hs", ".clj", ".cljs", ".zig", ".nim", ".sol", ".asm", ".s", ".fsx",
+    ".ipynb",
+}
+_MANIFEST_NAMES_LOWER = {name.lower() for name in _MANIFESTS}
+_MANIFEST_SUFFIXES = (".csproj", ".sln", ".gemspec", ".xcodeproj", ".xcworkspace")
+_SOURCE_SKIP_DIRS = _SKIP_DIRS | {
+    ".worktree-arranger", ".pytest_cache", ".ruff_cache", ".mypy_cache",
+    ".tox", ".cache", "coverage", "out", ".next", ".nuxt", ".svelte-kit",
+}
+_MAX_SOURCE_SCAN_FILES = 4000
+_MAX_SOURCE_SAMPLES = 12
+
+
+def project_source_state(path: Path, *, tasks_dir: str = "tasks",
+                         guide_file: str = "AGENT.md") -> dict:
+    """判断项目是否已有源码/构建清单（用于从零项目的架构师冷启动判定）。
+
+    只做有界目录扫描：跳过隐藏目录、依赖/构建产物、任务目录（tasks_dir）等；
+    源码后缀或构建清单命中任一即 ``has_source=True``。只有 README、AGENT.md、
+    ARCHITECTURE.md、PROJECT_NOTES.md、tasks/*.md 等文档/元数据时返回 False。
+    """
+    root = Path(path)
+    result = {
+        "has_source": False,
+        "manifests": [],
+        "source_files": [],
+        "source_count": 0,
+    }
+    if not root.is_dir():
+        return result
+    tasks_rel = str(tasks_dir or "tasks").replace("\\", "/").strip("/")
+    tasks_top = tasks_rel.split("/")[0] if tasks_rel else ""
+    scanned = 0
+    stop = False
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel_dir = os.path.relpath(dirpath, root).replace("\\", "/")
+        if rel_dir == ".":
+            rel_dir = ""
+        keep: list[str] = []
+        for name in sorted(dirnames):
+            lower = name.lower()
+            if name.startswith(".") or lower in _SOURCE_SKIP_DIRS:
+                continue
+            rel_child = f"{rel_dir}/{name}" if rel_dir else name
+            if tasks_rel and (rel_child == tasks_rel or rel_child.startswith(tasks_rel + "/")):
+                continue
+            keep.append(name)
+        dirnames[:] = keep
+        for name in sorted(filenames):
+            if name.startswith("."):
+                continue
+            lower = name.lower()
+            is_manifest = (lower in _MANIFEST_NAMES_LOWER
+                           or lower.endswith(_MANIFEST_SUFFIXES))
+            is_source = Path(name).suffix.lower() in _SOURCE_EXTENSIONS
+            if not is_manifest and not is_source:
+                continue
+            rel = f"{rel_dir}/{name}" if rel_dir else name
+            if is_manifest:
+                if len(result["manifests"]) < _MAX_SOURCE_SAMPLES:
+                    result["manifests"].append(rel)
+            else:
+                result["source_count"] += 1
+                if len(result["source_files"]) < _MAX_SOURCE_SAMPLES:
+                    result["source_files"].append(rel)
+            scanned += 1
+            if scanned >= _MAX_SOURCE_SCAN_FILES:
+                stop = True
+                break
+        if stop:
+            break
+    result["has_source"] = bool(result["manifests"] or result["source_count"])
+    return result
 
 
 def _has_manifest(path: Path) -> bool:

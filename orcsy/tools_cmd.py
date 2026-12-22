@@ -668,6 +668,20 @@ def _run_command_via_windows_sandbox(
     return _format_command_output(result.code, result.stdout, result.stderr)
 
 
+def _runner_command_env(ctx: ToolContext) -> dict[str, str]:
+    """Runner 子命令环境：注入持久依赖目录（PIP_TARGET/PYTHONPATH），不影响 App 自身进程。"""
+    env = dict(ctx.extra_env or {})
+    deps_dir = os.environ.get("ORCSY_RUNNER_PYDEPS", "").strip()
+    if deps_dir:
+        env.setdefault("PIP_TARGET", deps_dir)
+        env.setdefault("PIP_BREAK_SYSTEM_PACKAGES", "1")
+        runner_os = os.environ.get("ORCSY_RUNNER_OS", "linux").strip().lower()
+        sep = ";" if runner_os.startswith("win") else ":"
+        existing = str(env.get("PYTHONPATH") or "").strip()
+        env["PYTHONPATH"] = f"{deps_dir}{sep}{existing}" if existing else deps_dir
+    return env
+
+
 def _run_command_via_runner(ctx: ToolContext, command: list[str], timeout: int,
                             verification_kind: str, tool_name: str) -> str:
     """Runner 执行分支：外部容器只挂项目盘，失败时绝不回退本地。"""
@@ -685,7 +699,7 @@ def _run_command_via_runner(ctx: ToolContext, command: list[str], timeout: int,
             command,
             cwd=ctx.root,
             timeout=timeout,
-            env=dict(ctx.extra_env or {}),
+            env=_runner_command_env(ctx),
             allowed_commands=ctx.allowed_commands,
             stop_event=ctx.stop_event,
             transaction_id=getattr(getattr(ctx, "transaction", None),

@@ -1,5 +1,5 @@
 // 全局共享状态：/api/state 数据 + 当前视图 + 弹窗开关（任一弹窗打开时轮询暂停）
-import { computed, reactive, ref, shallowRef } from 'vue'
+import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { api, clearAuthToken, setAuthToken, setUnauthorizedHandler, type AppStateT } from './api'
 import { isMobile } from './mobile'
 
@@ -8,8 +8,19 @@ export const store = reactive({
   view: 'dash' as 'dash' | 'projects' | 'settings' | 'skills' | 'usage' | 'eval',
 })
 
-// 设置页当前展开的功能分区（手风琴 key）；跨视图跳转定位用（openSettingsSection）
-export const settingsSection = shallowRef('llm')
+// 设置页当前展开的功能分区（手风琴 key）；跨视图跳转定位用（openSettingsSection）。
+// 持久化到 localStorage：刷新/重开页面后仍停留在上次选择的分区（如「应用」）。
+const SETTINGS_SECTION_KEY = 'ta-settings-section'
+function initialSettingsSection(): string {
+  try {
+    const v = localStorage.getItem(SETTINGS_SECTION_KEY)
+    return v && v.trim() ? v : 'llm'
+  } catch { return 'llm' }
+}
+export const settingsSection = shallowRef(initialSettingsSection())
+watch(settingsSection, (section) => {
+  try { if (section) localStorage.setItem(SETTINGS_SECTION_KEY, section) } catch { /* 隐私模式忽略 */ }
+})
 
 // ---- 登录鉴权状态：enabled=配置了登录密码；authed=当前会话有效 ----
 // checked=false（启动探测未回）时不渲染登录层，避免闪屏

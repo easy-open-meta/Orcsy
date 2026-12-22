@@ -8,7 +8,7 @@ English | [简体中文](README.zh-CN.md)
 
 Orcsy is a self-hosted agent orchestration system. It turns Markdown tasks — or open Issues from GitHub / Gitee / GitLab / Gitea — into code in isolated git worktrees, runs an independent review and real tests, then waits for you to approve the final commit.
 
-![version](https://img.shields.io/badge/version-0.43.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
+![version](https://img.shields.io/badge/version-0.44.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
 
 [Download](https://github.com/easy-open-meta/Orcsy/releases/latest) · [User Guide](docs/user-guide.md) · [Docker Compose](docker-compose.yml)
 
@@ -33,7 +33,7 @@ Orcsy is a self-hosted agent orchestration system. It turns Markdown tasks — o
 | Isolation | One git worktree per task | Shared workspace | Not built in |
 | Pre-merge review | Independent review model + deterministic gates | You review each change | You implement it |
 | Final commit | **Human-approved commit page** | You commit | You commit |
-| Multi-role crew | Built-in PM / Backend / Frontend / QA | Single agent | You compose it |
+| Multi-role crew | Built-in PM / System Architect / Backend / Frontend / QA | Single agent | You compose it |
 | Best for | Clearing a backlog unattended | Pair-programming in the editor | Building agent products |
 
 <sub>Comparison reflects default out-of-the-box behavior; every tool can be extended.</sub>
@@ -114,7 +114,7 @@ See the "Native Linux Deployment" section below.
 
 ## ✨ Features
 
-- **Multi-model Agent team** — PM / Backend / Frontend / QA crews: the PM decomposes DAG subtasks read-only or dispatches directly; developers code in task-isolated worktrees with upstream API contracts injected; QA drives local servers and browsers for E2E testing, files defects and auto-regresses — one requirement closes in a single cycle.
+- **Multi-model Agent team** — PM / System Architect / Backend / Frontend / QA crews: for a brand-new project with no source code, the PM first assigns an architecture + runnable scaffold subtask to the System Architect (ARCHITECTURE.md, AGENT.md run/test commands, backend/frontend skeleton, one end-to-end example with tests), then downstream tasks depend on it; the PM also decomposes DAG subtasks read-only or dispatches directly, developers code in task-isolated worktrees with upstream API contracts injected, and QA drives local servers and browsers for E2E testing, files defects and auto-regresses — one requirement closes in a single cycle.
 - **Trusted unattended pipeline** — independent review model as a pre-merge gate (failures return for rework), idempotent dispatch with TTL leases and stale-lease checks, crash resume without duplicate commits, a human-gated commit/push page, high-risk pre-merge approval (single operator or a quorum via GitLab / GitHub / Feishu / DingTalk, with visual provider setup and per-vendor permission hints), token/cost hard gates, circuit breaker, and an append-only write audit log; pre-merge CI steps and deterministic quality gates (hallucinated dependencies, unhandled async, plaintext secret leaks) block bad changes before the AI review, review findings are verified against real files/lines, every run leaves completion evidence, and a task-level transaction rolls back worktree files plus cleans up task-spawned processes/ports on cancel/error, with one-click manual rollback from the dashboard.
 - **🧭 Adaptive execution** — plan snapshots and dynamic replanning pause downstream tasks instead of cascading failures when assumptions break, the same task type fails twice, or runtime blows past the estimate; external coding CLIs plug in through a harness registry with a JSONL completion contract, with named Claude Code / Codex adapters validated on Windows and Linux.
 - **🧠 Project memory & context** — `ARCHITECTURE.md` architecture blackboard plus `PROJECT_NOTES.md` lessons (injected into every task; archives to `LONG_TERM_MEMORY.md` when full), a requirement-batch clipboard for temporary ports/credentials, summary-based context trimming that keeps early facts alive, read-only `delegate_explore` sub-agents, code graph indexing (`code_map`) and prompt-cache-aware accounting for large repositories and repeated runs.

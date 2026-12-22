@@ -18,6 +18,7 @@ from .egress import MODES as EGRESS_MODES
 from .egress import validate_extra_hosts
 from .harness import HarnessError, HarnessSpec, validate_harness_spec
 from .issues import IssueError, normalize_repo
+from .knowledge import normalize_knowledge_refs
 from .task_sources import SourceError, normalize_task_sources
 from .mirrors import validate_mirrors
 from .model_tiers import REASONING_EFFORT_VALUES
@@ -188,6 +189,9 @@ class ProjectConfig:
     code_graph: dict[str, Any] | None = None
     # 项目级动态重规划覆盖（ORC-01）：只写 enabled/max_replans/time_multiplier
     replan: dict[str, Any] | None = None
+    # 外部知识引用（轻量引用注入）：[{id, title, description, kind, path|url, enabled}]。
+    # None = 配置未写该键（保存时不落盘）；[] = 显式空列表（往返原样保留）。
+    knowledge_refs: list[dict[str, Any]] | None = None
     # 编码执行器：builtin（默认，内部 LLM 工具循环）| external（本机可信 Harness）。
     # external 时必须引用顶层 harnesses 注册表中的条目。
     runner: str = "builtin"
@@ -374,7 +378,7 @@ def validate_harnesses(raw: Any) -> dict[str, HarnessSpec]:
 
 # ---- 多模型 Agent 项目小组（Project Team）角色体系 ----
 
-VALID_AGENT_ROLES = ("pm", "backend", "frontend", "qa",
+VALID_AGENT_ROLES = ("pm", "architect", "backend", "frontend", "qa",
                      "devops", "ui_critic", "security", "custom")
 VALID_TEAM_EXECUTION_MODES = ("parallel_worktree", "sequential")
 
@@ -401,6 +405,18 @@ BUILT_IN_ROLES: dict[str, dict[str, Any]] = {
             "report_bug": False, "browser": False, "dev_server": False, "http_request": False,
         },
         "default_prompt_template": ROLE_PROMPT_TEMPLATES.get("pm", ""),
+    },
+    "architect": {
+        "role": "architect",
+        "label": "系统架构师",
+        "icon": "architecture",
+        "description": "负责从零项目的技术选型、系统架构设计与可运行示例骨架搭建，为后续开发建立统一规范",
+        "produces_code": True,
+        "default_max_turns": 40,
+        "default_tools": {
+            "create_tasks": False, "reassign_task": False, "report_bug": False,
+        },
+        "default_prompt_template": ROLE_PROMPT_TEMPLATES.get("architect", ""),
     },
     "backend": {
         "role": "backend",
@@ -446,7 +462,7 @@ BUILT_IN_ROLES: dict[str, dict[str, Any]] = {
         "role": "custom",
         "label": "自定义专职角色",
         "icon": "extension",
-        "description": "用户自定义扩展专职 Agent 角色（如架构师、运维、数据库工程师等）",
+        "description": "用户自定义扩展专职 Agent 角色（如数据库工程师、技术文档工程师等）",
         "produces_code": True,
         "default_max_turns": 40,
         "default_tools": {
@@ -3553,6 +3569,8 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
             item.get("code_graph"), context=f"项目 {p_name} 的 code_graph")
         p_replan = validate_replan_override(
             item.get("replan"), context=f"项目 {p_name} 的 replan")
+        p_knowledge = normalize_knowledge_refs(
+            item.get("knowledge_refs"), context=f"项目 {p_name} 的 knowledge_refs")
         p_runner = str(item.get("runner") or "builtin").strip().lower()
         if p_runner not in ("builtin", "external"):
             raise ValueError(
@@ -3586,6 +3604,7 @@ def load_config(path: Path, require_api_key: bool = True) -> AppConfig:
                 quality_gate=p_quality,
                 code_graph=p_code_graph,
                 replan=p_replan,
+                knowledge_refs=p_knowledge,
                 runner=p_runner,
                 harness=p_harness,
                 llm=p_llm or None,
@@ -4101,6 +4120,8 @@ def save_config(cfg: AppConfig) -> None:
                    if p.quality_gate and (p.quality_gate.enabled or p.quality_gate.exclude) else {}),
                 **({"code_graph": p.code_graph} if p.code_graph else {}),
                 **({"replan": p.replan} if p.replan else {}),
+                **({"knowledge_refs": p.knowledge_refs}
+                   if p.knowledge_refs is not None else {}),
                 **({"llm": p.llm} if p.llm else {}),
                 **({"review_enabled": p.review_enabled}
                    if p.review_enabled is not None else {}),

@@ -51,7 +51,7 @@ from typing import Any
 # 只读工具：重复读取由 llm.run_task_loop 的只读熔断负责，本模块只记录
 # 「是否产生新信息」，不对其做重复调用判定。
 READ_ONLY_TOOLS = frozenset({
-    "read_file", "list_dir", "find_files", "grep", "read_skill",
+    "read_file", "list_dir", "find_files", "grep", "read_skill", "read_knowledge",
 })
 
 # 轮询类调试工具：等待条件/拉取新日志/查看快照天然会以相同参数反复调用。

@@ -8,15 +8,19 @@ import { parseLogEntries, relTime } from '../utils'
 import type { ProjectT, TaskT } from '../api'
 import { api } from '../api'
 import { tNow as it, tFmt } from '../lang'
+import AgentActivityPanel from '../components/AgentActivityPanel.vue'
 
 function roleIcon(role: string): string {
   const map: Record<string, string> = {
-    pm: 'manage_accounts', backend: 'terminal', frontend: 'palette', qa: 'science',
+    pm: 'manage_accounts', architect: 'architecture', backend: 'terminal',
+    frontend: 'palette', qa: 'science',
   }
   return map[role] || 'smart_toy'
 }
 function roleLabel(role: string): string {
-  const map: Record<string, string> = { pm: 'PM', backend: '后端', frontend: '前端', qa: '测试' }
+  const map: Record<string, string> = {
+    pm: 'PM', architect: it('系统架构师'), backend: '后端', frontend: '前端', qa: '测试',
+  }
   return map[role] || role
 }
 
@@ -544,6 +548,8 @@ async function quickAdd(p: ProjectT): Promise<void> {
         {{ k }}：{{ it('处理 {p0} 任务').replace('{p0}', String(v)) }}
       </NTag>
     </div>
+
+    <AgentActivityPanel />
 
     <div v-if="runningProjects.length" class="grid">
       <NCard v-for="p in runningProjects" :key="p.name" class="proj"

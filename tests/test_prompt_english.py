@@ -58,7 +58,7 @@ def main() -> int:
         "task_prompt": TaskExecutor._build_task_prompt(ex, task, None),
         "harness_prompt": TaskExecutor._build_harness_prompt(ex, task, "# Guide"),
     }
-    for role in ("pm", "backend", "frontend", "devops", "ui_critic", "security", "qa", "custom"):
+    for role in ("pm", "architect", "backend", "frontend", "devops", "ui_critic", "security", "qa", "custom"):
         prompts[f"role_{role}"] = build_role_prompt_extra(
             role, "Dev", {"backend": {"name": "Backend", "role": "backend"}})
 

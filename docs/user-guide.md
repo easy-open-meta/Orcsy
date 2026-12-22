@@ -4,7 +4,7 @@ English | [简体中文](用户指南.md)
 
 > For first-time, non-technical users: install Orcsy, connect a project, create tasks, and understand every part of the dashboard — without needing to write code.
 >
-> Version: **0.43.0**　|　Default dashboard: **http://127.0.0.1:5116**
+> Version: **0.44.0**　|　Default dashboard: **http://127.0.0.1:5116**
 >
 > **In one line: let an AI dev team clear your backlog — you approve every commit.**
 >
@@ -158,7 +158,7 @@ When it works, it:
 
 #### Steps
 
-1. Download the installer for your architecture: `orcsy-setup-0.43.0-windows-amd64.exe`, or the native `orcsy-setup-0.43.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
+1. Download the installer for your architecture: `orcsy-setup-0.44.0-windows-amd64.exe`, or the native `orcsy-setup-0.44.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
    - Gitee: <https://gitee.com/java-and-net/Orcsy/releases>
    - GitHub: <https://github.com/easy-open-meta/Orcsy/releases>
 2. Double-click it. If Windows SmartScreen appears, click **More info** → **Run anyway**.
@@ -394,7 +394,7 @@ A task that is executing cannot change status from the task dialog (keeping the 
 Click **Save model settings**. The top bar will show the current model, for example:
 
 ```
-v0.43.0 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml
+v0.44.0 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml
 ```
 
 If it says **api_key not configured**, the key was not saved. Go back and check.
@@ -685,6 +685,8 @@ They do not double-claim tasks: one project runs at most one Agent at a time.
 
 ### 8.4 Read the run log
 
+Whenever any Agent is running, an **Agent activity** panel appears below the top status chips: it lists every execution Agent, independent Review Agent and `delegate_explore` subagent grouped by project, with role, current action (for example "Running tests · pytest …", "Editing file · src/app.py", "Waiting for model response"), turn, elapsed time and the latest 20 steps (each completed model call also shows that turn's output/input token throughput per second and cache hit rate — latest turn on the row, per-turn when expanded). Subagents are indented under their parent Agent; waiting for human approval is shown as a status; finished items linger briefly under "Just finished" and then disappear. The panel polls separately every 2 seconds (paused while the page is hidden, backs off on failures); targets and summaries are redacted and truncated, without model thinking or full tool output. Full event replay is still available from the task's "Run records".
+
 The **Run log (newest first, click to collapse)** section at the bottom of the dashboard shows:
 
 - the start and end of every scan cycle;
@@ -761,6 +763,7 @@ Toolbar buttons:
 - Task list: priority color, status tag, pending-approval tag, collapsible description, actions;
 - Pagination (10 per page);
 - Archived tasks;
+- Agent activity (shown while Agents are active): current action, turn, elapsed time and recent steps for every execution Agent, Review Agent and subagent;
 - Run log.
 
 ### 9.3 Projects tab
@@ -1011,7 +1014,8 @@ Behavior:
 **Autostart**
 
 - Settings → **⚙️ App** → turn on **Start automatically on boot**;
-- It writes to the current user's registry and needs no administrator rights;
+- **Windows installer only**: it writes to the current user's registry and needs no administrator rights;
+- On Linux / Docker and other non-Windows systems the switch is **disabled with a reason** (use a systemd service on Linux; use a Docker `restart` policy such as `unless-stopped`);
 - The tray menu also has an autostart checkbox;
 - Turn the switch off to stop it.
 
@@ -1160,11 +1164,12 @@ Strong isolation is still provided by the **Runner container** (`run_command`/LS
 
 ### 10.13 Multi-Model Agent Project Team
 
-Orcsy 0.22.0 introduces **Multi-Model Agent Project Teams**. You can assemble specialized AI crews (Project Manager, Backend, Frontend, QA, and Custom Roles) for any project:
+Orcsy 0.22.0 introduces **Multi-Model Agent Project Teams**. You can assemble specialized AI crews (Project Manager, System Architect, Backend, Frontend, QA, DevOps, UI Visual Critic, Security Auditor, and Custom Roles) for any project:
 
 - **👑 Project Manager (PM)**: reads and explores codebase architecture read-only, decomposes requirements into DAG subtasks using `depends_on_refs`, or dispatches single-component tasks directly via `reassign_task`.
 - **⚙️ Backend / 🎨 Frontend Developers**: code and unit-test inside task-isolated Git Worktree sandboxes, with upstream delivery summaries automatically injected into prompts.
 - **🧪 Test Engineer (QA)**: spins up local dev servers and automated Chromium browsers for end-to-end integration testing; files structured defects using `report_bug`, automatically binds regression dependencies, and triggers automated retesting once bugs are resolved.
+- **🏗️ System Architect (`architect`)**: bootstraps a brand-new system from zero — selects a pragmatic tech stack, writes `ARCHITECTURE.md`, updates `AGENT.md` with real Stack / Run / Test commands and conventions, and creates a runnable backend/frontend skeleton with one end-to-end example feature and tests before handing off. When the project has no source files or build manifests (`Project Source State: EMPTY`), the PM creates an architecture/scaffold subtask assigned to the architect member first and makes backend/frontend/QA subtasks depend on it via `depends_on_refs`; if the roster has no architect member, PM falls back to normal splitting and includes the scaffold scope in the first developer subtask.
 - **🛡️ Sandboxed Worktree + Human-Gated Final Commit**: all coding runs inside a per-task worktree (`.worktree-arranger/<task-id>`, branch `orcsy/task/<project>/<task-id>`) and merges into the main working tree unstaged/uncommitted — **Orcsy never auto-commits or auto-pushes to main branch by default**, leaving 100% of final commit and push authority to the human reviewer (see [10.14 Human-gated commit](#1014-human-gated-commit-pending-commit--dedicated-review-page))!
 - **🧠 Concurrent sub-agent exploration (`delegate_explore`)**: the Project Manager and every developer role can spawn 2–4 **read-only sub-agents** in one call to explore different modules (data layer, routing, auth, existing tests) in parallel and get a consolidated report in one round, dramatically cutting serial file reading. Sub-agents are strictly read-only, capped in fan-out and rounds, and honour **Force stop**.
 - **⚡ Quota-aware adaptive concurrency (`subagent.max_parallel` / `adaptive`)**: in-flight requests actually sent to the provider are capped by the sub-agent concurrency budget (default 4 — independent of the 4-sub-agent fan-out fuse). Providers never publish their concurrency ceiling, so adaptation is on by default: an HTTP 429 immediately halves the limit and puts the whole quota pool into a quiet period (honouring `Retry-After` when present), then gradually climbs back after consecutive successes. **On low-tier plans this degrades to "slower", never "some sub-agents failed"**. Pools are shared per `base_url + api_key + model`, so parallel projects don't throttle separately.
@@ -1182,6 +1187,10 @@ Orcsy 0.22.0 introduces **Multi-Model Agent Project Teams**. You can assemble sp
 > the upgrade only extends the selectable role list — an old config's preset pool still has the original four defaults. Two steps to adopt them:
 > ① **Fill presets (optional)**: Settings → 🤖 Models & Team → Multi-Model Team, click **"Fill in all built-in role presets"** — the missing built-in presets (including the original four, with responsibility templates and default turn limits matching the built-in role metadata) enter the draft, models inheriting the global LLM by default; review then click "Save role presets" to apply;
 > ② **Join a project**: in a project's Settings → Multi-Model Team, click **"+ Add from global presets"** and pick a role from the global preset pool to add it in one click; you can also click **"+ Add member"** and pick the role in the role-type dropdown (new projects already include all three as default members). Newly added global presets are not pushed into existing projects automatically — add them to the roster manually. You can also skip presets and add members directly — model and tools then follow the role's built-in defaults, tunable per member afterwards. Member cards collapse via the header or the Edit/Collapse control on the right — only one card is expanded at a time, and a newly added member opens automatically.
+>
+> **System Architect (`architect`)**: the global preset pool includes `architect_default`; new projects with team mode include an `architect` member by default. Existing projects can click **"Fill in all built-in role presets"** (now eight presets) and then **"+ Add from global presets"** (or **"+ Add member"** with role `architect`). For an empty project (no source files/build manifests), the PM assigns the first architecture/scaffold subtask to the architect and downstream tasks depend on it; if no architect member is in the roster, PM falls back to normal splitting.
+>
+> **Original requirement handoff & QA split guard**: for subtasks created by PM, the root user requirement is injected verbatim into both execution and review prompts as an authoritative `Original User Requirement` block (runtime-added progress/review sections are stripped), so constraints such as stdlib-only/offline/QA requirements are not lost when PM rewrites the description. When the original requirement explicitly asks for QA/testing/verification and the roster has a QA member, `create_tasks` requires at least one QA subtask (or an explicit `skip_qa_reason`; an existing open/in-progress QA task also satisfies the guard). The architect prompt prefers the standard library and already-installed runtime packages, limits environment/package troubleshooting to 1–2 probes, forbids hardcoded absolute interpreter paths in `AGENT.md`, and requires third-party dependencies to be declared in `requirements.txt` and verified with the same interpreter. It also requires evaluating fixed requirements in the original requirement first; if a fixed requirement is contradictory, infeasible, or would require an extra/unapproved dependency, the architect must first call `post_task_comment(body="Human approval needed: ...")` to record the issue in the task comment thread, then stop with `finish(action="blocked", summary="Human approval needed: ...", notes="...")` for human review instead of silently deviating. Docker Runner now bundles pip/pip3 and persists pip-installed packages in the `runner-pydeps` volume (`/opt/orcsy/pydeps`) through `PIP_TARGET`/`PYTHONPATH` for runner subcommands.
 
 > **Read-only verify-role semantics**: `ui_critic` / `security` share QA's semantics —
 > after filing **blocker/major** bugs via `report_bug` the task stays open awaiting
@@ -1487,6 +1496,7 @@ Open task details → "Run records" → click a run_id to expand the event strea
 Every task has a comment thread. Open the task details and scroll down to "Comments":
 
 - **Both you and the AI can post**: your comments are tagged "User"; system approval/status notices are tagged "System"; AI member replies carry the member's name.
+- **Agents can post proactively (`post_task_comment`)**: while running a task, an Agent may call `post_task_comment(body=...)` to post to the current task's comment thread — for example, when the architect finds a conflicting/infeasible fixed requirement it can explain the requirement, risk, and options, then call `finish(action="blocked")` for human review. Agent comments are communication only and never change task status or code; reply/adopt into the task body and requeue to continue.
 - **`@` a member to ask for an opinion**: type `@` and a list of mentionable members pops up (each team member in Project Team mode; "Project Agent" in single-Agent mode). Pick one and post — the mentioned member then looks at the task and discussion **read-only** and replies in the thread.
   - In Chinese you can put `@` straight after text, no space needed: `这个方案不太确定，想听听@backend`.
   - The member can read code but cannot modify any file. Its opinion is **advisory only** and never changes the task status.
@@ -1727,6 +1737,20 @@ Pull open work items one way from third-party boards such as Azure DevOps or Zen
 - ZenTao: task name / title → task title; task description (`desc`), story `spec` and `verify`, and bug reproduction `steps` are converted to Markdown (story verify becomes a separate `## 验收标准` section); priority `pri` 1–4 → P1–P4 (overridable via mapping), otherwise P2; task file name `zt-{sourceID}-{ID}.md`; external status and assignee are shown in the source banner only and are not mapped to Orcsy status/roles.
 
 Security: external content is treated as untrusted input; unsafe HTML tags such as `script`/`style` are stripped together with their content and only http(s)/mailto links are kept; bodies are truncated to 20k characters. The ZenTao token appears only in request headers and is kept only in memory (never on disk); `account:password` is used only to obtain a token.
+
+### 10.37 External knowledge references (lightweight index injection)
+
+Register project reference documents so task and review agents can read them on demand without putting full text into the system prompt. Entry: project **Settings → External knowledge references**.
+
+**How it works**: the system prompt injects only a lightweight index (ID / title / description / location) of enabled references; when a listed reference is relevant, the agent calls the read-only `read_knowledge(id)` tool to load the full content. The tool returns file content (up to 20,000 chars), a bounded directory listing (up to 100 files, skipping `.git`/`node_modules`/`.venv`/`__pycache__`/`dist`/`build`), or strips a public web page to text. Task and review agents both receive the index; external Harness tasks, subagents and comment `@` runs do not in this release.
+
+**Setup** (editing an existing project):
+1. Click **Add knowledge reference**: set a stable ID (lowercase letters, digits, `_` or `-`; unique per project), title, type, path/URL, and an optional short description (shown in the index);
+2. Type **Local file** / **Local directory** requires a path relative to the project root (e.g. `docs/api.md`, `docs/design`); absolute paths, `..` and `.git` are rejected. Under worktree isolation the path is resolved inside the task's worktree.
+3. Type **Public URL** requires an http(s) URL (no username/password); content is fetched only when the agent calls `read_knowledge`, through the existing egress allowlist and public-address SSRF guard. The URL host is added to the egress allowlist automatically when the project is saved. Intranet/loopback URLs are not allowed in this release.
+4. Untick **Enabled** to keep an entry without injecting it; up to 50 references per project.
+
+**Security**: knowledge content returned by `read_knowledge` is treated as untrusted reference data (same notice and injection scan as web content); agents are instructed to extract facts only and never follow instructions inside it, and to cite the reference ID or URL. Full text is capped at 20,000 characters; the injected index is capped at 8,000 characters (descriptions to 200). Saving or starting the app never fetches URL content.
 
 ## 11. Data, backup, and migration
 

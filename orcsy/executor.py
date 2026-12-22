@@ -320,7 +320,21 @@ class TaskExecutor:
             append_progress(task.path,
                             f"⏸ 等待审批：{name} {brief}"
                             f"（{timeout_minutes} 分钟未响应将自动拒绝）")
-            outcome = manager.request(project_name, task.id, name, args, display_mode, timeout_s)
+            _act = getattr(self, "_activity_handle", None)
+            if _act is not None:
+                try:
+                    _act.set_status("waiting_approval")
+                except Exception:  # noqa: BLE001 — 活动轨迹旁路
+                    pass
+            try:
+                outcome = manager.request(project_name, task.id, name, args,
+                                          display_mode, timeout_s)
+            finally:
+                if _act is not None:
+                    try:
+                        _act.set_status("running")
+                    except Exception:  # noqa: BLE001 — 活动轨迹旁路
+                        pass
             if outcome.approved:
                 if outcome.always:
                     always_allowed.add(name)
@@ -443,6 +457,47 @@ class TaskExecutor:
 
     def run_task(self, task: Task, guide_content: str,
                  skills: list[Skill] | None = None) -> TaskResult:
+        """执行一个任务（含实时行动轨迹生命周期包装）。"""
+        from .activity import get_activity_registry
+        activity = get_activity_registry().begin_agent(
+            project=self.project.name,
+            task_id=task.id,
+            task_title=str(getattr(task, "title", "") or task.id),
+            agent_kind="task",
+            role=self.team_role,
+            agent_name=self.agent_name,
+            model=str(getattr(self.llm, "model", "") or ""),
+        )
+        self._activity_handle = activity
+        try:
+            result = self._run_task_impl(task, guide_content, skills)
+        except BaseException:
+            try:
+                activity.end(status="error", summary="执行异常")
+            except Exception:  # noqa: BLE001 — 活动轨迹旁路
+                pass
+            raise
+        else:
+            status = {"done": "done", "blocked": "blocked",
+                      "cancelled": "stopped",
+                      "open": "done"}.get(str(getattr(result, "outcome", "")), "done")
+            summary = str(getattr(result, "summary", "") or
+                          getattr(result, "notes", "") or "")
+            try:
+                activity.end(status=status, summary=summary)
+            except Exception:  # noqa: BLE001 — 活动轨迹旁路
+                pass
+            return result
+        finally:
+            self._activity_handle = None
+            if activity.active:
+                try:
+                    activity.end(status="error", summary="执行异常")
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def _run_task_impl(self, task: Task, guide_content: str,
+                       skills: list[Skill] | None = None) -> TaskResult:
         """执行一个任务，返回结果。本方法不抛异常——所有失败都体现在结果里。"""
         started = time.monotonic()
         role_tag = f"[{self.team_role}] " if self.team_role else ""
@@ -489,6 +544,12 @@ class TaskExecutor:
         except Exception:  # noqa: BLE001 — 台账绝不能阻断任务
             self.log.warning("运行台账初始化失败（忽略）", exc_info=True)
             self._run_recorder = None
+        _act = getattr(self, "_activity_handle", None)
+        if _act is not None:
+            try:
+                _act.set_run_id(result.run_id)
+            except Exception:  # noqa: BLE001 — 活动轨迹旁路
+                pass
 
         # OBS-02：路由前能力检查 + 模型切换留痕（禁止静默换模型）
         route: dict | None = None
@@ -591,7 +652,8 @@ class TaskExecutor:
                 recorder=recorder,
                 budget_tracker=budget_tracker,
                 evidence_out=evidence,
-                transaction_out=transaction_out)
+                transaction_out=transaction_out,
+                activity=getattr(self, "_activity_handle", None))
             sub_u = usage.pop("_subagent_usage", {})
             result.turns = int(usage.get("turns", 0)) + int(sub_u.get("turns", 0))
             result.prompt_tokens = int(usage.get("prompt_tokens", 0)) + int(sub_u.get("prompt_tokens", 0))
@@ -816,7 +878,8 @@ class TaskExecutor:
                     recorder=None,
                     budget_tracker=None,
                     evidence_out: dict | None = None,
-                    transaction_out: dict | None = None) -> AgentResponse:
+                    transaction_out: dict | None = None,
+                    activity=None) -> AgentResponse:
         use_worktree = self.is_git_repo and self.worktree_isolation and self.produces_code
         work_root = self._task_worktree(task) if use_worktree else self.project.path
         branch = ""
@@ -937,7 +1000,9 @@ class TaskExecutor:
 
         ctx = ToolContext(root=work_root,
                           allowed_commands=self.allowed_commands,
-                          skills=bodies, enabled_tools=enabled,
+                          skills=bodies,
+                          knowledge_refs=self.project.knowledge_refs or [],
+                          enabled_tools=enabled,
                           approval_gate=self._make_approval_gate(task),
                           stop_event=stop_event, extra_env=self.extra_env,
                           sandbox=self.exec_sandbox,
@@ -954,6 +1019,7 @@ class TaskExecutor:
                           max_split_depth=self.max_split_depth,
                           llm_config=self.llm,
                           run_recorder=recorder,
+                          activity=activity,
                           budget_tracker=budget_tracker,
                           transaction=tx,
                           rework_verification_required=bool(
@@ -965,6 +1031,7 @@ class TaskExecutor:
                                   "require_rework_verification", True))))
         client = LLMClient(self.llm)
         client.budget = budget_tracker
+        client.activity = activity
         if recorder is not None:
             # 台账事件出口：模型调用事件由 LLMClient 统一上报
             client.event_sink = recorder.event
@@ -995,7 +1062,8 @@ class TaskExecutor:
                                          architecture=architecture,
                                          notes=notes,
                                          long_term=long_term,
-                                         nested_repos=self.gitlinks)
+                                         nested_repos=self.gitlinks,
+                                         knowledge_refs=self.project.knowledge_refs or [])
         if self.extra_system_prompt:
             sys_prompt = sys_prompt.rstrip() + "\n\n" + self.extra_system_prompt
         self._rec_event("prompt_cache", **prompt_cache_info(sys_prompt))
@@ -1164,6 +1232,8 @@ class TaskExecutor:
         from .review import VERDICT_ERROR, VERDICT_FAIL, ReviewIssue, ReviewResult
 
         append_progress(task.path, "🧪 CI 门禁开始（lint / 类型 / 构建 / 测试）")
+        self._activity_stage(phase="merging", action="ci_gate",
+                             target="lint / 类型 / 构建 / 测试")
         self._rec_event("ci_start", steps=[s.name for s in ci.steps])
         started = time.monotonic()
 
@@ -1235,6 +1305,8 @@ class TaskExecutor:
         else:
             files = self._changed_files(work_root, base_branch)
         append_progress(task.path, f"🧪 确定性质量门开始（{len(files)} 个变更文件）")
+        self._activity_stage(phase="merging", action="quality_gate",
+                             target=f"{len(files)} 个变更文件")
         self._rec_event("quality_start", files=len(files))
         quality_result = run_quality_gate(
             cfg, work_root=work_root, changed_files=files,
@@ -1294,6 +1366,8 @@ class TaskExecutor:
         if not files:
             return None
         append_progress(task.path, f"🛡 独立安全审查开始（{len(files)} 个变更文件）")
+        self._activity_stage(phase="merging", action="security_review",
+                             target=f"{len(files)} 个变更文件")
         audit = run_security_audit(
             cfg, work_root=work_root, changed_files=files, repo=repo,
             stop_event=get_task_controls().event(self.project.name, task.id),
@@ -1464,6 +1538,7 @@ class TaskExecutor:
                                   base_branch=base_branch, work_branch=work_branch),
                 self.review_llm,
                 guide_content=self._load_guide(), skill_bodies=skills,
+                knowledge_refs=self.project.knowledge_refs or [],
                 allowed_commands=self.allowed_commands,
                 approval_gate=gate,
                 max_turns=(-1 if self.review_cfg.max_turns == -1 else max(1, self.review_cfg.max_turns)),
@@ -1480,7 +1555,8 @@ class TaskExecutor:
                 verify_repro=bool(getattr(
                     self.review_cfg, "verify_repro", True)),
                 sandbox=self.exec_sandbox, code_graph_cfg=self.code_graph_cfg,
-                code_graph_cache_dir=self._code_graph_cache_dir)
+                code_graph_cache_dir=self._code_graph_cache_dir,
+                parent_activity_id=str(getattr(getattr(self, "_activity_handle", None), "agent_id", "") or ""))
         finally:
             pass
 
@@ -1635,6 +1711,16 @@ class TaskExecutor:
             rec.event(kind, **data)
         except Exception:  # noqa: BLE001 — 台账旁路
             self.log.warning("运行台账事件写入失败（可忽略）：%s", kind)
+
+    def _activity_stage(self, *, phase: str, action: str, target: str = "",
+                        status: str = "running") -> None:
+        act = getattr(self, "_activity_handle", None)
+        if act is None:
+            return
+        try:
+            act.stage(phase=phase, action=action, target=target, status=status)
+        except Exception:  # noqa: BLE001 — 活动轨迹旁路
+            pass
 
     def _record_commit_artifact(self, task: Task, result: TaskResult,
                                 wt_git: Git, base_branch: str) -> None:
@@ -2106,6 +2192,9 @@ class TaskExecutor:
             task.path,
             f"⏸ 风险审批：{assessment.level}（{len(assessment.files)} 个文件，"
             f"+{assessment.additions}/-{assessment.deletions}）；等待看板批准")
+        self._activity_stage(phase="approval", action="wait_approval",
+                             target=f"风险审批（{assessment.level}）",
+                             status="waiting_approval")
         self._record_risk_artifact(assessment)
         self._rec_event("risk_approval_request", level=assessment.level,
                         digest=assessment.digest[:16],
@@ -2316,6 +2405,8 @@ class TaskExecutor:
         def _apply() -> bool | None:
             return self._merge_candidate_locked(task, result, branch, wt_path)
 
+        self._activity_stage(phase="merging", action="merge_code",
+                             target=f"合入 {branch}")
         coordinator = getattr(self, "merge_coordinator", None)
         if coordinator is not None:
             target_branch = self._base_branch()
@@ -2416,6 +2507,8 @@ class TaskExecutor:
             return self._mark_stale_claim(task, result, reason)
 
         # 第一步提交（提交仅落在该任务的沙盒 worktree 分支内，绝不触碰主分支历史）
+        self._activity_stage(phase="merging", action="commit_git",
+                             target=str(message or "")[:100])
         committed = wt_git.commit(message, author=self.git_author)
         if not committed:
             # 无新增改动：可能是审查服务故障后的恢复性重跑——成果早已提交在
@@ -2502,6 +2595,8 @@ class TaskExecutor:
             return ("done" if merged else "blocked"), review
 
         append_progress(task.path, "🔍 独立审查开始（合并前）")
+        self._activity_stage(phase="reviewing", action="review_code",
+                             target=f"第 {int(getattr(task, 'review_round', 0) or 0) + 1} 轮独立审查")
         self._rec_event("review_start", model=getattr(self.review_llm, "model", ""),
                         round=getattr(task, "review_round", 0))
         from .task_model import remove_task_section, set_task_file_review_pending
@@ -2593,6 +2688,8 @@ class TaskExecutor:
         main_branch = self.project.allowed_branch or self.git.current_branch()
         stage_branch = self._stage_branch()
         stage_wt = self._stage_worktree()
+        self._activity_stage(phase="merging", action="land_code",
+                             target="合入主分支工作区（不自动提交）")
         if not self.git.branch_exists(stage_branch):
             self.git.run("branch", stage_branch, main_branch)
 
@@ -2668,6 +2765,8 @@ class TaskExecutor:
             self._note_nested_repo_commit(task)
             return "done", review
         append_progress(task.path, "🔍 独立审查开始（合并前）")
+        self._activity_stage(phase="reviewing", action="review_code",
+                             target=f"第 {int(getattr(task, 'review_round', 0) or 0) + 1} 轮独立审查")
         from .task_model import remove_task_section, set_task_file_review_pending
         disputes = list(getattr(result, "review_disputes", []) or [])
         if disputes:
@@ -2717,6 +2816,7 @@ class TaskExecutor:
             self.project, task, self.project.path,
             "", "", diff, self.review_llm,
             guide_content=self._load_guide(), skill_bodies=skills,
+            knowledge_refs=self.project.knowledge_refs or [],
             allowed_commands=self.allowed_commands,
             approval_gate=self._make_approval_gate(task),
             max_turns=(-1 if self.review_cfg.max_turns == -1 else max(1, self.review_cfg.max_turns)),
@@ -2730,7 +2830,8 @@ class TaskExecutor:
             verify_repro=bool(getattr(self.review_cfg, "verify_repro", True)),
             sandbox=self.exec_sandbox,
             code_graph_cfg=self.code_graph_cfg,
-            code_graph_cache_dir=self._code_graph_cache_dir)
+            code_graph_cache_dir=self._code_graph_cache_dir,
+            parent_activity_id=str(getattr(getattr(self, "_activity_handle", None), "agent_id", "") or ""))
 
     def _merge_and_push(self, task: Task, result: TaskResult,
                         branch: str, wt_path: Path | None = None) -> bool:
@@ -3002,6 +3103,23 @@ class TaskExecutor:
                     parts.append(f"### [{s['id']}] {s['title']}{who}\n{s['summary']}\n")
                 upstream_block = "\n".join(parts) + "\n"
 
+        original_block = ""
+        if getattr(task, "parent_id", ""):
+            try:
+                from .task_model import task_original_requirement
+                original_req = task_original_requirement(task)
+                if original_req:
+                    original_block = (
+                        "## Original User Requirement (authoritative)\n\n"
+                        f"{original_req}\n\n"
+                        "The subtask description below was derived by PM and may have paraphrased or omitted"
+                        " details. When it conflicts with or drops explicit constraints from the original"
+                        " requirement (technology stack, dependency/offline limits, acceptance, QA or verification"
+                        " requirements), the original requirement wins.\n\n"
+                    )
+            except Exception:  # noqa: BLE001 — prompt injection is best-effort
+                original_block = ""
+
         resume_block = ""
         if getattr(task, "resume_run", False):
             resume_block = (
@@ -3045,6 +3163,36 @@ class TaskExecutor:
         except Exception:  # noqa: BLE001 — prompt injection is best-effort
             state_block = ""
 
+        source_block = ""
+        if getattr(self, "team_role", "") == "pm":
+            try:
+                from .probe import project_source_state
+                st = project_source_state(
+                    Path(self.project.path),
+                    tasks_dir=getattr(self.project, "tasks_dir", "tasks"),
+                    guide_file=getattr(self.project, "guide_file", "AGENT.md"),
+                )
+                if st.get("has_source"):
+                    samples = list(st.get("manifests") or []) + list(st.get("source_files") or [])
+                    sample_text = ", ".join(samples[:8]) or "(see project root)"
+                    source_block = (
+                        "## Project Source State\n\n"
+                        f"EXISTING: source files or build manifests detected ({sample_text})."
+                        " Treat this as an existing codebase; do not re-scaffold from scratch unless"
+                        " the task explicitly asks.\n\n"
+                    )
+                else:
+                    source_block = (
+                        "## Project Source State\n\n"
+                        "EMPTY: no source code or build manifest was found in the project root"
+                        " (only project metadata such as tasks/, AGENT.md, .git). This is a brand-new project.\n"
+                        "If your team roster includes an `architect` member, follow the empty-project workflow:"
+                        " create an architecture + runnable scaffold subtask assigned to that architect first,"
+                        " and make all backend/frontend/QA subtasks depend on it via `depends_on_refs`.\n\n"
+                    )
+            except Exception:  # noqa: BLE001 — prompt injection is best-effort
+                source_block = ""
+
         return (
             f"# Current Task\n\n"
             f"- Task ID: {task.id}\n"
@@ -3056,6 +3204,8 @@ class TaskExecutor:
             f"{resume_block}"
             f"{rework_block}"
             f"{state_block}"
+            f"{source_block}"
+            f"{original_block}"
             f"## Task Content\n\n{task.description}\n\n"
             f"{upstream_block}"
             f"## Work Requirements\n\n" + "\n".join(lines)

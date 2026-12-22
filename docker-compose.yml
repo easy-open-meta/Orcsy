@@ -31,6 +31,8 @@ services:
       ORCSY_RUNNER_SOCKET: /run/orcsy/runner.sock
       # 给 Agent 的系统提示词用：命令实际在 Linux Runner 内执行（不是 Windows 宿主）
       ORCSY_RUNNER_OS: linux
+      # Runner 子命令的持久 Python 依赖卷（pip 安装进此目录，容器重建不丢）
+      ORCSY_RUNNER_PYDEPS: /opt/orcsy/pydeps
       TZ: Asia/Shanghai # 日志按天归档用本地时区
       # git 提交身份(不设则用镜像内置默认 Orcsy Agent / orcsy@localhost):
       # ORCSY_GIT_NAME: 你的名字
@@ -59,6 +61,8 @@ services:
       # 只挂项目，不挂 /data：Runner 内看不到 config.yaml / API Key
       - ./projects:/projects
       - runner-sock:/run/orcsy
+      # Agent 通过 pip 安装的第三方包持久化（容器重建后仍可用）
+      - runner-pydeps:/opt/orcsy/pydeps
     # 镜像声明了 VOLUME /data；Runner 用空 tmpfs 覆盖，避免 Docker 生成空的
     # 匿名持久卷，也保证 /data 下没有任何 App 数据
     tmpfs:
@@ -70,3 +74,4 @@ services:
 
 volumes:
   runner-sock:
+  runner-pydeps:

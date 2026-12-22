@@ -152,6 +152,7 @@ function roleRunOutcome(run: UsageRoleEntryT): string {
 function roleLabel(role: string): string {
   const map: Record<string, string> = {
     pm: t('项目经理 (PM)'),
+    architect: t('系统架构师'),
     backend: t('后端开发工程师'),
     frontend: t('前端开发工程师'),
     qa: t('测试工程师 (QA)'),

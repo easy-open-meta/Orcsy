@@ -4,6 +4,7 @@
 - create_tasks：将任务拆解为子任务并进行 DAG 依赖闭环/环检测；
 - report_bug：QA 角色缺陷快速提单并挂靠回归前置依赖；
 - reassign_task：PM 角色直接交接指派；
+- post_task_comment：Agent 向当前任务评论区发表评论（人工评审/阻塞说明）；
 - finish：任务结束协议信号；
 - delegate_explore：派出只读子代理并行摸底。
 """
@@ -20,15 +21,38 @@ from .task_model import (
     _set_frontmatter_field,
     append_progress,
     detect_dependency_cycle,
+    extract_original_requirement,
     parse_task_file,
     priority_rank,
     set_task_file_assignee,
+    task_original_requirement,
 )
 
 if TYPE_CHECKING:
     from .tools import ToolContext
 
 log = get_logger("tools.task")
+
+_QA_REQUIREMENT_RE = re.compile(
+    r"(?i)(?:\b(?:qa|pytest|unittest|tests?|testing|verify|verification|acceptance)\b"
+    r"|测试|验证|验收|回归)"
+)
+
+
+def _requirement_asks_qa(requirement: str) -> bool:
+    return bool(_QA_REQUIREMENT_RE.search(requirement or ""))
+
+
+def _has_existing_enabled_qa_task(tasks_dir: Path, team_roles: dict) -> bool:
+    if not tasks_dir.is_dir():
+        return False
+    for p in tasks_dir.glob("*.md"):
+        t = parse_task_file(p)
+        if t.error or t.status not in ("open", "in_progress"):
+            continue
+        if str((team_roles.get(t.assignee) or {}).get("role") or "") == "qa":
+            return True
+    return False
 
 
 class FinishSignal(Exception):
@@ -117,6 +141,37 @@ def tool_create_tasks(ctx: ToolContext, args: dict) -> str:
                 "禁止继续拆分，请使用 reassign_task 直接指派给执行角色。"
             )
 
+    # 原始需求明确要求 QA/测试/验证时，防止 PM 漏建 QA 子任务（可用 skip_qa_reason 豁免）。
+    if ctx.team_roles:
+        has_qa_role = any(
+            str((info or {}).get("role") or "") == "qa"
+            for info in ctx.team_roles.values()
+            if isinstance(info, dict)
+        )
+        if has_qa_role:
+            try:
+                root_req = (task_original_requirement(task)
+                            or extract_original_requirement(getattr(task, "description", "")))
+            except Exception:  # noqa: BLE001 — 守卫读取失败不阻塞拆分
+                root_req = extract_original_requirement(getattr(task, "description", ""))
+            if _requirement_asks_qa(root_req):
+                qa_in_items = any(
+                    isinstance(it, dict)
+                    and str(((ctx.team_roles.get(str(it.get("assignee") or "").strip())
+                               or {}).get("role") or "")) == "qa"
+                    for it in items
+                )
+                skip_reason = str(args.get("skip_qa_reason") or "").strip()
+                if (not qa_in_items
+                        and not skip_reason
+                        and not _has_existing_enabled_qa_task(
+                            Path(task.path).parent, ctx.team_roles)):
+                    return (
+                        "错误：原始需求包含 QA/测试/验证/验收要求，且当前项目小组有可用的 QA 角色；"
+                        "create_tasks 必须包含至少一个指派给 qa 角色的验收/测试子任务（通常依赖实现任务）。"
+                        "如果确实不需要独立 QA 子任务，请传 skip_qa_reason 说明原因。"
+                    )
+
     tasks_dir = Path(task.path).parent
     done_dir = tasks_dir / "done"
     existing_stems = {p.stem for p in tasks_dir.glob("*.md")} if tasks_dir.is_dir() else set()
@@ -175,6 +230,11 @@ def tool_create_tasks(ctx: ToolContext, args: dict) -> str:
                     "必须提供 description 说明审查范围与验收标准（至少 20 字）。"
                     "QA 写清模块/页面范围与验收命令；UI 审查写清 路由/页面清单 × "
                     "视口(1440/375) × 主题(明/暗) 的覆盖矩阵，避免每轮重新猜审查范围。"
+                )
+            if role_type == "architect" and len(description) < 20:
+                return (
+                    f"错误：第 {idx + 1} 个子任务「{title}」指派给 architect，"
+                    "必须提供 description 写明完整需求、技术约束、交付物与验收标准（至少 20 字）。"
                 )
 
         labels_raw = it.get("labels")
@@ -356,7 +416,8 @@ def tool_report_bug(ctx: ToolContext, args: dict) -> str:
 
     fix_roles: set[str] | None = None
     if ctx.team_roles is not None:
-        devs = {k for k, v in ctx.team_roles.items() if v.get("role") not in ("pm", "qa")}
+        devs = {k for k, v in ctx.team_roles.items()
+                if v.get("role") not in ("pm", "qa", "architect")}
         fix_roles = devs if devs else {k for k in ctx.team_roles if k != ctx.current_role}
 
     prepared: list[dict] = []
@@ -559,7 +620,64 @@ def tool_read_task_state(ctx: ToolContext, args: dict) -> str:
     return summary
 
 
+def tool_post_task_comment(ctx: ToolContext, args: dict) -> str:
+    """Append an Agent-authored comment to the current task's comment thread.
+
+    Commenting is communication only: it does not alter task status or code.
+    Use it before finish(action="blocked") when a human decision/approval is needed.
+    """
+    task = ctx.current_task
+    if task is None or getattr(task, "path", None) is None:
+        return "Error: no active task is available to comment on."
+    task_path = Path(task.path)
+    if task_path.parent.name == "done" or str(getattr(task, "status", "") or "") in ("done", "cancelled"):
+        return "Error: archived or terminal tasks are read-only; cannot post a comment."
+    body = str(args.get("body") or "").strip()
+    if not body:
+        return "Error: body must be a non-empty string."
+    try:
+        from .task_comments import MAX_BODY_CHARS, append_comment
+    except Exception as e:  # noqa: BLE001
+        return f"Error: task comment module unavailable: {e}"
+    if len(body) > MAX_BODY_CHARS:
+        return f"Error: comment is too long ({len(body)} chars); maximum is {MAX_BODY_CHARS}."
+    author = _chat_author(ctx)
+    try:
+        rec = append_comment(
+            task_path.parent, task.id,
+            author=author, body=body, mentions=[], kind="comment",
+            run_id=str(getattr(ctx.run_recorder, "run_id", "") or ""),
+        )
+    except Exception as e:  # noqa: BLE001
+        return f"Error: failed to save task comment: {e}"
+    log.info("post_task_comment：%s/%s 由 %s（%d 字）",
+             ctx.project_name or "-", task.id, author.get("id") or "agent", len(body))
+    return (
+        f"Comment posted to task {task.id} (comment id: {rec['id']}). "
+        "Task state is unchanged. If you need a human decision, call finish(action=\"blocked\", ...) next."
+    )
+
+
 TASK_TOOLS: dict[str, tuple[str, dict, object]] = {
+    "post_task_comment": (
+        "Post a comment to the current task's comment thread (visible to the human reviewer and teammates)."
+        " Comments are asynchronous discussion only: they do not change task status, code, or files."
+        " Use it to ask the human for a decision/approval on conflicting or infeasible fixed requirements,"
+        " report a blocker, or record review notes before calling finish(action=\"blocked\", ...)."
+        " When requesting approval, include the requirement, conflict/risk, options, and recommended option;"
+        " write concise English unless the user/task explicitly requires another language.",
+        {
+            "type": "object",
+            "properties": {
+                "body": {
+                    "type": "string",
+                    "description": "Comment text (non-empty, <=4000 chars), plain text/Markdown with concrete context and requested decision.",
+                },
+            },
+            "required": ["body"],
+        },
+        tool_post_task_comment,
+    ),
     "read_task_state": (
         "Read the compact externalized progress state (revision, phase, summary, checkpoints) of the current task. Use it on resume or after context compaction to reload state without replaying the full conversation history.",
         {
@@ -599,7 +717,9 @@ TASK_TOOLS: dict[str, tuple[str, dict, object]] = {
         " 2+ days): split first, then finish(action=split); do not continue implementation after splitting."
         " Subtask titles should include an order prefix (e.g. \"1. Complete model layer\"); descriptions must state"
         " scope, relevant design-doc sections, and runnable acceptance commands (e.g. go build ./internal/model),"
-        " and document verified current state (which files are done and usable) to avoid duplicate work or false damage.",
+        " and document verified current state (which files are done and usable) to avoid duplicate work or false damage."
+        " Preserve explicit user constraints verbatim. If the original requirement asks for QA/testing/verification and"
+        " a QA role is available, you MUST include a QA subtask (or pass skip_qa_reason explaining why none is needed).",
         {
             "type": "object",
             "properties": {
@@ -633,6 +753,8 @@ TASK_TOOLS: dict[str, tuple[str, dict, object]] = {
                 },
                 "close_current": {"type": "boolean",
                                   "description": "Complete and archive the current task after splitting (default true)"},
+                "skip_qa_reason": {"type": "string",
+                                   "description": "Only when the original requirement mentions testing/QA/verification and you intentionally add no QA subtask: explain why a dedicated QA subtask is unnecessary."},
             },
             "required": ["tasks"],
         },
@@ -759,6 +881,7 @@ __all__ = [
     "tool_create_tasks",
     "tool_delegate_explore",
     "tool_finish",
+    "tool_post_task_comment",
     "tool_read_task_state",
     "tool_reassign_task",
     "tool_report_bug",

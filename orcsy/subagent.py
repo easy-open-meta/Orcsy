@@ -79,6 +79,28 @@ def _run_single_subagent(
     log = get_logger(f"subagent.{task.name}")
     start_time = time.monotonic()
     result = SubagentResult(name=task.name, summary="", notes="")
+    stopped = False
+    child_activity = None
+    try:
+        parent_activity = getattr(parent_ctx, "activity", None)
+        if parent_activity is not None:
+            child_activity = parent_activity.spawn_child(
+                display_name=task.name, focus=task.focus,
+                model=getattr(llm_cfg, "model", ""))
+    except Exception:  # noqa: BLE001 — 实时轨迹旁路
+        child_activity = None
+
+    _parent_recorder = getattr(parent_ctx, "run_recorder", None)
+    if _parent_recorder is not None:
+        try:
+            from .runlog import redact_text
+            _parent_recorder.event(
+                "subagent_started", name=task.name,
+                focus=redact_text(task.focus, 200),
+                activity_id=getattr(child_activity, "agent_id", ""),
+                max_turns=int(max_turns or DEFAULT_SUBAGENT_MAX_TURNS))
+        except Exception:  # noqa: BLE001 — 台账旁路
+            pass
 
     sub_ctx = ToolContext(
         root=parent_ctx.root,
@@ -94,6 +116,7 @@ def _run_single_subagent(
         is_subagent=True,
         produces_code=False,
         budget_tracker=getattr(parent_ctx, "budget_tracker", None),
+        activity=child_activity,
     )
 
     paths_hint = (
@@ -109,6 +132,7 @@ def _run_single_subagent(
 
     client = LLMClient(llm_cfg)
     client.budget = getattr(parent_ctx, "budget_tracker", None)
+    client.activity = child_activity
     client.reset(_SUBAGENT_SYSTEM_PROMPT)
 
     try:
@@ -124,6 +148,7 @@ def _run_single_subagent(
         result.notes = resp.notes or resp.summary
         result.success = True
     except TaskStopped:
+        stopped = True
         result.success = False
         result.error = "Task was force-stopped by the user"
         result.summary = "Interrupted"
@@ -139,6 +164,26 @@ def _run_single_subagent(
         result.prompt_tokens = int(client.usage.get("prompt_tokens", 0))
         result.completion_tokens = int(client.usage.get("completion_tokens", 0))
         result.duration_seconds = time.monotonic() - start_time
+        if child_activity is not None:
+            try:
+                child_status = ("stopped" if stopped
+                                else "done" if result.success else "error")
+                child_activity.end(
+                    status=child_status,
+                    summary=result.summary or result.error or "")
+            except Exception:  # noqa: BLE001 — 实时轨迹旁路
+                pass
+        if _parent_recorder is not None:
+            try:
+                _parent_recorder.event(
+                    "subagent_finished", name=task.name,
+                    ok=bool(result.success), stopped=bool(stopped),
+                    turns=int(result.turns), duration_ms=int(result.duration_seconds * 1000),
+                    prompt_tokens=int(result.prompt_tokens),
+                    completion_tokens=int(result.completion_tokens),
+                    activity_id=getattr(child_activity, "agent_id", ""))
+            except Exception:  # noqa: BLE001 — 台账旁路
+                pass
 
     return result
 

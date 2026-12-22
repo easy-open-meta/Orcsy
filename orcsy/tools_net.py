@@ -151,13 +151,14 @@ class _WebFetchReject(Exception):
     """web_fetch 的业务性拒绝（HTTP 状态/内容类型），消息直接回给模型。"""
 
 
-def _fetch_with_guard(client, url: str) -> tuple[int, str, bytearray, str, str]:
+def _fetch_with_guard(client, url: str,
+                      purpose: str = "web_fetch") -> tuple[int, str, bytearray, str, str]:
     """手动重定向循环：每一跳都重过出网白名单与 SSRF 校验（含第 0 跳）。"""
     import httpx
 
     for _hop in range(_MAX_REDIRECT_HOPS):
         # 出网白名单（V1-R6）：重定向目标同样要过闸——否则白名单等同虚设
-        egress_check(url, purpose="web_fetch")
+        egress_check(url, purpose=purpose)
         _assert_public_url(url)
         with client.stream("GET", url) as resp:
             if resp.status_code in _REDIRECT_STATUSES:

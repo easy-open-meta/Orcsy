@@ -40,7 +40,7 @@ const SETTING_GROUPS: SettingGroup[] = [
       { key: 'llm', label: '大模型接入', icon: 'smart_toy',
         desc: 'OpenAI 兼容协议覆盖 DeepSeek / GLM / Kimi / 通义 / Ollama 等；保存后立即生效。' },
       { key: 'profiles', label: '多模型项目小组 (Team)', icon: 'group',
-        desc: '配置 PM / 后端 / 前端 / QA 角色专属大模型与 API Key 预设池，供各项目 Team 引用。' },
+        desc: '配置 PM / 系统架构师 / 后端 / 前端 / QA 等角色专属大模型与 API Key 预设池，供各项目 Team 引用。' },
       { key: 'review', label: '任务审查（Review Agent）', icon: 'rate_review',
         desc: '独立模型合并前审查任务成果；未配置审查模型时审查未启用。' },
       { key: 'comments', label: '任务评论与 @Agent', icon: 'forum',
@@ -438,8 +438,8 @@ const defaultToolCategories = computed(() => [
     key: 'task_collab',
     label: it('任务管理与协议'),
     icon: 'task_alt',
-    description: it('拆解多阶段子任务并在任务完成或受阻时给出结构化答复'),
-    tools: ['create_tasks', 'finish'],
+    description: it('拆解多阶段子任务、发表任务评论并在任务完成或受阻时给出结构化答复'),
+    tools: ['create_tasks', 'post_task_comment', 'finish'],
   },
   {
     key: 'session_bus',
@@ -466,8 +466,8 @@ const defaultToolCategories = computed(() => [
     key: 'external_net',
     label: it('网络与外部知识'),
     icon: 'language',
-    description: it('查阅专业技能库文档、抓取公网页面正文与镜像源延迟测速'),
-    tools: ['read_skill', 'web_fetch', 'speedtest_mirrors'],
+    description: it('查阅专业技能库文档、抓取公网页面正文、读取项目外部知识引用与镜像源延迟测速'),
+    tools: ['read_skill', 'read_knowledge', 'web_fetch', 'speedtest_mirrors'],
   },
 ])
 
@@ -1729,6 +1729,7 @@ const profileTestingId = shallowRef<string | null>(null)
 // 选项标签随语言切换更新（it=tNow 一次性取值，须包 computed）
 const roleSelectOptions = computed(() => [
   { label: it('项目经理 (PM)'), value: 'pm' },
+  { label: it('系统架构师'), value: 'architect' },
   { label: it('后端开发工程师'), value: 'backend' },
   { label: it('前端开发工程师'), value: 'frontend' },
   { label: it('测试工程师 (QA)'), value: 'qa' },
@@ -1740,9 +1741,9 @@ const roleSelectOptions = computed(() => [
 
 function getRoleIcon(role: string): string {
   const map: Record<string, string> = {
-    pm: 'manage_accounts', backend: 'terminal', frontend: 'palette',
-    qa: 'science', devops: 'dns', ui_critic: 'visibility',
-    security: 'gpp_maybe', custom: 'extension',
+    pm: 'manage_accounts', architect: 'architecture', backend: 'terminal',
+    frontend: 'palette', qa: 'science', devops: 'dns',
+    ui_critic: 'visibility', security: 'gpp_maybe', custom: 'extension',
   }
   return map[role] || 'smart_toy'
 }
@@ -1775,6 +1776,13 @@ function syncProfilesDraft(profs: Record<string, any> | undefined): void {
       description: it('负责需求分析、子任务拆分与前后端依赖编排'),
       max_turns: 20, produces_code: false, allow_test_scripts: false,
       extra_prompt: getRoleTemplate('pm'),
+      llm: { provider: '', model: '', base_url: '', api_key: '', api_key_masked: '', api_key_configured: false, reasoning_effort: '' },
+    },
+    architect_default: {
+      id: 'architect_default', name: it('系统架构师'), role: 'architect',
+      description: it('负责从零项目的技术选型、系统架构设计与可运行示例骨架搭建，为后续开发建立统一规范'),
+      max_turns: 40, produces_code: true, allow_test_scripts: false,
+      extra_prompt: getRoleTemplate('architect'),
       llm: { provider: '', model: '', base_url: '', api_key: '', api_key_masked: '', api_key_configured: false, reasoning_effort: '' },
     },
     backend_default: {
@@ -1857,11 +1865,12 @@ function addProfile(): void {
 // 一键按内置角色元数据生成预设进草稿（带内置职责模板与默认轮数），确认保存生效；
 // 已存在的预设跳过不覆盖。
 function fillBuiltinProfiles(): void {
-  // 七个内置角色预设缺哪补哪：id 命名（{role}_default）与后端 BUILT_IN_ROLES
+  // 八个内置角色预设缺哪补哪：id 命名（{role}_default）与后端 BUILT_IN_ROLES
   // （config.py）对齐；默认轮数统一 40（2026-12-03 起全部内置角色默认 40 轮上限），
   // produces_code 逐角色标注；描述沿用设置页既有文案（en/zhTW 已有翻译条目）
   const wanted: Array<{ id: string, role: string, nameKey: string, descKey: string, turns: number, code: boolean }> = [
     { id: 'pm_default', role: 'pm', nameKey: '项目经理 (PM)', descKey: '负责对用户下发的需求进行深度分析、子任务拆分与前后端依赖编排', turns: 40, code: false },
+    { id: 'architect_default', role: 'architect', nameKey: '系统架构师', descKey: '负责从零项目的技术选型、系统架构设计与可运行示例骨架搭建，为后续开发建立统一规范', turns: 40, code: true },
     { id: 'backend_default', role: 'backend', nameKey: '后端开发工程师', descKey: '负责后端服务架构、接口路由、数据库与业务逻辑编码及单元测试', turns: 40, code: true },
     { id: 'frontend_default', role: 'frontend', nameKey: '前端开发工程师', descKey: '负责前端页面组件、状态管理、接口联调与构建校验', turns: 40, code: true },
     { id: 'qa_default', role: 'qa', nameKey: '测试工程师 (QA)', descKey: '负责项目前后端联调验证与 E2E 测试，拥有新建 Bug 任务至项目列表权限', turns: 40, code: false },
@@ -1889,7 +1898,7 @@ function fillBuiltinProfiles(): void {
     editingProfileId.value = added < wanted.length ? Object.keys(profilesDraft.value)[0] : wanted[0].id
     message()?.(tFmt('已补齐 {p0} 个内置角色预设进草稿（模型默认继承全局，检查后点「保存角色预设池」生效）', { p0: added }), 'success')
   } else {
-    message()?.(it('七个内置角色预设均已存在，无需补齐'), 'info')
+    message()?.(it('八个内置角色预设均已存在，无需补齐'), 'info')
   }
 }
 
@@ -2532,10 +2541,16 @@ function clearAuthPwd(): void {
   authPwdClear.value = true
 }
 
+const autostartSupported = computed(() => store.state?.app_autostart?.supported !== false)
+
 async function toggleAutostart(enabled: boolean): Promise<void> {
+  if (!autostartSupported.value) {
+    message()?.(it('当前系统不支持开机自启动（仅 Windows 安装版支持）'), 'warning')
+    return
+  }
   try {
-    await api.autostart(enabled)
-    message()?.(it('开机自启动已') + (enabled ? it('开启') : it('关闭')))
+    const r = await api.autostart(enabled)
+    message()?.(r?.message || (it('开机自启动已') + (enabled ? it('开启') : it('关闭'))))
   } catch (e: any) { message()?.(e.message, 'error') }
   void import('../store').then(m => m.refresh(true))
 }
@@ -3103,7 +3118,7 @@ function profileTierCap(prof: any) {
               <div>
                 {{ it('系统采用') }}<b>{{ it('「全局角色预设池 + 项目小队自由进驻」') }}</b>{{ it('的双层架构：') }}
                 <ul style="margin: 4px 0 0 16px; padding: 0;">
-                  <li><b>{{ it('全局层（此处）') }}</b>{{ it('：统一配置') }} <b>{{ it('项目经理 (PM)') }}</b>、<b>{{ it('后端工程师') }}</b>、<b>{{ it('前端工程师') }}</b>、<b>{{ it('测试工程师 (QA)') }}</b> {{ it('各自绑定的专属大模型（如 DeepSeek-R1、Claude 3.7、GPT-4o）与独立 API 密钥，一次配置后全系统共享；') }}</li>
+                  <li><b>{{ it('全局层（此处）') }}</b>{{ it('：统一配置') }} <b>{{ it('项目经理 (PM)') }}</b>、<b>{{ it('系统架构师') }}</b>、<b>{{ it('后端工程师') }}</b>、<b>{{ it('前端工程师') }}</b>、<b>{{ it('测试工程师 (QA)') }}</b> {{ it('各自绑定的专属大模型（如 DeepSeek-R1、Claude 3.7、GPT-4o）与独立 API 密钥，一次配置后全系统共享；') }}</li>
                   <li><b>{{ it('项目层进驻') }}</b>{{ it('：每个项目可独立决定是否启用小组模式。在「项目」页或「看板」卡片点击') }}<b>{{ it('「设置」→「多模型 Agent 项目小组模式 (Team)」') }}</b>{{ it('即可一键勾选启用小队进驻并自由调整成员名单。') }}</li>
                 </ul>
               </div>
@@ -4837,10 +4852,14 @@ function profileTierCap(prof: any) {
         <div v-if="settingsSection === 'app'">
           <NCard size="small" class="scard">
             <template #header><i class="ms">settings</i> {{ it('应用') }}</template>
-      <label class="checkline">
-        <NSwitch :value="store.state.app_autostart.enabled" @update:value="toggleAutostart" />
-        {{ it('开机自动启动（写入当前用户注册表）') }}
+      <label class="checkline" :title="autostartSupported ? '' : it('当前系统不支持开机自启动（仅 Windows 安装版支持）')">
+        <NSwitch :value="store.state.app_autostart.enabled" :disabled="!autostartSupported"
+                 @update:value="toggleAutostart" />
+        {{ autostartSupported ? it('开机自动启动（写入当前用户注册表）') : it('开机自动启动（仅 Windows 安装版支持）') }}
       </label>
+      <div v-if="!autostartSupported" class="hint" style="margin:6px 0 10px 26px; line-height:1.6;">
+        {{ it('当前系统不支持开机自启动；Linux 可用 systemd 服务，Docker 可用 restart 策略。') }}
+      </div>
       <label class="checkline" style="margin-top:10px">
         <NSwitch v-model:value="updDraft.auto_check" />
         {{ it('启动时自动检查更新（Gitee / GitHub Release 源）') }}
