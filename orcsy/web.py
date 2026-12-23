@@ -593,6 +593,10 @@ class AppState:
         # 模型列表时更新；保存配置时用模型上报值钳制/校验输出与上下文上限——
         # 模型服务端的限制才是真上限。内存态，重启后由下次拉取重建
         self._model_meta: dict[str, dict] = {}
+        # 厂商回报的档位能力缓存：key = capability_key(provider, base_url, model)。
+        # 落盘 state/model_capabilities.json，重启后配置中的模型仍能显示档位。
+        self._model_caps_path = claims_state_dir(config) / "model_capabilities.json"
+        self._model_caps: dict[str, dict] = self._load_model_caps()
         # 盲测评测任务（ECO-01/02）：内存作业表；重启后需重新生成
         self._eval_jobs: dict[str, dict] = {}
         self._eval_lock = threading.Lock()
@@ -1675,6 +1679,8 @@ class AppState:
                 "extra_body": self.config.llm.extra_body,
                 "tool_protocol": self.config.llm.tool_protocol,
             },
+            # 仅当前配置引用到的模型：厂商列表拉取时缓存的档位能力
+            "model_capabilities": self._configured_model_caps(),
             # 全局审查配置：模型掩码同规则（api_key 不出明文）；model_configured
             # = 审查未启用默认态判定（设置页中性提示「配置一个不同模型即开启」）
             "review_cfg": {
@@ -2381,6 +2387,131 @@ class AppState:
         log.info("Web 创建目录 %s", p)
         return {"ok": True, "path": str(p)}
 
+    @staticmethod
+    def _clean_tier_capability(raw: object) -> dict | None:
+        if not isinstance(raw, dict):
+            return None
+        values = raw.get("values")
+        if not isinstance(values, list):
+            values = []
+        vals: list[str] = []
+        seen: set[str] = set()
+        for item in values[:64]:
+            text = str(item or "").strip().lower()
+            if text and text not in seen:
+                seen.add(text)
+                vals.append(text)
+        supported = bool(raw.get("supported")) and bool(vals)
+        return {
+            "supported": supported,
+            "param": str(raw.get("param") or "").strip(),
+            "values": vals if supported else [],
+            "needs_thinking": bool(raw.get("needs_thinking")),
+            "source": str(raw.get("source") or "").strip(),
+        }
+
+    def _load_model_caps(self) -> dict[str, dict]:
+        try:
+            raw = json.loads(self._model_caps_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        out: dict[str, dict] = {}
+        for key, value in raw.items():
+            cap = self._clean_tier_capability(value)
+            if cap is not None:
+                out[str(key)] = cap
+        return out
+
+    def _save_model_caps(self) -> None:
+        try:
+            self._model_caps_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._model_caps_path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(self._model_caps, ensure_ascii=False),
+                           encoding="utf-8")
+            os.replace(tmp, self._model_caps_path)
+        except OSError as e:
+            log.warning("模型档位能力缓存写入失败（忽略）：%s", e)
+
+    def _remember_model_caps(self, provider: str, base_url: str,
+                             models: list[dict]) -> None:
+        from .model_tiers import capability_key
+        for m in models:
+            mid = str(m.get("id") or "").strip()
+            if not mid:
+                continue
+            cap = self._clean_tier_capability(m.get("tier"))
+            if cap is None:
+                cap = {"supported": False, "param": "", "values": [],
+                       "needs_thinking": False, "source": ""}
+            key = capability_key(provider, base_url, mid)
+            self._model_caps.pop(key, None)
+            self._model_caps[key] = cap
+        while len(self._model_caps) > 5000:
+            self._model_caps.pop(next(iter(self._model_caps)), None)
+        self._save_model_caps()
+
+    def _configured_model_caps(self) -> dict[str, dict]:
+        """当前配置实际引用到的模型 → 厂商回报的档位能力（state 只带这些）。"""
+        try:
+            from .config import (
+                resolve_llm,
+                resolve_review_llm,
+                resolve_project_team_members,
+            )
+            from .model_tiers import capability_key
+            llms: list[object] = [self.config.llm]
+            if self.config.review.llm is not None:
+                llms.append(self.config.review.llm)
+            for prof in self.config.agent_profiles.values():
+                if prof.llm:
+                    try:
+                        llms.append(resolve_llm(
+                            self.config.llm, prof.llm,
+                            context=f"预设 {prof.id} 的 llm"))
+                    except Exception:  # noqa: BLE001 — 单条异常不影响状态输出
+                        pass
+            for proj in self.config.projects:
+                if proj.llm:
+                    try:
+                        llms.append(resolve_llm(
+                            self.config.llm, proj.llm,
+                            context=f"项目 {proj.name} 的 llm"))
+                    except Exception:  # noqa: BLE001
+                        pass
+                if proj.review_llm:
+                    try:
+                        resolved_review = resolve_review_llm(
+                            self.config.review, proj.review_llm,
+                            context=f"项目 {proj.name} 的 review_llm")
+                        if resolved_review is not None:
+                            llms.append(resolved_review)
+                    except Exception:  # noqa: BLE001
+                        pass
+                try:
+                    team = resolve_project_team_members(
+                        proj, self.config.agent_profiles,
+                        self.config.llm, self.config.tools)
+                    for member in team.values():
+                        llms.append(member.get("llm"))
+                except Exception:  # noqa: BLE001
+                    pass
+            out: dict[str, dict] = {}
+            for llm in llms:
+                if llm is None:
+                    continue
+                key = capability_key(
+                    getattr(llm, "provider", ""),
+                    getattr(llm, "base_url", ""),
+                    getattr(llm, "model", ""))
+                cap = self._model_caps.get(key)
+                if cap is not None:
+                    out[key] = cap
+            return out
+        except Exception:  # noqa: BLE001 — 状态输出旁路
+            return {}
+
     def fetch_models(self, data: dict) -> dict:
         """拉取大模型服务的模型列表（请求体缺省时回退到已保存的接入配置）。"""
         llm = self.config.llm
@@ -2408,6 +2539,8 @@ class AppState:
         for m in models:
             if m["context_window"] is not None or m["max_output_tokens"] is not None:
                 self._model_meta[str(m["id"])] = m
+        # 缓存厂商回报的档位能力（仅这份列表里的模型会显示档位选择）
+        self._remember_model_caps(provider, base_url, models)
         return {"ok": True, "models": models}
 
     def test_model(self, data: dict) -> dict:

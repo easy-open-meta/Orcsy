@@ -21,8 +21,9 @@ llm:
   max_tokens: 8192
   max_context_tokens: 131072 # 模型上下文窗口（tokens）；看板选模型时可自动填充
   enable_thinking: false     # 请求侧开启模型思考（anthropic 必须；多数兼容服务默认返回）
-  reasoning_effort: ""       # 模型推理档位：留空=不传；low/medium/high
-                             # （openai 推理模型映射 reasoning_effort；anthropic 需开启思考，按 25%/50%/75% 分配 thinking 预算）
+  reasoning_effort: ""       # 模型推理档位：仅模型列表回报 reasoning_levels/
+                             # supported_reasoning_levels 时看板才显示选项；留空=不传
+                             # （OpenAI 兼容映射 reasoning_effort；anthropic 映射 thinking 预算比例，需开启思考）
   timeout_seconds: 300       # 单次模型请求超时（秒）；-1 = 不超时（挂起时看板「强制停止」
                              # 可打断）；思考型模型/长任务建议 600~900 或 -1
   retry_count: 5             # 厂商故障（429/5xx/超时/网络）原地重试次数（不含首次；0 = 不重试）

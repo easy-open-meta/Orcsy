@@ -6,11 +6,13 @@ import { beginRestartWait, openDirBrowser, settingsSection, store } from '../sto
 import { cmpVersion, fmtTokens, fmtVer } from '../utils'
 import { miIcon } from '../mi'
 import { tNow as it, tFmt } from '../lang'
-import { tierCapability, tierHintText, tierSelectOptions, type ReasoningEffort } from '../modelTiers'
+import { lookupTierCapability, recordModelTierCaps, tierHintText, tierSelectOptions, type ReasoningEffort, type TierCapability } from '../modelTiers'
 import ProviderHelp from '../components/ProviderHelp.vue'
 import ProviderPermissionHelp from '../components/ProviderPermissionHelp.vue'
 
 const message = () => window.$message
+// 本会话内从厂商模型列表拿到的档位能力（按 provider|base_url|model 缓存）
+const fetchedTierCaps = reactive<Record<string, TierCapability>>({})
 
 const secretStore = computed(() => store.state?.secret_store)
 const secretStoreLabel = computed(() => {
@@ -1924,6 +1926,7 @@ async function fetchProfileModelList(pid: string): Promise<void> {
   profileFetchingId.value = pid
   try {
     const r = await api.models(eff)
+    recordModelTierCaps(fetchedTierCaps, eff.provider, eff.base_url, r.models)
     for (const m of r.models) {
       if (m.id && !modelSpecs.value.some(existing => existing.id === m.id)) {
         modelSpecs.value.push(m)
@@ -1974,15 +1977,17 @@ async function saveProfiles(): Promise<void> {
         allow_test_scripts: !!p.allow_test_scripts,
         extra_prompt: p.extra_prompt.trim(),
       }
+      const profCap = profileTierCap(p)
+      const profTier = validTierFor(profCap, p.llm?.reasoning_effort || '')
       if (p.llm && (p.llm.model.trim() || p.llm.provider || p.llm.base_url.trim()
-          || p.llm.reasoning_effort || profilesTouchedKeys[pid])) {
+          || profTier || profilesTouchedKeys[pid])) {
         const mObj: any = {}
         if (p.llm.provider) mObj.provider = p.llm.provider
         if (p.llm.model.trim()) mObj.model = p.llm.model.trim()
         if (p.llm.base_url.trim()) mObj.base_url = p.llm.base_url.trim()
         if (profilesTouchedKeys[pid]) mObj.api_key = p.llm.api_key || ''
         if (p.llm.tool_protocol) mObj.tool_protocol = p.llm.tool_protocol
-        if (p.llm.reasoning_effort) mObj.reasoning_effort = p.llm.reasoning_effort
+        if (profTier) mObj.reasoning_effort = profTier
         pData.llm = mObj
       }
       payload[pid] = pData
@@ -2014,8 +2019,7 @@ async function saveLlm(): Promise<void> {
       temperature: draft.temperature,
       max_tokens: draft.max_tokens, max_context_tokens: draft.max_context_tokens,
       enable_thinking: draft.enable_thinking,
-      reasoning_effort: tierCapability(draft.provider, draft.model).supported
-        ? draft.reasoning_effort : '',
+      reasoning_effort: validTierFor(llmTierCap.value, draft.reasoning_effort),
       timeout_seconds: draft.timeout_seconds,
       retry_count: draft.retry_count,
       retry_cooldown_seconds: draft.retry_cooldown_seconds,
@@ -2073,8 +2077,7 @@ async function saveReview(): Promise<void> {
       base_url: reviewDraft.base_url.trim(),
       model: reviewDraft.model.trim(),
       enable_thinking: reviewDraft.enable_thinking,
-      reasoning_effort: tierCapability(reviewDraft.provider, reviewDraft.model).supported
-        ? reviewDraft.reasoning_effort : '',
+      reasoning_effort: validTierFor(reviewTierCap.value, reviewDraft.reasoning_effort),
       ...(reviewKeyTouched.value ? { api_key: reviewDraft.api_key.trim() } : {}),
       ...(reviewDraft.tool_protocol ? { tool_protocol: reviewDraft.tool_protocol } : {}),
     } : null
@@ -2113,6 +2116,8 @@ async function fetchReviewModelList(): Promise<void> {
       model: reviewDraft.model.trim(),
     })
     reviewModelOptions.value = r.models
+    recordModelTierCaps(fetchedTierCaps, reviewDraft.provider,
+      reviewDraft.base_url.trim() || store.state?.llm?.base_url || '', r.models)
     message()?.(tFmt('已获取 {p0} 个模型', { p0: r.models.length }))
   } catch (e: any) { message()?.(e.message, 'error') }
   finally { reviewFetching.value = false }
@@ -2936,6 +2941,8 @@ async function fetchModels(): Promise<void> {
       provider: draft.provider, base_url: draft.base_url.trim(), api_key: draft.api_key.trim(),
     })
     modelSpecs.value = r.models
+    recordModelTierCaps(fetchedTierCaps, draft.provider,
+      draft.base_url.trim() || store.state?.llm?.base_url || '', r.models)
     message()?.(tFmt('已获取 {p0} 个模型：在「模型」框下拉选择，规格自动填充', { p0: r.models.length }))
   } catch (e: any) { message()?.(e.message, 'error') }
   finally { fetching.value = false }
@@ -2956,7 +2963,12 @@ async function testModel(): Promise<void> {
 
 function onModelPick(v: string | null): void {
   draft.model = (v || '').trim()
-  if (!tierCapability(draft.provider, draft.model).supported) draft.reasoning_effort = ''
+  const cap = lookupTierCapability(
+    draft.provider, draft.base_url.trim() || store.state?.llm?.base_url || '', draft.model,
+    fetchedTierCaps, savedTierCaps.value)
+  if (!cap.supported || !cap.values.includes(String(draft.reasoning_effort || '').toLowerCase())) {
+    draft.reasoning_effort = ''
+  }
   if (!draft.model) return
   const m = modelSpecs.value.find(x => x.id.toLowerCase() === draft.model.toLowerCase())
   if (!m) return
@@ -2976,16 +2988,31 @@ const protocolOptions = computed(() => [
   { label: it('text — 文本协议兜底（解析器互斥的中转用）'), value: 'text' },
 ])
 
-// ---- 模型推理档位（仅对支持的厂商模型显示） ----
+// ---- 模型推理档位（仅厂商模型列表回报能力的模型显示） ----
 const mainThinkingEnabled = computed(() => !!store.state?.llm?.enable_thinking)
-const overrideTierOptions = computed(() => tierSelectOptions(it('继承上级（留空）')))
-const tierOptions = computed(() => tierSelectOptions())
-const llmTierCap = computed(() => tierCapability(draft.provider, draft.model))
-const reviewTierCap = computed(() => tierCapability(reviewDraft.provider, reviewDraft.model))
-function profileTierCap(prof: any) {
+const savedTierCaps = computed(() => store.state?.model_capabilities || {})
+const llmTierCap = computed(() => lookupTierCapability(
+  draft.provider, draft.base_url.trim() || store.state?.llm?.base_url || '', draft.model,
+  fetchedTierCaps, savedTierCaps.value))
+const reviewTierCap = computed(() => lookupTierCapability(
+  reviewDraft.provider, reviewDraft.base_url.trim() || store.state?.llm?.base_url || '',
+  reviewDraft.model.trim(),
+  fetchedTierCaps, savedTierCaps.value))
+const tierOptions = computed(() => tierSelectOptions(llmTierCap.value))
+const reviewTierOptions = computed(() => tierSelectOptions(reviewTierCap.value))
+function profileTierCap(prof: any): TierCapability {
   const provider = prof?.llm?.provider || store.state?.llm?.provider || 'openai'
   const model = prof?.llm?.model || store.state?.llm?.model || draft.model || ''
-  return tierCapability(provider, model)
+  const baseUrl = (prof?.llm?.base_url || '').trim()
+    || draft.base_url.trim() || store.state?.llm?.base_url || ''
+  return lookupTierCapability(provider, baseUrl, model, fetchedTierCaps, savedTierCaps.value)
+}
+function profileTierOptions(prof: any) {
+  return tierSelectOptions(profileTierCap(prof), it('继承上级（留空）'))
+}
+function validTierFor(cap: TierCapability, value: string): string {
+  const v = String(value || '').trim().toLowerCase()
+  return cap.supported && cap.values.includes(v) ? v : ''
 }
 </script>
 
@@ -3199,7 +3226,7 @@ function profileTierCap(prof: any) {
                   <div class="frow" v-if="profileTierCap(prof).supported" style="margin-top: 8px">
                     <div class="f1">
                       <label>{{ it('模型推理档位（留空继承上级）') }}</label>
-                      <NSelect v-model:value="prof.llm.reasoning_effort" :options="overrideTierOptions"
+                      <NSelect v-model:value="prof.llm.reasoning_effort" :options="profileTierOptions(prof)"
                                :disabled="profileTierCap(prof).needsThinking && !mainThinkingEnabled" />
                       <div class="hint">{{ tierHintText(profileTierCap(prof)) }}</div>
                     </div>
@@ -3993,7 +4020,7 @@ function profileTierCap(prof: any) {
         <div class="frow" v-if="reviewTierCap.supported" style="margin-bottom: 10px">
           <div class="f1">
             <label>{{ it('模型推理档位 reasoning_effort（仅支持的厂商模型显示）') }}</label>
-            <NSelect v-model:value="reviewDraft.reasoning_effort" :options="tierOptions"
+            <NSelect v-model:value="reviewDraft.reasoning_effort" :options="reviewTierOptions"
                      :disabled="reviewTierCap.needsThinking && !reviewDraft.enable_thinking" />
             <div class="hint">{{ tierHintText(reviewTierCap) }}</div>
           </div>

@@ -845,6 +845,8 @@ export interface AppStateT {
   update?: ProjectT['update']
   /** 上次升级结果：后端一次性曝光（读后即清）；ok=false 时弹窗并已自动打开安装日志 */
   update_result?: { ok: boolean; message?: string } | null
+  /** 当前配置模型 → 厂商模型列表回报的档位能力（仅含被配置引用的模型） */
+  model_capabilities?: Record<string, ModelTierCapabilityT>
   llm: {
     provider: 'openai' | 'anthropic'
     model: string
@@ -856,8 +858,8 @@ export interface AppStateT {
     max_tokens: number
     max_context_tokens: number
     enable_thinking: boolean
-    /** 模型推理档位：空=不传；low/medium/high */
-    reasoning_effort?: 'low' | 'medium' | 'high' | ''
+    /** 模型推理档位：空=不传；取值来自厂商模型列表回报 */
+    reasoning_effort?: string
     timeout_seconds: number
     /** 厂商故障（429/5xx/超时/网络）原地重试次数（不含首次） */
     retry_count: number
@@ -873,7 +875,7 @@ export interface AppStateT {
     enabled: boolean
     tool_protocol?: 'native' | 'text'
     enable_thinking?: boolean
-    reasoning_effort?: 'low' | 'medium' | 'high' | ''
+    reasoning_effort?: string
     model_configured: boolean
     provider: 'openai' | 'anthropic'
     model: string
@@ -1185,10 +1187,19 @@ export interface AppStateT {
   log_tail: string
 }
 
+export interface ModelTierCapabilityT {
+  supported: boolean
+  param: string
+  values: string[]
+  needs_thinking: boolean
+  source?: string
+}
+
 export interface ModelInfo {
   id: string
   context_window: number | null
   max_output_tokens: number | null
+  tier?: ModelTierCapabilityT
 }
 
 /** 镜像源类别（go_dist=Go 安装包 / goproxy / npm / pip / node_dist / jdk / python_dist） */

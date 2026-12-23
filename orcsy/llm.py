@@ -35,9 +35,8 @@ from .logging_setup import get_logger
 from .loop_guard import PROGRESS_TOOLS, LoopGuard
 from .masking import MaskingSession
 from .model_tiers import (
-    REASONING_EFFORT_VALUES,
     anthropic_thinking_budget,
-    is_openai_reasoning_model,
+    reasoning_tier_capability,
 )
 from .tools import (
     FinishSignal,
@@ -349,8 +348,7 @@ def generate_commit_message(provider: str, base_url: str, api_key: str,
         payload["enable_thinking"] = True
         payload["thinking"] = {"type": "enabled"}
     tier = str(reasoning_effort or "").strip().lower()
-    if (provider == "openai" and tier in REASONING_EFFORT_VALUES
-            and is_openai_reasoning_model(model)):
+    if provider == "openai" and tier:
         payload["reasoning_effort"] = tier
     started = time.monotonic()
     try:
@@ -469,6 +467,7 @@ def list_models(provider: str, base_url: str, api_key: str,
             "id": mid,
             "context_window": m.get("context_window"),
             "max_output_tokens": m.get("max_output_tokens"),
+            "tier": reasoning_tier_capability(provider, mid, m),
         })
     models.sort(key=lambda x: x["id"])
     return models
@@ -1820,10 +1819,9 @@ class LLMClient:
             payload["enable_thinking"] = True
             payload["thinking"] = {"type": "enabled"}
         tier = str(getattr(self.cfg, "reasoning_effort", "") or "").strip().lower()
-        if (tier in REASONING_EFFORT_VALUES
-                and is_openai_reasoning_model(self.cfg.model)):
-            # 仅对已知支持的 OpenAI 推理模型发送标准 reasoning_effort，
-            # 避免向严格校验未知字段的服务注入参数；extra_body 最后合并可覆盖
+        if tier:
+            # 仅在模型列表明确回报档位并保存配置后才会出现该值；不同厂商
+            # 的线协议由 provider 决定，OpenAI 兼容面统一发 reasoning_effort。
             payload["reasoning_effort"] = tier
         if use_tools and self.cfg.tool_protocol != "text":
             payload["tools"] = tool_definitions_openai(self._enabled_tools)
@@ -1958,11 +1956,12 @@ class LLMClient:
             "max_tokens": self.cfg.max_tokens,
             "temperature": self.cfg.temperature,
         }
-        if self.cfg.enable_thinking:
+        tier = str(getattr(self.cfg, "reasoning_effort", "") or "").strip().lower()
+        if self.cfg.enable_thinking and tier not in ("none", "off", "disabled"):
             # extended thinking 必须显式开启，模型才会返回 thinking 块；
             # 官方约束：budget_tokens ≥ 1024 且 < max_tokens，temperature 固定 1
             # （直接省略 temperature，API 默认即为 1）。档位映射为预算比例：
-            # low 25% / medium（或缺省）50% / high 75% of max_tokens
+            # low 25% / medium（或缺省）50% / high 75% / xhigh 85% / max 90%
             if self.cfg.max_tokens < 2048:
                 raise LLMError("开启模型思考需要 max_tokens ≥ 2048（思考预留至少 1024）")
             payload["thinking"] = {

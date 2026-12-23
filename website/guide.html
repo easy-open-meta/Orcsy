@@ -201,7 +201,7 @@ footer{border-top:1px solid var(--line);padding:36px 0 44px;color:var(--faint);f
 <blockquote>
 <p>面向第一次接触 Orcsy
 的普通使用者：不需要懂编程，也能完成安装、接入项目、创建任务，并看懂看板上的每一条信息。</p>
-<p>适用版本：<strong>0.44.0</strong>　|　默认看板地址：<strong><a
+<p>适用版本：<strong>0.44.1</strong>　|　默认看板地址：<strong><a
 href="http://127.0.0.1:5116">http://127.0.0.1:5116</a></strong></p>
 <p><strong>一句话：把积压的任务交给 AI 开发小组，最终提交仍由你确认。</strong></p>
 </blockquote>
@@ -419,9 +419,9 @@ GLM、Kimi、OpenAI、通义千问等）；</li>
 </ul>
 <h4 id="安装步骤">安装步骤</h4>
 <ol type="1">
-<li>打开项目发布页，按机器架构下载安装包：<code>orcsy-setup-0.44.0-windows-amd64.exe</code>；ARM64
+<li>打开项目发布页，按机器架构下载安装包：<code>orcsy-setup-0.44.1-windows-amd64.exe</code>；ARM64
 机器可优先用原生
-<code>orcsy-setup-0.44.0-windows-arm64.exe</code>（amd64 包也能在 ARM64
+<code>orcsy-setup-0.44.1-windows-arm64.exe</code>（amd64 包也能在 ARM64
 Win11 上通过仿真安装运行）。
 <ul>
 <li>Gitee：<a
@@ -771,11 +771,7 @@ Anthropic 兼容服务选 <code>anthropic</code></td>
 <tr>
 <td>模型推理档位 reasoning_effort</td>
 <td>自动（留空）</td>
-<td>仅支持的厂商模型显示：OpenAI 推理模型（gpt-5 / o1 / o3 / o4 等）映射为请求参数
-<code>reasoning_effort</code>（<code>low</code> / <code>medium</code> /
-<code>high</code>）；Anthropic 通过 <code>thinking.budget_tokens</code>
-预算比例实现（低 25% / 中 50% / 高 75%，需开启「请求侧开启模型思考」）。其他模型不注入参数，可用
-<code>extra_body</code> 透传；项目、角色预设、小组成员与审查模型可单独覆盖或继承上级</td>
+<td>仅当厂商模型列表明确回报档位元数据（如 <code>reasoning_levels</code> / <code>supported_reasoning_levels</code>）时显示：先点「获取模型列表」缓存能力，选项按厂商回报动态渲染（如 minimal / low / medium / high / xhigh / max），不再按模型名猜测，GPT/Claude 未回报也不显示。OpenAI 兼容服务映射为请求参数 <code>reasoning_effort</code>；Anthropic 映射为 <code>thinking.budget_tokens</code> 预算比例（需开启「请求侧开启模型思考」）。无档位配置不注入参数，仍可用 <code>extra_body</code> 透传；项目、角色预设、小组成员与审查模型可单独覆盖或继承上级</td>
 </tr>
 </tbody>
 </table>
@@ -849,7 +845,7 @@ Anthropic 兼容服务选 <code>anthropic</code></td>
 </ul>
 <h3 id="55-保存">5.5 保存</h3>
 <p>点「保存模型配置」。顶部标题下方会显示当前模型，例如：</p>
-<pre><code>v0.44.0 · 模型 deepseek-chat（openai） · 配置 C:\Users\你\AppData\Roaming\Orcsy\config.yaml</code></pre>
+<pre><code>v0.44.1 · 模型 deepseek-chat（openai） · 配置 C:\Users\你\AppData\Roaming\Orcsy\config.yaml</code></pre>
 <p>如果显示「未配置 api_key」，说明密钥没保存成功，回到设置页检查。</p>
 <hr />
 <h2 id="6-接入你的第一个项目">6. 接入你的第一个项目</h2>

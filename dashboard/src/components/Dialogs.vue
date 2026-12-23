@@ -7,7 +7,7 @@ import { isMobile, viewportHeight } from '../mobile'
 import { miIcon } from '../mi'
 import { beginRestartWait, navigateTo, openTaskView, refresh, ui, store } from '../store'
 import { tNow as t, tFmt } from '../lang'
-import { tierCapability, tierHintText, tierSelectOptions, type ReasoningEffort } from '../modelTiers'
+import { lookupTierCapability, recordModelTierCaps, tierHintText, tierSelectOptions, type ReasoningEffort, type TierCapability } from '../modelTiers'
 import ProjectFormSection from './project/ProjectFormSection.vue'
 import ProviderHelp from './ProviderHelp.vue'
 import TaskComments from './TaskComments.vue'
@@ -22,6 +22,8 @@ const message = ((content: string, type: 'success' | 'warning' | 'error' | 'info
 Object.assign(message, messageApi)
 ;(window as any).$message = message
 ;(window as any).$dialog = useDialog() as any
+// 本会话内从厂商模型列表拿到的档位能力（按 provider|base_url|model 缓存）
+const fetchedTierCaps = reactive<Record<string, TierCapability>>({})
 
 // ---------- 项目对话框 ----------
 interface TaskSourceDraft {
@@ -732,25 +734,41 @@ const pModels = ref<ModelInfo[]>([])
 const pFetching = shallowRef(false)
 const pTesting = shallowRef(false)
 const pModelOptions = computed(() => pModels.value.map(m => ({ label: m.id, value: m.id })))
-// ---- 模型推理档位（仅对支持的厂商模型显示；留空 = 继承上级） ----
-const overrideTierOptions = computed(() => tierSelectOptions(t('继承上级（留空）')))
+// ---- 模型推理档位（仅厂商模型列表回报能力的模型显示；留空 = 继承上级） ----
+const savedTierCaps = computed(() => store.state?.model_capabilities || {})
 const mainThinkingEnabled = computed(() => !!store.state?.llm?.enable_thinking)
 const reviewThinkingEnabled = computed(() => !!store.state?.review_cfg?.enable_thinking)
-const projectTierCap = computed(() => tierCapability(
+function effectiveProjectBase(): string {
+  return pDraft.ll_base.trim() || store.state?.llm?.base_url || ''
+}
+function effectiveProjectReviewBase(): string {
+  return pDraft.review_ll_base.trim() || store.state?.review_cfg?.base_url || store.state?.llm?.base_url || ''
+}
+const projectTierCap = computed(() => lookupTierCapability(
   pDraft.ll_provider || store.state?.llm?.provider || 'openai',
+  effectiveProjectBase(),
   pDraft.ll_model.trim() || store.state?.llm?.model || '',
+  fetchedTierCaps, savedTierCaps.value,
 ))
-const reviewTierCap = computed(() => tierCapability(
+const reviewTierCap = computed(() => lookupTierCapability(
   pDraft.review_ll_provider || store.state?.review_cfg?.provider || 'openai',
+  effectiveProjectReviewBase(),
   pDraft.review_ll_model.trim() || store.state?.review_cfg?.model || '',
+  fetchedTierCaps, savedTierCaps.value,
 ))
-function memberTierCap(m: TeamMemberDraft) {
+function memberTierCap(m: TeamMemberDraft): TierCapability {
   const prof = m.profile ? store.state?.agent_profiles?.[m.profile] : null
-  const projProvider = pDraft.use_llm ? pDraft.ll_provider : ''
-  const projModel = pDraft.use_llm ? pDraft.ll_model.trim() : ''
-  const provider = prof?.llm?.provider || projProvider || store.state?.llm?.provider || 'openai'
-  const model = m.ll_model.trim() || prof?.llm?.model || projModel || store.state?.llm?.model || ''
-  return tierCapability(provider, model)
+  const projProvider = (pDraft.use_llm ? pDraft.ll_provider : '') || store.state?.llm?.provider || 'openai'
+  const provider = prof?.llm?.provider || projProvider || 'openai'
+  const model = m.ll_model.trim() || prof?.llm?.model || (pDraft.use_llm ? pDraft.ll_model.trim() : '')
+    || store.state?.llm?.model || ''
+  const baseUrl = (m.ll_base || '').trim() || (prof?.llm?.base_url || '').trim()
+    || (pDraft.use_llm ? pDraft.ll_base.trim() : '') || store.state?.llm?.base_url || ''
+  return lookupTierCapability(provider, baseUrl, model, fetchedTierCaps, savedTierCaps.value)
+}
+function validTierFor(cap: TierCapability, value: string): string {
+  const v = String(value || '').trim().toLowerCase()
+  return cap.supported && cap.values.includes(v) ? v : ''
 }
 // 选项标签随语言切换更新（tNow 一次性取值，须包 computed）
 const llProviderOptions = computed(() => [
@@ -769,8 +787,10 @@ const effLlm = () => ({
 async function fetchProjectModels(): Promise<void> {
   pFetching.value = true
   try {
-    const r = await api.models(effLlm())
+    const eff = effLlm()
+    const r = await api.models(eff)
     pModels.value = r.models
+    recordModelTierCaps(fetchedTierCaps, eff.provider, eff.base_url, r.models)
     message.success(tFmt('已获取 {p0} 个模型：在「模型」框下拉选择或输入', { p0: r.models.length }))
   } catch (e: any) { message.error(e.message) }
   finally { pFetching.value = false }
@@ -859,8 +879,9 @@ async function fetchMemberModels(m: TeamMemberDraft): Promise<void> {
   memberFetchingId.value = m.id
   try {
     const prof = m.profile ? store.state?.agent_profiles?.[m.profile] : null
-    const provider = prof?.llm?.provider || pDraft.ll_provider || store.state?.llm.provider || 'openai'
-    const baseUrl = (m.ll_base || '').trim() || (prof?.llm?.base_url || '').trim() || pDraft.ll_base.trim() || store.state?.llm.base_url || ''
+    const provider = prof?.llm?.provider || (pDraft.use_llm ? pDraft.ll_provider : '') || store.state?.llm.provider || 'openai'
+    const baseUrl = (m.ll_base || '').trim() || (prof?.llm?.base_url || '').trim()
+      || (pDraft.use_llm ? pDraft.ll_base.trim() : '') || store.state?.llm.base_url || ''
     const apiKey = (m.ll_key || '').trim() || (prof?.llm?.api_key || '').trim() || pDraft.ll_key.trim()
     const r = await api.models({
       provider,
@@ -868,6 +889,7 @@ async function fetchMemberModels(m: TeamMemberDraft): Promise<void> {
       api_key: apiKey,
       model: m.ll_model || prof?.llm?.model || pDraft.ll_model || store.state?.llm.model || '',
     })
+    recordModelTierCaps(fetchedTierCaps, provider, baseUrl, r.models)
     for (const item of r.models) {
       if (item.id && !pModels.value.some(existing => existing.id === item.id)) {
         pModels.value.push(item)
@@ -928,13 +950,16 @@ const reviewKeyPlaceholder = computed(() => {
 async function fetchReviewModels(): Promise<void> {
   rFetching.value = true
   try {
+    const provider = pDraft.review_ll_provider || store.state?.review_cfg?.provider || 'openai'
+    const baseUrl = pDraft.review_ll_base.trim() || store.state?.review_cfg?.base_url || store.state?.llm?.base_url || ''
     const r = await api.models({
-      provider: pDraft.review_ll_provider || store.state?.review_cfg?.provider || 'openai',
-      base_url: pDraft.review_ll_base.trim() || store.state?.review_cfg?.base_url || '',
+      provider,
+      base_url: baseUrl,
       api_key: pDraft.review_ll_key.trim(),
       model: pDraft.review_ll_model.trim() || store.state?.review_cfg?.model || '',
     })
     rModels.value = r.models
+    recordModelTierCaps(fetchedTierCaps, provider, baseUrl, r.models)
     message.success(tFmt('已获取 {p0} 个模型：在「模型」框下拉选择或输入', { p0: r.models.length }))
   } catch (e: any) { message.error(e.message) }
   finally { rFetching.value = false }
@@ -1427,8 +1452,8 @@ async function saveProject(): Promise<void> {
         ...(pDraft.ll_provider ? { provider: pDraft.ll_provider } : {}),
         ...(pDraft.ll_base.trim() ? { base_url: pDraft.ll_base.trim() } : {}),
         ...(pDraft.ll_protocol ? { tool_protocol: pDraft.ll_protocol } : {}),
-        ...(pDraft.ll_reasoning_effort && projectTierCap.value.supported
-          ? { reasoning_effort: pDraft.ll_reasoning_effort } : {}),
+        ...(validTierFor(projectTierCap.value, pDraft.ll_reasoning_effort)
+          ? { reasoning_effort: validTierFor(projectTierCap.value, pDraft.ll_reasoning_effort) } : {}),
         ...(llKeyTouched.value ? { api_key: pDraft.ll_key.trim() } : {}),
         ...(pDraft.ll_model.trim() ? { model: pDraft.ll_model.trim() } : {}),
       } : null,
@@ -1465,8 +1490,8 @@ async function saveProject(): Promise<void> {
         ...(pDraft.review_ll_provider ? { provider: pDraft.review_ll_provider } : {}),
         ...(pDraft.review_ll_base.trim() ? { base_url: pDraft.review_ll_base.trim() } : {}),
         ...(pDraft.review_ll_protocol ? { tool_protocol: pDraft.review_ll_protocol } : {}),
-        ...(pDraft.review_ll_reasoning_effort && reviewTierCap.value.supported
-          ? { reasoning_effort: pDraft.review_ll_reasoning_effort } : {}),
+        ...(validTierFor(reviewTierCap.value, pDraft.review_ll_reasoning_effort)
+          ? { reasoning_effort: validTierFor(reviewTierCap.value, pDraft.review_ll_reasoning_effort) } : {}),
         ...(reviewKeyTouched.value ? { api_key: pDraft.review_ll_key.trim() } : {}),
         ...(pDraft.review_ll_model.trim() ? { model: pDraft.review_ll_model.trim() } : {}),
       } : null,
@@ -1524,8 +1549,7 @@ async function saveProject(): Promise<void> {
             runner: m.runner,
             harness: m.runner === 'external' ? m.harness.trim() : '',
           }
-          const memberTier = m.ll_reasoning_effort && memberTierCap(m).supported
-            ? m.ll_reasoning_effort : ''
+          const memberTier = validTierFor(memberTierCap(m), m.ll_reasoning_effort)
           if (m.ll_model.trim() || m.ll_protocol || m.ll_base.trim() || memberTier || teamMemberKeyTouched[m.id]) {
             const mLlm: any = {}
             if (m.ll_model.trim()) mLlm.model = m.ll_model.trim()
@@ -2999,7 +3023,7 @@ async function newFolder(): Promise<void> {
               </div>
               <div v-if="memberTierCap(m).supported" style="margin-top:6px">
                 <label style="font-size:11px">{{ t('模型推理档位（留空 = 继承预设/项目/全局）') }}</label>
-                <NSelect size="small" v-model:value="m.ll_reasoning_effort" :options="overrideTierOptions"
+                <NSelect size="small" v-model:value="m.ll_reasoning_effort" :options="tierSelectOptions(memberTierCap(m), t('继承上级（留空）'))"
                          :disabled="memberTierCap(m).needsThinking && !mainThinkingEnabled" />
                 <div class="hint">{{ tierHintText(memberTierCap(m)) }}</div>
               </div>
@@ -3058,7 +3082,7 @@ async function newFolder(): Promise<void> {
       <div class="duo" v-if="projectTierCap.supported">
         <div class="f1">
           <label>{{ t('模型推理档位（留空继承全局）') }}</label>
-          <NSelect v-model:value="pDraft.ll_reasoning_effort" :options="overrideTierOptions"
+          <NSelect v-model:value="pDraft.ll_reasoning_effort" :options="tierSelectOptions(projectTierCap, t('继承上级（留空）'))"
                    :disabled="projectTierCap.needsThinking && !mainThinkingEnabled" />
           <div class="hint">{{ tierHintText(projectTierCap) }}</div>
         </div>
@@ -3106,7 +3130,7 @@ async function newFolder(): Promise<void> {
       <div class="duo" v-if="reviewTierCap.supported">
         <div class="f1">
           <label>{{ t('模型推理档位（留空继承全局）') }}</label>
-          <NSelect v-model:value="pDraft.review_ll_reasoning_effort" :options="overrideTierOptions"
+          <NSelect v-model:value="pDraft.review_ll_reasoning_effort" :options="tierSelectOptions(reviewTierCap, t('继承上级（留空）'))"
                    :disabled="reviewTierCap.needsThinking && !reviewThinkingEnabled" />
           <div class="hint">{{ tierHintText(reviewTierCap) }}</div>
         </div>

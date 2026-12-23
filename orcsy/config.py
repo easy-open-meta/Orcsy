@@ -21,7 +21,7 @@ from .issues import IssueError, normalize_repo
 from .knowledge import normalize_knowledge_refs
 from .task_sources import SourceError, normalize_task_sources
 from .mirrors import validate_mirrors
-from .model_tiers import REASONING_EFFORT_VALUES
+from .model_tiers import normalize_reasoning_effort
 from .tool_specs import DEFAULT_ALLOWED_COMMANDS, validate_commands_map, validate_tools_map
 from .transaction import VALID_ROLLBACK_ON
 
@@ -2452,11 +2452,8 @@ def _coerce_llm(data: dict[str, Any], *, require_api_key: bool = False,
     if not base_url.startswith(("http://", "https://")):
         raise ValueError(
             f"{context}.base_url 必须以 http:// 或 https:// 开头（当前：{base_url}）。")
-    reasoning_effort = str(data.get("reasoning_effort") or "").strip().lower()
-    if reasoning_effort and reasoning_effort not in REASONING_EFFORT_VALUES:
-        raise ValueError(
-            f"{context}.reasoning_effort 只能是 low / medium / high 或留空"
-            f"（当前：{data.get('reasoning_effort')}）。")
+    reasoning_effort = normalize_reasoning_effort(
+        data.get("reasoning_effort"), context=context)
     try:
         # 超时 ≤0（如 -1）归一为 -1 = 不超时（无限等待，靠看板强制停止兜底）；
         # 键缺失/空值回退默认 300

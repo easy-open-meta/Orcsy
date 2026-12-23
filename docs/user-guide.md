@@ -4,7 +4,7 @@ English | [简体中文](用户指南.md)
 
 > For first-time, non-technical users: install Orcsy, connect a project, create tasks, and understand every part of the dashboard — without needing to write code.
 >
-> Version: **0.44.0**　|　Default dashboard: **http://127.0.0.1:5116**
+> Version: **0.44.1**　|　Default dashboard: **http://127.0.0.1:5116**
 >
 > **In one line: let an AI dev team clear your backlog — you approve every commit.**
 >
@@ -158,7 +158,7 @@ When it works, it:
 
 #### Steps
 
-1. Download the installer for your architecture: `orcsy-setup-0.44.0-windows-amd64.exe`, or the native `orcsy-setup-0.44.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
+1. Download the installer for your architecture: `orcsy-setup-0.44.1-windows-amd64.exe`, or the native `orcsy-setup-0.44.1-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
    - Gitee: <https://gitee.com/java-and-net/Orcsy/releases>
    - GitHub: <https://github.com/easy-open-meta/Orcsy/releases>
 2. Double-click it. If Windows SmartScreen appears, click **More info** → **Run anyway**.
@@ -364,7 +364,7 @@ Click **Projects & Settings** in the top bar, then find the first card: **🤖 L
 | retry_count | Default `5` | On 429 / 5xx / timeout / network errors the task **stays in progress** and retries (excluding the first attempt; `0` = no retry); it is marked blocked only after the cap is exhausted |
 | retry_cooldown_seconds | Default `0` | Minimum wait before each retry; `0` = built-in exponential backoff (2/4/8/15/30s). Set `60`–`300` for long rate-limit windows |
 | Enable model thinking | Off by default | Only turn on if you want to see the thinking process; unsupported models may fail |
-| Model reasoning tier reasoning_effort | Auto (empty) | Shown only for supported vendor models: OpenAI reasoning models (gpt-5 / o1 / o3 / o4, etc.) map to the `reasoning_effort` request field (low / medium / high); Anthropic maps to `thinking.budget_tokens` fractions (low 25% / medium 50% / high 75%, requires **Enable model thinking on requests**). Other models are left untouched and can use `extra_body` instead; projects, agent profiles, team members and review models can override or inherit from the parent |
+| Model reasoning tier reasoning_effort | Auto (empty) | Shown only when the vendor model list explicitly reports tier metadata (e.g. `reasoning_levels` / `supported_reasoning_levels`): click **Fetch model list** once to cache capabilities, and options are rendered dynamically from the vendor-reported levels (e.g. minimal / low / medium / high / xhigh / max). No more name-based guessing: GPT/Claude models without reported levels stay hidden. OpenAI-compatible services map to the `reasoning_effort` request field; Anthropic maps to `thinking.budget_tokens` fractions (requires **Enable model thinking on requests**). Without a configured tier no field is injected and `extra_body` can still be used; projects, agent profiles, team members and review models can override or inherit from the parent |
 
 Each AI commit-message generation request follows this timeout setting, including `-1` for no timeout; it does not use the short-request caps for connection tests or model-list queries. If generation times out, retry or enter the commit message manually. Task status and workspace contents remain unchanged, so there is no need to reset any task to open.
 
@@ -394,7 +394,7 @@ A task that is executing cannot change status from the task dialog (keeping the 
 Click **Save model settings**. The top bar will show the current model, for example:
 
 ```
-v0.44.0 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml
+v0.44.1 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml
 ```
 
 If it says **api_key not configured**, the key was not saved. Go back and check.
@@ -1180,7 +1180,7 @@ Orcsy 0.22.0 introduces **Multi-Model Agent Project Teams**. You can assemble sp
 - **👁️ UI Visual Critic (`ui_critic`, 0.31.0)**: read-only visual reviewer — renders pages in a real browser (dev server + screenshots/snapshots) and judges layout, spacing, and responsive behaviour; files each visual defect via `report_bug` with severity and viewport details for the frontend to fix, never edits business source itself, and waits for regression after reporting.
 - **🔒 Security Auditor (`security`, 0.31.0)**: read-only security reviewer — static-scans the changed scope, traces user-input-to-sink data flows (SQL injection, access control, hardcoded secrets), and looks up dependency CVEs for changed manifests; confirmed risks are filed via `report_bug` with attack scenario and fix suggestion, theoretical issues without evidence are never blockers.
 - **👥 Two-Tier Configuration**: the global **Multi-Model Team** section configures each role's dedicated model once, and project settings reference it with local overrides; every role ships with a built-in responsibility prompt template you can load with one click or customise.
-- **🎚️ Model reasoning tier**: the global LLM access section, agent profiles, project dedicated models, team members and review models can pick a reasoning tier (shown only for supported vendor models); leave empty to inherit from the parent or use the vendor default, balancing quality and token cost per role.
+- **🎚️ Model reasoning tier**: the global LLM access section, agent profiles, project dedicated models, team members and review models can pick a reasoning tier; **shown only when the vendor model list reports tier metadata** (click "Fetch model list" first; options are generated dynamically from vendor-reported levels, and models without reported levels stay hidden), with no GPT/Claude name-based guessing. Leave empty to inherit from the parent or use the vendor default, balancing quality and token cost per role.
 - **🧵 Candidate patches and single-writer coordinator (ORC-02)**: parallel tasks produce WIP commits on their own worktree branches and register them as candidate patches (`.candidates/<task-id>.json` records source branch, base/HEAD SHA, changed files, role and parallel batch); all writes to the shared stage/main branch run serially through the project-level `MergeCoordinator` using the same merge lock, and candidate provenance is checked before merge so mismatches are rejected; merged/conflict/blocked/error decisions are recorded with increasing coordinator steps in `.candidates/decisions.jsonl` and the run ledger.
 
 > **Adding the three new roles after upgrading from an older version (0.31.0's `devops` / `ui_critic` / `security`)**:

@@ -6,6 +6,11 @@
 
 ## [Unreleased]
 
+## [0.44.1] — 2026-12-23
+
+### 变更
+- **模型推理档位改为严格按厂商模型列表回报显示**：设置页全局/角色预设/项目/成员/审查模型的档位选择不再按 GPT/Claude 模型名硬编码猜测，仅当厂商 `/models` 元数据明确回报 `reasoning_levels` / `supported_reasoning_levels`（含 `reasoning_efforts` 及常见嵌套形态）时显示；选项按厂商回报动态生成（如 minimal/low/medium/high/xhigh/max/ultra 等，不再写死三档）。拉取模型列表时把能力落盘到 `state/model_capabilities.json`，`/api/state` 仅下发当前配置引用到的模型能力，刷新/重启后仍可显示；厂商后续不再回报时自动收敛隐藏。OpenAI 兼容面配置后统一透传 `reasoning_effort`，Anthropic 映射 `thinking.budget_tokens` 预算比例（需开启思考）；无档位配置不注入字段。档位下拉为 none/off/disabled/auto/minimal/xhigh/max/ultra/persistent 补齐中/繁/英标签（未知厂商值仍原样显示）。`tests/test_model_tiers.py` 覆盖元数据解析、动态值校验、缓存落盘/范围过滤与载荷映射。
+
 ## [0.44.0] — 2026-12-23
 
 ### 新增

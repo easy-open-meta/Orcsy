@@ -202,7 +202,7 @@ footer{border-top:1px solid var(--line);padding:36px 0 44px;color:var(--faint);f
 <p>For first-time, non-technical users: install Orcsy, connect a
 project, create tasks, and understand every part of the dashboard —
 without needing to write code.</p>
-<p>Version: <strong>0.44.0</strong>　|　Default dashboard: <strong><a
+<p>Version: <strong>0.44.1</strong>　|　Default dashboard: <strong><a
 href="http://127.0.0.1:5116">http://127.0.0.1:5116</a></strong></p>
 <p><strong>In one line: let an AI dev team clear your backlog — you approve every commit.</strong></p>
 </blockquote>
@@ -467,8 +467,8 @@ required, but then you lose automatic commit/merge).</li>
 <h4 id="steps">Steps</h4>
 <ol type="1">
 <li>Download the installer for your architecture:
-<code>orcsy-setup-0.44.0-windows-amd64.exe</code>, or the native
-<code>orcsy-setup-0.44.0-windows-arm64.exe</code> on ARM64 machines (the
+<code>orcsy-setup-0.44.1-windows-amd64.exe</code>, or the native
+<code>orcsy-setup-0.44.1-windows-arm64.exe</code> on ARM64 machines (the
 amd64 build also installs and runs on ARM64 Windows 11 via emulation).
 <ul>
 <li>Gitee: <a
@@ -848,14 +848,7 @@ models may fail</td>
 <tr>
 <td>Model reasoning tier reasoning_effort</td>
 <td>Auto (empty)</td>
-<td>Shown only for supported vendor models: OpenAI reasoning models
-(gpt-5 / o1 / o3 / o4, etc.) map to the <code>reasoning_effort</code> request
-field (<code>low</code> / <code>medium</code> / <code>high</code>);
-Anthropic maps to <code>thinking.budget_tokens</code> fractions (low 25% /
-medium 50% / high 75%, requires <strong>Enable model thinking on
-requests</strong>). Other models are left untouched and can use
-<code>extra_body</code> instead; projects, agent profiles, team members
-and review models can override or inherit from the parent</td>
+<td>Shown only when the vendor model list explicitly reports tier metadata (e.g. <code>reasoning_levels</code> / <code>supported_reasoning_levels</code>): click <strong>Fetch model list</strong> once to cache capabilities, and options are rendered dynamically from the vendor-reported levels (e.g. minimal / low / medium / high / xhigh / max). No more name-based guessing: GPT/Claude models without reported levels stay hidden. OpenAI-compatible services map to the <code>reasoning_effort</code> request field; Anthropic maps to <code>thinking.budget_tokens</code> fractions (requires <strong>Enable model thinking on requests</strong>). Without a configured tier no field is injected and <code>extra_body</code> can still be used; projects, agent profiles, team members and review models can override or inherit from the parent</td>
 </tr>
 </tbody>
 </table>
@@ -943,7 +936,7 @@ change.</strong></li>
 <h3 id="55-save">5.5 Save</h3>
 <p>Click <strong>Save model settings</strong>. The top bar will show the
 current model, for example:</p>
-<pre><code>v0.44.0 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml</code></pre>
+<pre><code>v0.44.1 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml</code></pre>
 <p>If it says <strong>api_key not configured</strong>, the key was not
 saved. Go back and check.</p>
 <hr />

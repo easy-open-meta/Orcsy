@@ -8,7 +8,7 @@ English | [简体中文](README.zh-CN.md)
 
 Orcsy is a self-hosted agent orchestration system. It turns Markdown tasks — or open Issues from GitHub / Gitee / GitLab / Gitea — into code in isolated git worktrees, runs an independent review and real tests, then waits for you to approve the final commit.
 
-![version](https://img.shields.io/badge/version-0.44.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
+![version](https://img.shields.io/badge/version-0.44.1-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
 
 [Download](https://github.com/easy-open-meta/Orcsy/releases/latest) · [User Guide](docs/user-guide.md) · [Docker Compose](docker-compose.yml)
 
@@ -387,7 +387,7 @@ See `config.example.yaml` at the repo root for the full annotated config (kept i
 
 | Option | Description |
 |---|---|
-| `llm.*` | provider (`openai` compatible / `anthropic`), base_url / model / `api_key_ref` (plaintext only for first-run migration), enable_thinking (request-side model thinking), reasoning_effort (model tier low/medium/high; empty = not sent) |
+| `llm.*` | provider (`openai` compatible / `anthropic`), base_url / model / `api_key_ref` (plaintext only for first-run migration), enable_thinking (request-side model thinking), reasoning_effort (model tier; shown only when the vendor model list reports tiers, empty = not sent) |
 | `scheduler.interval_seconds` / `max_parallel_agents` | Scan interval (default 300 s) / number of parallel Agents |
 | `web.host / port / open_browser` | Dashboard listen address / port (default 5116) / auto-open browser |
 | `logging.retention_days` / `max_total_mb` | Log retention days (default 7) / total size cap MB (default 200); whichever hits first cleans from the oldest |
