@@ -16,6 +16,7 @@ never leak between test files).
 ```bash
 uv run python tests/run_all.py --unit-only              # PR gate (parallel by default)
 uv run python tests/run_all.py --unit-only --jobs 1     # serial debugging
+uv run python tests/run_all.py --unit-only --retries 1 # rerun failed cases once (CI flake)
 uv run python tests/run_all.py --e2e-only               # run e2e suite
 uv run python tests/run_all.py masking                  # filename filter
 uv run python tests/run_all.py --list                   # show discovery/ports/serial flags
@@ -25,7 +26,8 @@ uv run python tests/run_all.py --unit-only \
 ```
 
 Options: `--timeout N` (per test, default 120s), `--jobs N` (default `min(4, CPU)`),
-`--fail-fast`, `--junit-xml`, `--json-report`, `--log-dir`.
+`--fail-fast`, `--retries N` (rerun failed cases up to N extra full rounds; default 0),
+`--junit-xml`, `--json-report`, `--log-dir`.
 
 Scheduling is resource-aware: tests that reference the same local port are never run
 concurrently, and system-level tests marked `# orcsy-test: serial` (or listed in

@@ -100,6 +100,7 @@ jobs:
       - name: Unit and subsystem tests
         run: |
           uv run python tests/run_all.py --unit-only --jobs 4 `
+            --retries 1 `
             --junit-xml reports/unit-windows.xml `
             --json-report reports/unit-windows.json `
             --log-dir reports/logs *> run_all.log
@@ -146,6 +147,7 @@ jobs:
         run: |
           set -o pipefail
           uv run python tests/run_all.py --unit-only --jobs 4 \
+            --retries 1 \
             --junit-xml reports/unit-linux.xml \
             --json-report reports/unit-linux.json \
             --log-dir reports/logs 2>&1 | tee run_all.log

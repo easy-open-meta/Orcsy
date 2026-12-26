@@ -10,6 +10,10 @@ dimensions (Added/Fixed/Changed); for engineering details see the `docs/` design
 
 ## [Unreleased]
 
+### Fixed / 修复
+- **CI 单元门禁偶发连接重置**：并行测试固定端口（5311/5312）在 Windows CI 上偶发连接重置；`tests/run_all.py` 新增 `--retries N`（对失败用例整轮重跑），Windows/Linux CI 单元命令均启用 `--retries 1`，降低偶发失败造成的假红。
+  **中文**：**CI 单元门禁偶发连接重置**：并行测试固定端口（5311/5312）在 Windows CI 上偶发连接重置；`tests/run_all.py` 新增 `--retries N`（对失败用例整轮重跑），Windows/Linux CI 单元命令均启用 `--retries 1`，降低偶发失败造成的假红。
+
 ## [0.45.0] — 2026-12-27
 
 ### Added / 新增

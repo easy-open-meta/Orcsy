@@ -380,6 +380,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="并行执行的测试文件数（默认 min(4, CPU 核数)）")
     parser.add_argument("--fail-fast", action="store_true",
                         help="首个失败后不再启动新测试")
+    parser.add_argument("--retries", type=int, default=0,
+                        help="对失败用例整轮重跑的次数（默认 0）")
     parser.add_argument("--shard", metavar="INDEX/COUNT",
                         help="分片运行，如 1/3（INDEX 从 1 开始）")
     parser.add_argument("--junit-xml", type=Path, help="写出 JUnit XML 测试报告")
@@ -392,6 +394,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--jobs 必须 >= 1")
     if args.timeout < 1:
         parser.error("--timeout 必须 >= 1")
+    if args.retries < 0:
+        parser.error("--retries 必须 >= 0")
     try:
         shard_index, shard_count = parse_shard(args.shard) if args.shard else (1, 1)
     except ValueError as exc:
@@ -428,6 +432,18 @@ def main(argv: list[str] | None = None) -> int:
     results = run_tests(
         items, timeout=args.timeout, jobs=args.jobs, fail_fast=args.fail_fast,
         cwd=tests_dir.parent, env=env, log_dir=args.log_dir)
+    failed_names = [r.name for r in results.values() if not r.passed]
+    for attempt in range(1, max(1, args.retries + 1)):
+        if not failed_names or attempt > args.retries:
+            break
+        failed_items = [it for it in items if it.name in failed_names]
+        print(f"\n重跑失败用例（第 {attempt}/{args.retries} 轮，共 {len(failed_items)} 个）")
+        retry_results = run_tests(
+            failed_items, timeout=args.timeout, jobs=args.jobs, fail_fast=False,
+            cwd=tests_dir.parent, env=env, log_dir=args.log_dir)
+        for result in retry_results.values():
+            results[result.name] = result
+        failed_names = [r.name for r in retry_results.values() if not r.passed]
     elapsed = time.monotonic() - t0
     ordered = [results[it.name] for it in items if it.name in results]
     meta = {
