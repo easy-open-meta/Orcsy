@@ -193,10 +193,12 @@ def _next_reply(payload: dict[str, Any]) -> dict[str, Any]:
 
     task_id = ""
     task_title = ""
-    id_match = re.search(r"(?m)^- Task ID:\s*(.+?)\s*$", text)
+    # 用 [ \t]*(.+)$ 而非 (.+?)\s*$：后者中 .+? 与 \s* 都能匹配空格，长空格串下
+    # 回溯为 O(n²)（ReDoS）。锚定行尾的 (.+)$ 无歧义，尾部空白交给 .strip()。
+    id_match = re.search(r"(?m)^- Task ID:[ \t]*(.+)$", text)
     if id_match:
         task_id = id_match.group(1).strip()
-    title_match = re.search(r"(?m)^- Title:\s*(.+?)\s*$", text)
+    title_match = re.search(r"(?m)^- Title:[ \t]*(.+)$", text)
     if title_match:
         task_title = title_match.group(1).strip()
 

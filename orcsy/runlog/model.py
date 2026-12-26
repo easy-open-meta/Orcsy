@@ -81,8 +81,13 @@ def _json_safe(value: Any) -> Any:
     if isinstance(value, (list, tuple, set)):
         return [_json_safe(v) for v in list(value)[:50]]
     return str(value)[:MAX_PREVIEW_CHARS]
-def redact_text(text: str, limit: int = MAX_PREVIEW_CHARS) -> str:
+def redact_text(text: str, limit: int = MAX_PREVIEW_CHARS,
+                enhanced: bool | None = None) -> str:
     """先截断再脱敏：台账任何自由文本都不得出现密钥原文。
+
+    `enhanced` 透传给 MaskingSession：None 走全局开关，True 强制并入增强键值对
+    规则（密码/令牌键值掩码）——审计等安全关键落盘应传 True，不随看板关闭增强
+    规则而失效。
 
     每次新建 MaskingSession 是有意为之：会话内部维护「原文 ↔ 占位符」映射，
     台账是长期落盘模块，不能把原文缓存在内存里。占位符由内容哈希派生，
@@ -93,7 +98,7 @@ def redact_text(text: str, limit: int = MAX_PREVIEW_CHARS) -> str:
         raw = raw[:limit] + "…"
     try:
         from orcsy.security.masking import MaskingSession
-        return MaskingSession().mask_text(raw)[0]
+        return MaskingSession().mask_text(raw, enhanced=enhanced)[0]
     except Exception:  # noqa: BLE001 — 脱敏失败时宁可不写全文
         return raw
 def _safe_component(name: str) -> str:

@@ -67,11 +67,11 @@ class AuditLog:
             "action": str(action or "unknown")[:120],
             "actor": _safe_actor(actor),
             "ip": str(ip or "")[:80],
-            "target": redact_text(str(target or ""), 240),
+            "target": redact_text(str(target or ""), 240, enhanced=True),
             "result": str(result or "ok")[:40],
             "detail": redact_text(
                 json.dumps(detail, ensure_ascii=False, default=str)
-                if detail is not None else "", 600),
+                if detail is not None else "", 600, enhanced=True),
         }
         try:
             with self._lock:

@@ -104,13 +104,20 @@ def enabled() -> bool:
     return _FLAGS["enabled"]
 
 
-def _active_rules() -> list[tuple[re.Pattern, str, int]]:
-    """当前生效的规则集：(编译正则, 类别名, 掩除分组)。掩除分组 0 = 整段匹配。"""
+def _active_rules(enhanced: bool | None = None) -> list[tuple[re.Pattern, str, int]]:
+    """当前生效的规则集：(编译正则, 类别名, 掩除分组)。掩除分组 0 = 整段匹配。
+
+    `enhanced`：None 走全局 `enhanced_rules` 开关；True 强制并入增强键值对规则
+    （密码/令牌键值掩码），False 强制排除。审计等安全关键落盘应传 True，
+    不随用户在看板把增强规则关掉而失效。
+    """
     if not _FLAGS["enabled"]:
         return []
     rules: list[tuple[re.Pattern, str, int]] = [
         (p, c, 0) for p, c in _HIGH_CONFIDENCE]
-    if _FLAGS["enhanced_rules"]:
+    if enhanced is None:
+        enhanced = _FLAGS["enhanced_rules"]
+    if enhanced:
         rules.extend((p, c, _ENHANCED_VALUE_GROUP) for p, c in _ENHANCED)
     rules.extend((p, c, 0) for p, c in _CUSTOM)
     return rules
@@ -155,13 +162,16 @@ class MaskingSession:
 
     # ---- 出站：原文 → 占位符 ----
 
-    def mask_text(self, text: str) -> tuple[str, int]:
+    def mask_text(self, text: str, enhanced: bool | None = None) -> tuple[str, int]:
         """对一段文本应用当前生效规则，返回 (脱敏后文本, 命中次数)。
+
+        `enhanced` 透传给 `_active_rules`：None 走全局开关，True/False 强制并入/
+        排除增强键值对规则（密码/令牌键值掩码）。
 
         幂等保障：每条规则替换前先把已有占位符换成守卫段（\x00+序号），
         该条替换完立即还原——占位符对规则透明，重复脱敏是恒等变换（无嵌套）。
         """
-        rules = _active_rules()
+        rules = _active_rules(enhanced=enhanced)
         if not rules or not text:
             return text, 0
         hits = 0

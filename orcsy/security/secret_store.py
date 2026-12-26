@@ -208,7 +208,7 @@ class SecretStore:
         except Exception as e:  # noqa: BLE001
             # 已经读到的 Key 不能因为搬不动而丢：照旧返回旧条目，且不记入「已探测」，
             # 下次读取重试接管
-            log.warning("旧版全局凭据条目 %s 接管失败，下次读取重试：%s", key, e)
+            log.warning("旧版全局凭据条目接管失败，下次读取重试：%s", e)
             return legacy
         self._legacy_probed.add(key)
         try:
@@ -216,9 +216,9 @@ class SecretStore:
         except keyring.errors.PasswordDeleteError:
             pass  # 同时启动的另一个实例刚接管过，两边各持一份作用域副本
         except Exception as e:  # noqa: BLE001
-            log.warning("旧版全局凭据条目 %s 删除失败，可在系统凭据管理器中手动删除：%s", key, e)
-        log.info("凭据条目 %s 已从旧版全局条目接管到数据目录 %s（作用域 %s）",
-                 key, self.data_dir, self.scope)
+            log.warning("旧版全局凭据条目删除失败，可在系统凭据管理器中手动删除：%s", e)
+        log.info("凭据条目已从旧版全局条目接管到数据目录 %s（作用域 %s）",
+                 self.data_dir, self.scope)
         return legacy
 
     @property

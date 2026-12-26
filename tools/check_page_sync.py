@@ -29,7 +29,7 @@ EMBEDDED = ROOT / "orcsy" / "web" / "dashboard_html.py"
 
 _SCOPE_ID_RE = re.compile(r"data-v-([0-9a-f]{8})")
 # 内联进单文件的 JS / CSS；其余部分是 HTML 外壳
-_CODE_BLOCK_RE = re.compile(r"(<script\b[^>]*>.*?</script>|<style\b[^>]*>.*?</style>)", re.S)
+_CODE_BLOCK_RE = re.compile(r"(<script\b[^>]*>.*?</script>|<style\b[^>]*>.*?</style>)", re.S | re.IGNORECASE)
 CONTEXT_CHARS = 160
 
 
