@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -16,8 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "."))
 
 from orcsy.config import LLMConfig, ProjectConfig, ReviewConfig
 from orcsy.executor import TaskExecutor
-from orcsy.git_ops import Git
-from orcsy.task_model import parse_task_file, scan_tasks
+from orcsy.git.ops import Git
+from orcsy.tasks.model import parse_task_file
 
 
 class ScriptedLLM:
@@ -434,7 +433,7 @@ def check_squash_merge() -> None:
 
 def check_review_tools_gate() -> None:
     """审查工具面：allow_test_commands 开/关决定 run_command 是否下发。"""
-    from orcsy.prompts import build_review_system_prompt
+    from orcsy.runtime.prompts import build_review_system_prompt
     with tempfile.TemporaryDirectory() as tmp:
         proj = make_git_project(Path(tmp))
         task = make_task(proj)
@@ -469,7 +468,7 @@ def check_review_tools_gate() -> None:
 
 def check_dispute_without_new_evidence_passes() -> None:
     """返工 Agent 申诉且审查未给 rebuttal：同一问题降级，不再阻断合入。"""
-    from orcsy.review import ReviewIssue, issue_id_for
+    from orcsy.runtime.review import ReviewIssue, issue_id_for
 
     with tempfile.TemporaryDirectory() as tmp:
         proj = make_git_project(Path(tmp))
@@ -593,11 +592,11 @@ def _inject(executor: TaskExecutor, task_llm, review_llm) -> None:
     """把替身注入 executor 的任务循环与审查循环。
 
     任务循环在 executor.run_task 的全局命名空间取 LLMClient；审查循环在
-    orcsy.review 的模块命名空间取——两处都要替换。
+    orcsy.runtime.review 的模块命名空间取——两处都要替换。
     """
     client_cls = _patched_client_factory(task_llm, review_llm)
     executor.run_task.__globals__["LLMClient"] = client_cls
-    import orcsy.review as review_mod
+    import orcsy.runtime.review as review_mod
     review_mod.LLMClient = client_cls
 
 

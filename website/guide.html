@@ -201,7 +201,7 @@ footer{border-top:1px solid var(--line);padding:36px 0 44px;color:var(--faint);f
 <blockquote>
 <p>面向第一次接触 Orcsy
 的普通使用者：不需要懂编程，也能完成安装、接入项目、创建任务，并看懂看板上的每一条信息。</p>
-<p>适用版本：<strong>0.44.1</strong>　|　默认看板地址：<strong><a
+<p>适用版本：<strong>0.45.0</strong>　|　默认看板地址：<strong><a
 href="http://127.0.0.1:5116">http://127.0.0.1:5116</a></strong></p>
 <p><strong>一句话：把积压的任务交给 AI 开发小组，最终提交仍由你确认。</strong></p>
 </blockquote>
@@ -419,9 +419,9 @@ GLM、Kimi、OpenAI、通义千问等）；</li>
 </ul>
 <h4 id="安装步骤">安装步骤</h4>
 <ol type="1">
-<li>打开项目发布页，按机器架构下载安装包：<code>orcsy-setup-0.44.1-windows-amd64.exe</code>；ARM64
+<li>打开项目发布页，按机器架构下载安装包：<code>orcsy-setup-0.45.0-windows-amd64.exe</code>；ARM64
 机器可优先用原生
-<code>orcsy-setup-0.44.1-windows-arm64.exe</code>（amd64 包也能在 ARM64
+<code>orcsy-setup-0.45.0-windows-arm64.exe</code>（amd64 包也能在 ARM64
 Win11 上通过仿真安装运行）。
 <ul>
 <li>Gitee：<a
@@ -574,9 +574,7 @@ class="sourceCode bash"><code class="sourceCode bash"><span id="cb3-1"><a href="
 <code>config.yaml</code> 和 API
 Key。用户仍然只部署一次，不需要再手工启动 Runner；Runner 不可用时
 <code>run_command</code> 会明确报错（fail
-closed），不会静默回退本地执行。<code>run_command</code> 与 LSP 已走
-Runner；<code>dev_server_start</code>（默认关闭）与外部 Harness 仍在 App
-内执行，不可信项目请先保持关闭。数据挂载仍只有原来的
+closed），不会静默回退本地执行。<code>run_command</code> 与 LSP 已走 Runner。尚未迁移到 Runner 的路径——<code>dev_server_start</code>（默认关闭）、外部 Harness、项目 CI 门禁、合入前重测、评测验收——在<strong>配置了 Runner 时一律 fail closed</strong>：直接拒绝并给出可操作的提示，不再在 App 内执行；App 自身的 git 操作也不再执行仓库钩子。受信项目确实需要继续使用时，在 App 容器上设置 <code>ORCSY_RUNNER_ALLOW_APP_SIDE_EXEC=1</code> 显式放行（此后它们在 App 内运行，可读取 <code>/data</code>）；看板「高级执行」卡片会显示当前策略。数据挂载仍只有原来的
 <code>./orcsy-data</code> 和 <code>./projects</code>，新增的
 <code>runner-sock</code> 只是临时通信卷。</p>
 </blockquote>
@@ -845,7 +843,7 @@ Anthropic 兼容服务选 <code>anthropic</code></td>
 </ul>
 <h3 id="55-保存">5.5 保存</h3>
 <p>点「保存模型配置」。顶部标题下方会显示当前模型，例如：</p>
-<pre><code>v0.44.1 · 模型 deepseek-chat（openai） · 配置 C:\Users\你\AppData\Roaming\Orcsy\config.yaml</code></pre>
+<pre><code>v0.45.0 · 模型 deepseek-chat（openai） · 配置 C:\Users\你\AppData\Roaming\Orcsy\config.yaml</code></pre>
 <p>如果显示「未配置 api_key」，说明密钥没保存成功，回到设置页检查。</p>
 <hr />
 <h2 id="6-接入你的第一个项目">6. 接入你的第一个项目</h2>
@@ -3111,6 +3109,13 @@ Service），<code>config.yaml</code> 只保留
 <code>api_key_ref</code>。没有可用凭据库的 headless/Docker 环境会降级到
 0600 的
 <code>secrets.json</code>；该文件仍<strong>不要上传到公开仓库、不要发给别人</strong>。</p>
+<p>凭据库里的条目属于写入它的数据目录。同一台机器上的第二个实例——源码仓库里的
+demo、测试副本——存自己的 Key，覆盖不了正式实例的。因此复制或移动过来的
+<code>config.yaml</code> 需要重新填写 Key：看板会以「尚未配置
+Key」启动，<code>orcsy run</code> / <code>orcsy validate</code>
+则会停下并报出解析不了的
+<code>api_key_ref</code>。从没有这层隔离的旧版本升级时，升级后第一个启动的实例接管原先共用的条目；同一台机器上的其他实例各重新填写一次
+Key。</p>
 <p>内置配置备份命令（1.0 稳定化 S2）。备份内容：<code>config.yaml</code>
 + <code>sessions.json</code>（登录会话），归档一律
 <code>chmod 600</code>。</p>

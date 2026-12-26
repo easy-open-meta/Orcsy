@@ -19,16 +19,12 @@ if callable(_stdout_reconfigure):
 
 from orcsy.config import BUILT_IN_ROLES, ProjectConfig
 from orcsy.executor import TaskExecutor
-from orcsy.prompts import build_review_prompt, build_role_prompt_extra
-from orcsy.task_comments import read_comments
-from orcsy.task_model import (
-    extract_original_requirement,
-    parse_task_file,
-    task_original_requirement,
-)
-from orcsy.tool_specs import DEFAULT_OFF_TOOLS, TOOL_CATEGORIES
+from orcsy.runtime.prompts import build_review_prompt, build_role_prompt_extra
+from orcsy.runtime.tool_specs import DEFAULT_OFF_TOOLS, TOOL_CATEGORIES
+from orcsy.tasks.comments import read_comments
+from orcsy.tasks.model import extract_original_requirement, parse_task_file, task_original_requirement
 from orcsy.tools import TOOLS, ToolContext, dispatch_tool
-from orcsy.tools_cmd import _runner_command_env
+from orcsy.tools.cmd import _runner_command_env
 
 
 def _write_task(tasks_dir: Path, stem: str, title: str, *,

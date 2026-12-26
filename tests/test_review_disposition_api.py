@@ -18,12 +18,12 @@ _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
 if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
-from orcsy.audit import get_audit_log
 from orcsy.config import load_config
 from orcsy.runlog import get_run_store
-from orcsy.scheduler import Scheduler
-from orcsy.task_control import get_task_controls
-from orcsy.task_model import parse_task_file
+from orcsy.runtime.audit import get_audit_log
+from orcsy.runtime.scheduler import Scheduler
+from orcsy.tasks.control import get_task_controls
+from orcsy.tasks.model import parse_task_file
 from orcsy.web import AppState, make_server
 
 ISSUE_ID = "aa11bb22"

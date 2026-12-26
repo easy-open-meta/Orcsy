@@ -26,7 +26,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ._common import clean_agent_text, stderr_tail as _stderr_tail
+from ._common import clean_agent_text
+from ._common import stderr_tail as _stderr_tail
 
 _MODE_FLAGS = {
     "approve-for-me": ["--approve-for-me"],

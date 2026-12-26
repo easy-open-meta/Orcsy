@@ -17,7 +17,7 @@ if callable(_stdout_reconfigure):
 
 from orcsy.executor import TaskExecutor
 from orcsy.tools import ToolContext
-from orcsy.tools_cmd import _record_verification, classify_verification
+from orcsy.tools.cmd import _record_verification, classify_verification
 
 
 def check_classify() -> None:

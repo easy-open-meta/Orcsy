@@ -1,7 +1,7 @@
 # 盲测评测资产与工件导出（ECO-01/02）设计（v1）
 
 > 状态：**已实现（清单 + 验收执行 + 报告 + 工件包 + CLI + 看板评测页）**｜2026-12-05
-> 关联：[`roadmap.md`](roadmap.md) §8（P1 评测）、[`evaluation.py`](../orcsy/evaluation.py)
+> 关联：[`roadmap.md`](roadmap.md) §8（P1 评测）、[`evaluation.py`](../orcsy/runtime/evaluation.py)
 
 ## 1. 定位
 

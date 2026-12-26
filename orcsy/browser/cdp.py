@@ -17,8 +17,9 @@ from urllib.parse import urlparse
 
 from websockets.sync.client import ClientConnection, connect
 
-from ..hosts import check_host_allowed, extract_host_and_port
-from ..logging_setup import get_logger
+from orcsy.runtime.logging_setup import get_logger
+from orcsy.security.hosts import check_host_allowed, extract_host_and_port
+
 from .page_script import BUILD_SNAPSHOT_SCRIPT, FOCUS_AND_CLEAR_SCRIPT, GET_ELEMENT_BOUNDS_SCRIPT
 
 log = get_logger("browser.cdp")

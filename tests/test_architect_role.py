@@ -18,13 +18,12 @@ if callable(_stdout_reconfigure):
 
 import yaml
 
-from orcsy.config import (BUILT_IN_ROLES, VALID_AGENT_ROLES, ProjectConfig,
-                          load_config, resolve_team_member, save_config)
+from orcsy.config import BUILT_IN_ROLES, VALID_AGENT_ROLES, ProjectConfig, load_config, resolve_team_member, save_config
 from orcsy.executor import TaskExecutor
-from orcsy.probe import project_source_state
-from orcsy.prompts import build_role_prompt_extra
-from orcsy.scheduler import Scheduler
-from orcsy.task_model import parse_task_file
+from orcsy.runtime.probe import project_source_state
+from orcsy.runtime.prompts import build_role_prompt_extra
+from orcsy.runtime.scheduler import Scheduler
+from orcsy.tasks.model import parse_task_file
 from orcsy.tools import ToolContext, dispatch_tool
 from orcsy.web import AppState
 

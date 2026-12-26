@@ -13,9 +13,8 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "."))
 
-from orcsy.backup import (create_backup, prune_backups, push_backup_webdav,
-                          restore_backup)
 from orcsy.config import load_config, save_config
+from orcsy.storage.backup import create_backup, prune_backups, restore_backup
 
 
 def check_create_restore_roundtrip() -> None:
@@ -44,6 +43,7 @@ def check_create_restore_roundtrip() -> None:
 def check_upgrade_failure_recovery() -> None:
     """隔离数据目录演练：旧配置迁移、升级故障、配置/会话恢复与数据快照。"""
     import shutil
+
     from orcsy.config import CONFIG_VERSION
 
     sample = Path(__file__).parent / "config_samples" / "config-0.26.yaml"
@@ -128,8 +128,8 @@ def check_traversal_rejected() -> None:
 
 def check_webdav_push_monkeypatched() -> None:
     """WebDAV 推送：PUT 目标/认证/内容正确（monkeypatch httpx.put 不发真网）。"""
-    import orcsy.backup as B
     import orcsy.storage as S
+    import orcsy.storage.backup as B
 
     captured = {}
 

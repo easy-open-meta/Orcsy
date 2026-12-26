@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.config import load_config
-from orcsy.scheduler import Scheduler
+from orcsy.runtime.scheduler import Scheduler
 from orcsy.web import AppState
 
 
@@ -80,7 +80,7 @@ def check_manual_done_archives() -> None:
                        for t in fs2["tasks"]), fs2["tasks"]
 
         # 依赖状态映射仍认它为 done（下游依赖判断不受影响）
-        from orcsy.task_model import collect_task_statuses
+        from orcsy.tasks.model import collect_task_statuses
         statuses, done_ids = collect_task_statuses(tasks_dir)
         assert statuses.get("a-task") == "done" and "a-task" in done_ids
 

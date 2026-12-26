@@ -1,7 +1,7 @@
 # LSP 语义层（multilspy）设计（POC）
 
 > 状态：**POC 已接入（默认关闭；Docker 下 LSP server 在 Runner 内）**｜2026-12-06
-> 关联：`orcsy/lsp.py`、`orcsy/tools_codegraph.py`、`docs/design-code-graph.md`
+> 关联：`orcsy/runtime/lsp.py`、`orcsy/tools/codegraph.py`、`docs/design-code-graph.md`
 
 ## 1. 定位
 
@@ -17,7 +17,7 @@
 ## 2. 实现
 
 - 依赖：`multilspy>=0.1.1`（MIT）
-- `orcsy/lsp.py`：全局 `LspConfig` + `LspSession`；按语言懒启动 `SyncLanguageServer`，一个任务内复用，任务结束 `ToolContext.close()` 关闭子进程。配置了 Runner 时，App 侧的 `LspSession` 只是代理，查询通过 `RunnerClient.lsp()` 发到 `orcsy-runner`。
+- `orcsy/runtime/lsp.py`：全局 `LspConfig` + `LspSession`；按语言懒启动 `SyncLanguageServer`，一个任务内复用，任务结束 `ToolContext.close()` 关闭子进程。配置了 Runner 时，App 侧的 `LspSession` 只是代理，查询通过 `RunnerClient.lsp()` 发到 `orcsy-runner`。
 - `code_map` 新增 `kind=definition|references|document_symbols|workspace_symbols`，并支持 `path/line/column/language`
 - 行号/列号对 Agent 使用 1-based，传给 multilspy 前转 0-based
 - 结果统一转成仓库相对路径，避免把绝对路径/URI 暴露给模型
@@ -56,7 +56,7 @@ LSP server 是子进程，会读取项目并可能执行项目相关逻辑。
 
 ## 6. 运行时版本矩阵（SEC-05 收尾，2026-12-14）
 
-`orcsy/lsp.py` 的 `LSP_RUNTIME_MATRIX` 声明每种语言的 server 二进制、运行时前置
+`orcsy/runtime/lsp.py` 的 `LSP_RUNTIME_MATRIX` 声明每种语言的 server 二进制、运行时前置
 条件、安装指引（server 名取自 multilspy 各 `language_servers` 实现实际启动的
 二进制，非记忆值）：
 

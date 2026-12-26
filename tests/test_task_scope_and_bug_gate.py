@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import json
 import shutil
 import sys
 import tempfile
@@ -19,13 +18,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.agent import (
+    ProjectAgent,
     _result_block,
     _strip_result_section,
-    ProjectAgent,
 )
 from orcsy.config import LLMConfig, ProjectConfig
 from orcsy.executor import _bug_gate
-from orcsy.task_model import _agent_result_summary
+from orcsy.tasks.model import _agent_result_summary
 from orcsy.tools import ToolContext, dispatch_tool
 
 
@@ -108,7 +107,7 @@ def test_verify_task_requires_scope() -> None:
     try:
         proj = tmp / "proj"
         task_path = _make_task(proj)
-        from orcsy.task_model import parse_task_file
+        from orcsy.tasks.model import parse_task_file
         task = parse_task_file(task_path)
         ctx = ToolContext(root=proj, current_task=task, current_role="pm",
                           team_roles={

@@ -11,10 +11,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "."))
 
-from orcsy.config import (LLMConfig, ProjectConfig, ReviewConfig, load_config,
-                          normalize_review_llm, resolve_review_llm,
-                          resolve_review_rounds, review_enabled_for,
-                          review_model_normalized, assert_review_model_distinct)
+from orcsy.config import (
+    LLMConfig,
+    ProjectConfig,
+    ReviewConfig,
+    assert_review_model_distinct,
+    load_config,
+    normalize_review_llm,
+    resolve_review_llm,
+    resolve_review_rounds,
+    review_enabled_for,
+    review_model_normalized,
+)
 
 GLOBAL_REVIEW = ReviewConfig(
     llm=LLMConfig(api_key="sk-rev", base_url="https://api.deepseek.com/v1",

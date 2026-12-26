@@ -92,7 +92,7 @@ def verify(dist: Path, version: str) -> list[str]:
         tar_name = f"orcsy-{version}-linux-{arch}.tar.gz"
         prefix = f"orcsy-{version}-linux-{arch}"
         names = _tar_names(dist / tar_name)
-        _require(names, [f"{prefix}/orcsy.sh", f"{prefix}/orcsy/tools.py"],
+        _require(names, [f"{prefix}/orcsy.sh", f"{prefix}/orcsy/tools/__init__.py"],
                  f"linux-{arch} 便携包")
         if f"{prefix}/orcsy" in names:
             raise PackageError(
@@ -102,7 +102,7 @@ def verify(dist: Path, version: str) -> list[str]:
     for arch in ("amd64", "arm64"):
         deb_name = f"orcsy_{version}_{arch}.deb"
         names = _deb_data_names(dist / deb_name)
-        _require(names, ["./opt/orcsy/orcsy", "./opt/orcsy/tools.py"], f"deb {arch}")
+        _require(names, ["./opt/orcsy/orcsy", "./opt/orcsy/tools/__init__.py"], f"deb {arch}")
         report.append(f"deb {arch}: 启动器与 /opt/orcsy 代码目录结构正确")
 
     return report

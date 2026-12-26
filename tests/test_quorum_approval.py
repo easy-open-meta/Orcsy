@@ -12,10 +12,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.providers import (ApproverDecision, FakeProvider,
-                                      ProviderDecision, sign_callback)
 from orcsy.config import ApprovalProviderConfig
-from orcsy.quorum_approval import QuorumApprovalManager
+from orcsy.providers import ApproverDecision, FakeProvider, ProviderDecision, sign_callback
+from orcsy.security.quorum_approval import QuorumApprovalManager
 
 SECRET = "test-secret"
 MAP = {
@@ -35,7 +34,7 @@ def make_manager(root: Path) -> tuple[QuorumApprovalManager, FakeProvider]:
 def start_request(mgr: QuorumApprovalManager, box: dict, **overrides):
     kwargs = dict(
         project="p", task_id="t", title="风险任务", risk_level="high",
-        reasons=["自更新逻辑"], files=["orcsy/updater.py"], additions=3,
+        reasons=["自更新逻辑"], files=["orcsy/updater/__init__.py"], additions=3,
         deletions=1, branch="task", commit="abc123", digest="digest-1",
         provider_name="fake1", provider_cfg=CFG, approver_map=MAP,
         allowed_approvers=ALLOWED, required=2, requested_by="agent:backend",
@@ -201,7 +200,8 @@ def _git(repo: Path, *args: str) -> None:
 def make_repo(root: Path) -> Path:
     repo = root / "repo"
     (repo / "orcsy").mkdir(parents=True)
-    (repo / "orcsy" / "updater.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "orcsy" / "updater").mkdir(parents=True, exist_ok=True)
+    (repo / "orcsy" / "updater" / "__init__.py").write_text("x = 1\n", encoding="utf-8")
     _git(repo, "init")
     _git(repo, "config", "user.email", "q@example.com")
     _git(repo, "config", "user.name", "Quorum Test")
@@ -209,7 +209,7 @@ def make_repo(root: Path) -> Path:
     _git(repo, "commit", "-m", "base")
     _git(repo, "branch", "-M", "main")
     _git(repo, "checkout", "-b", "task")
-    (repo / "orcsy" / "updater.py").write_text("x = 2\n", encoding="utf-8")
+    (repo / "orcsy" / "updater" / "__init__.py").write_text("x = 2\n", encoding="utf-8")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-m", "high risk")
     _git(repo, "checkout", "main")
@@ -221,11 +221,11 @@ def make_repo(root: Path) -> Path:
 
 
 def check_executor_quorum() -> None:
+    from unittest import mock
+
     from orcsy.config import LLMConfig, ProjectConfig, RiskApprovalConfig
     from orcsy.executor import TaskExecutor, TaskResult
-    from orcsy.task_model import parse_task_file
-    import orcsy.quorum_approval as qa
-    from unittest import mock
+    from orcsy.tasks.model import parse_task_file
 
     with tempfile.TemporaryDirectory() as td:
         repo = make_repo(Path(td))
@@ -245,7 +245,7 @@ def check_executor_quorum() -> None:
         task = parse_task_file(repo / "tasks" / "P1-q.md")
         result = TaskResult(task_id=task.id, outcome="blocked")
         mgr, _ = make_manager(repo / "state")
-        with mock.patch("orcsy.quorum_approval.get_manager", return_value=mgr):
+        with mock.patch("orcsy.security.quorum_approval.get_manager", return_value=mgr):
             box: dict = {}
             t = threading.Thread(target=lambda: box.setdefault(
                 "ok", ex._approve_risk_merge(task, result, "task", repo)))

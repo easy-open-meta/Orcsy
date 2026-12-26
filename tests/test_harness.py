@@ -21,13 +21,7 @@ if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
 from orcsy.config import load_config, resolve_project_team_members, save_config
-from orcsy.harness import (
-    HarnessError,
-    HarnessSpec,
-    preflight_harness,
-    run_harness,
-    validate_harness_spec,
-)
+from orcsy.integrations.harness import HarnessError, HarnessSpec, preflight_harness, run_harness, validate_harness_spec
 
 FAKE = r'''
 import json, os, sys, time
@@ -134,6 +128,7 @@ def check_validation() -> None:
 
 def check_config_wiring() -> None:
     import copy
+
     import yaml
 
     def write_cfg(path: Path, raw: dict) -> None:
@@ -275,6 +270,15 @@ def _pid_alive(pid: int) -> bool:
             capture_output=True, text=True, encoding="utf-8",
             errors="replace", check=False).stdout
         return str(pid) in out
+    # Linux 容器/PID 1 未及时 reap 时，已被 SIGKILL 的孙进程可能短暂停在 Z 僵尸态；
+    # os.kill(pid, 0) 对僵尸仍返回成功，这里按 /proc 状态视为已退出。
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="ignore")
+        state = stat.rsplit(")", 1)[1].strip()
+        if state.startswith("Z"):
+            return False
+    except (OSError, IndexError):
+        pass
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

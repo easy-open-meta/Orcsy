@@ -70,13 +70,13 @@ class Handler(BaseHTTPRequestHandler):
             calls = [_tool_call("call-finish", "finish", {
                 "action": "completed",
                 "summary": "将 version 改为 2",
-                "files_changed": ["orcsy/updater.py"],
+                "files_changed": ["orcsy/updater/__init__.py"],
                 "commit_message": "chore: bump version",
                 "notes": "",
             })]
         else:
             calls = [_tool_call("call-edit", "edit_file", {
-                "path": "orcsy/updater.py",
+                "path": "orcsy/updater/__init__.py",
                 "old_string": "version = 1\n",
                 "new_string": "version = 2\n",
             })]

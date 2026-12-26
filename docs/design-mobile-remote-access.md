@@ -32,7 +32,7 @@ Orcsy 编排系统部署后，支持用户在智能手机（iOS / Android）等�
 
 ## 2. 现状系统诊断与差距分析（Gap Analysis）
 
-针对当前代码库（`orcsy/web.py`、`orcsy/auth.py`、`orcsy/config.py`、`dashboard/src/*`）的审计，现有系统在面向移动端远程场景时存在以下差距：
+针对当前代码库（`orcsy/web/__init__.py`、`orcsy/security/auth.py`、`orcsy/config/__init__.py`、`dashboard/src/*`）的审计，现有系统在面向移动端远程场景时存在以下差距：
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
@@ -57,7 +57,7 @@ Orcsy 编排系统部署后，支持用户在智能手机（iOS / Android）等�
 ```
 
 ### 2.1 关键缺陷剖析：反向代理与登录限速导致的 DoS 漏洞
-在 `orcsy/web.py` 中：
+在 `orcsy/web/__init__.py` 中：
 ```python
 result = self.state.login(str(body.get("password") or ""),
                           client_ip=self.client_address[0])

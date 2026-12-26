@@ -29,6 +29,10 @@ const runnerHealthLabel = computed(() => {
   if (h.available) return tFmt('可用（{p0}，{p1} ms）', { p0: h.label, p1: h.latency_ms })
   return tFmt('不可用：{p0}', { p0: h.error || it('连接失败') })
 })
+// Runner 模式下「项目代码留在 App 进程内执行」的策略：默认拒绝；显式放行等于绕过 Runner 隔离，标红提醒
+const appSideExecLabel = computed(() => runnerHealth.value?.app_side_exec === 'allowed'
+  ? it('已放行（项目命令可在 App 进程内运行，绕过 Runner 隔离）')
+  : it('已拒绝（后台开发服务、外部 Harness、CI 门禁等尚未迁移到 Runner 的路径不会在 App 内执行）'))
 
 // ---- 功能分区：左侧「一级分类 → 子项」菜单，右侧只渲染当前分区（懒加载） ----
 // key 与 settingsSection 联动（跨视图跳转定位，如看板「设置」按钮直达对应分区）
@@ -2871,8 +2875,8 @@ function installPackage(): void {
   const target = pkgVersion.value
   window.$dialog?.warning({
     title: target ? tFmt('安装更新包 v{p0}', { p0: target }) : it('安装更新包（版本未知）'),
-    content: `目标文件：${localPkg.value}\n\n注意：若正在执行任务会被中断。安装在后台静默进行`
-      + '（全程无 UAC 弹窗，装回程序当前目录），完成后应用自动重启，本页面自动刷新。'
+    content: tFmt('目标文件：{p0}\n\n注意：若正在执行任务会被中断。安装在后台静默进行', { p0: localPkg.value })
+      + it('（全程无 UAC 弹窗，装回程序当前目录），完成后应用自动重启，本页面自动刷新。')
       + it('升级过程中出错会写安装日志并自动打开日志文档；全程无错误则不打开日志。'),
     positiveText: it('安装更新包'),
     negativeText: it('取消'),
@@ -4403,6 +4407,9 @@ function validTierFor(cap: TierCapability, value: string): string {
                 </div>
                 <div class="hint" :style="{ marginBottom: '8px', color: runnerHealth?.configured && runnerHealth.available === false ? '#d03050' : '' }">
                   <i class="ms sm">dns</i> {{ tFmt('命令/LSP Runner：{p0}', { p0: runnerHealthLabel }) }}
+                </div>
+                <div v-if="runnerHealth?.configured" class="hint" :style="{ marginBottom: '8px', color: runnerHealth.app_side_exec === 'allowed' ? '#d03050' : '' }">
+                  <i class="ms sm">gpp_maybe</i> {{ tFmt('App 侧执行：{p0}', { p0: appSideExecLabel }) }}
                 </div>
                 <label class="checkline stack" style="margin: 0; padding: 0; border: none; background: none;">
                   <div style="display:flex;align-items:center;gap:8px">

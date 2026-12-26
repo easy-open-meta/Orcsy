@@ -15,14 +15,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.approvals import requires_approval
 from orcsy.config import AppConfig, LLMConfig, ProjectConfig
 from orcsy.executor import TaskExecutor
-from orcsy.prompts import build_system_prompt
-from orcsy.scheduler import Scheduler
-from orcsy.skills import ensure_builtin_skills, load_skills, read_skill_body, skills_base
+from orcsy.runtime.prompts import build_system_prompt
+from orcsy.runtime.scheduler import Scheduler
+from orcsy.runtime.skills import ensure_builtin_skills, load_skills, read_skill_body, skills_base
+from orcsy.security.approvals import requires_approval
 from orcsy.tools import DEFAULT_ALLOWED_COMMANDS, ToolContext, dispatch_tool
-from orcsy.web import AppState
 
 
 def check_seed() -> None:
@@ -61,7 +60,7 @@ def check_builtin_upgrade() -> None:
     """模板修订后：未改动副本自动升级、用户改过的绝不覆盖、legacy 播种可迁移。"""
     tmp = Path(tempfile.mkdtemp(prefix="envupg-"))
     try:
-        import orcsy.skills as S
+        import orcsy.runtime.skills as S
         tpl_root = tmp / "templates" / "skills" / "env-setup"
         tpl_root.mkdir(parents=True)
         tpl = tpl_root / "SKILL.md"
@@ -200,7 +199,7 @@ def check_skill_injection() -> None:
         assert "env-setup" in prompt and "Environment guidance" in prompt, prompt[:300]
         # 执行器把技能正文预载进 ToolContext：read_skill 可读全文
         ex = TaskExecutor(proj, llm)
-        from orcsy.skills import skill_bodies
+        from orcsy.runtime.skills import skill_bodies
         bodies = skill_bodies(skills)
         assert "env-setup" in bodies
         ctx = ToolContext(root=tmp, skills=bodies)

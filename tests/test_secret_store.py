@@ -1,14 +1,19 @@
 """SecretStore / api_key_ref 迁移回归。
 
 覆盖：0600 文件后端、env 只读后端、keyring 失败降级、全局/审查/项目/
-预设/小组成员的明文 Key 迁移、config.yaml 不落明文、ref 解析优先级。
+预设/小组成员的明文 Key 迁移、config.yaml 不落明文、ref 解析优先级；
+keyring 条目按数据目录隔离（demo/测试实例覆盖不了正式实例的 Key）、旧版
+全局条目的认领、引用悬空时的报错与「Key 可选」入口的降级启动。
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
+import shutil
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 import yaml
@@ -16,9 +21,9 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.config import (
-    LLMConfig,
     AgentProfileConfig,
     AppConfig,
+    LLMConfig,
     ProjectConfig,
     ProjectTeamConfig,
     ReviewConfig,
@@ -28,7 +33,7 @@ from orcsy.config import (
     resolve_review_llm,
     save_config,
 )
-from orcsy.secret_store import (
+from orcsy.security.secret_store import (
     LLM_SECRET_REF,
     SECRETS_FILENAME,
     SecretStore,
@@ -215,7 +220,7 @@ def check_config_migration_roundtrip() -> None:
 
 def check_dashboard_save() -> None:
     from orcsy.config import UpdateConfig
-    from orcsy.scheduler import Scheduler
+    from orcsy.runtime.scheduler import Scheduler
     from orcsy.web import AppState
 
     td = Path(tempfile.mkdtemp(prefix="orcsy-secret-"))
@@ -274,6 +279,253 @@ def check_transaction_rollback() -> None:
     print("ok: 保存失败回滚 SecretStore")
 
 
+# ---- keyring 后端：条目按数据目录隔离 ----
+
+SERVICE = "orcsy"
+LEGACY_KEY = "orcsy/llm/default"  # 旧版本写入的全局条目名（不带作用域）
+
+
+class _FakeKeyring:
+    """内存 keyring：条目按 (service, username) 存放，是真实 OS 凭据库的替身。"""
+
+    def __init__(self) -> None:
+        self.entries: dict[tuple[str, str], str] = {}
+        self.calls: list[str] = []
+        self.fail_set = False
+
+    def get_password(self, service: str, username: str) -> str | None:
+        self.calls.append(f"get {username}")
+        return self.entries.get((service, username))
+
+    def set_password(self, service: str, username: str, value: str) -> None:
+        self.calls.append(f"set {username}")
+        if self.fail_set:
+            raise RuntimeError("keyring busy")
+        self.entries[(service, username)] = value
+
+    def delete_password(self, service: str, username: str, text: str | None = None) -> None:
+        self.calls.append(f"delete {username}")
+        from keyring.errors import PasswordDeleteError
+        if (service, username) not in self.entries:
+            raise PasswordDeleteError()
+        del self.entries[(service, username)]
+
+    def usernames(self) -> set[str]:
+        return {username for _, username in self.entries}
+
+
+@contextlib.contextmanager
+def fake_keyring(legacy: dict[str, str] | None = None) -> Iterator[_FakeKeyring]:
+    """把 keyring 的三个入口换成内存实现；真实凭据库全程不被触碰。"""
+    import keyring
+
+    fake = _FakeKeyring()
+    for username, value in (legacy or {}).items():
+        fake.entries[(SERVICE, username)] = value
+    saved = (keyring.get_password, keyring.set_password, keyring.delete_password)
+    keyring.get_password = fake.get_password
+    keyring.set_password = fake.set_password
+    keyring.delete_password = fake.delete_password
+    try:
+        yield fake
+    finally:
+        keyring.get_password, keyring.set_password, keyring.delete_password = saved
+
+
+@contextlib.contextmanager
+def secret_backend(name: str) -> Iterator[None]:
+    old = os.environ.get("ORCSY_SECRET_BACKEND")
+    os.environ["ORCSY_SECRET_BACKEND"] = name
+    try:
+        yield
+    finally:
+        if old is None:
+            os.environ.pop("ORCSY_SECRET_BACKEND", None)
+        else:
+            os.environ["ORCSY_SECRET_BACKEND"] = old
+
+
+@contextlib.contextmanager
+def scratch_dir(prefix: str) -> Iterator[Path]:
+    root = Path(tempfile.mkdtemp(prefix=prefix)).resolve()
+    try:
+        yield root
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def check_keyring_isolated_per_data_dir() -> None:
+    """复现原问题：demo/测试实例带着明文 Key 启动，覆盖了正式实例的 Key。"""
+    with (scratch_dir("orcsy-secret-prod-") as prod,
+          scratch_dir("orcsy-secret-demo-") as demo,
+          fake_keyring() as kr):
+        prod_store = SecretStore(prod, backend="keyring")
+        prod_cfg = AppConfig(llm=LLMConfig(api_key="sk-real", model="m"))
+        assert migrate_config_secrets(prod_cfg, store=prod_store)
+        assert prod_store.get(LLM_SECRET_REF) == "sk-real"
+
+        # README 的 5 分钟 demo：另一个数据目录 + 它自己的明文 Key
+        demo_store = SecretStore(demo, backend="keyring")
+        demo_cfg = AppConfig(llm=LLMConfig(api_key="sk-demo", model="m"))
+        assert migrate_config_secrets(demo_cfg, store=demo_store)
+        assert demo_store.get(LLM_SECRET_REF) == "sk-demo"
+        assert prod_store.get(LLM_SECRET_REF) == "sk-real", "demo 实例覆盖了正式实例的 Key"
+
+        # 把正式实例的 config.yaml 复制走再手改明文 Key：同样只写到自己目录
+        copy_store = SecretStore(prod / "copy", backend="keyring")
+        copy_cfg = AppConfig(llm=LLMConfig(api_key="sk-edited", api_key_ref=LLM_SECRET_REF,
+                                           model="m"))
+        assert migrate_config_secrets(copy_cfg, store=copy_store)
+        assert prod_store.get(LLM_SECRET_REF) == "sk-real"
+        assert copy_store.get(LLM_SECRET_REF) == "sk-edited"
+
+        # 同名项目的预设/成员/仓库 token 引用只差一个固定哈希，同样被隔离
+        token_ref = make_ref("project", "demo-calc", "repo")
+        assert prod_store.get(token_ref) is None
+        demo_store.set(token_ref, "ghp_demo")
+        assert prod_store.get(token_ref) is None
+        assert demo_store.get(token_ref) == "ghp_demo"
+
+        assert kr.usernames() == {
+            f"{LEGACY_KEY}@{prod_store.scope}", f"{LEGACY_KEY}@{demo_store.scope}",
+            f"{LEGACY_KEY}@{copy_store.scope}",
+            f"{token_ref[len('secret://'):]}@{demo_store.scope}"}, kr.usernames()
+        assert LEGACY_KEY not in kr.usernames(), "不得再写入不带作用域的全局条目"
+    print("ok: keyring 条目按数据目录隔离，demo/复制的配置覆盖不了正式实例的 Key")
+
+
+def check_keyring_adopts_legacy_entry() -> None:
+    """升级前写入的全局条目：第一个读到它的数据目录接管，其他数据目录读到「不存在」。"""
+    with (scratch_dir("orcsy-secret-first-") as first,
+          scratch_dir("orcsy-secret-second-") as second,
+          fake_keyring({LEGACY_KEY: "sk-legacy"}) as kr):
+        first_store = SecretStore(first, backend="keyring")
+        assert first_store.get(LLM_SECRET_REF) == "sk-legacy", "升级后首个启动的实例应照常工作"
+        assert kr.entries == {(SERVICE, f"{LEGACY_KEY}@{first_store.scope}"): "sk-legacy"}, kr.entries
+
+        # 旧条目处理完后每个引用只探测一次：之后的读取不再多打一次 keyring
+        kr.calls.clear()
+        assert first_store.get(LLM_SECRET_REF) == "sk-legacy"
+        assert kr.calls == [f"get {LEGACY_KEY}@{first_store.scope}"], kr.calls
+
+        second_store = SecretStore(second, backend="keyring")
+        assert second_store.get(LLM_SECRET_REF) is None, "另一个数据目录不得捡到旧 Key"
+        assert first_store.get(LLM_SECRET_REF) == "sk-legacy"
+        # 它重新填写一次之后各用各的
+        second_store.set(LLM_SECRET_REF, "sk-second")
+        assert second_store.get(LLM_SECRET_REF) == "sk-second"
+        assert first_store.get(LLM_SECRET_REF) == "sk-legacy"
+    print("ok: 旧版全局条目由首个启动的实例接管，其他数据目录需重新填写")
+
+
+def check_keyring_adopt_failure_keeps_legacy() -> None:
+    """接管时写不进作用域：已经读到的 Key 不能丢，旧条目原样留着下次重试。"""
+    with scratch_dir("orcsy-secret-adopt-") as td, fake_keyring({LEGACY_KEY: "sk-legacy"}) as kr:
+        store = SecretStore(td, backend="keyring")
+        kr.fail_set = True
+        try:
+            assert store.get(LLM_SECRET_REF) == "sk-legacy"
+            assert store.backend == "keyring"
+            assert kr.entries == {(SERVICE, LEGACY_KEY): "sk-legacy"}, kr.entries
+        finally:
+            kr.fail_set = False
+        assert store.get(LLM_SECRET_REF) == "sk-legacy"
+        assert kr.entries == {(SERVICE, f"{LEGACY_KEY}@{store.scope}"): "sk-legacy"}, kr.entries
+    print("ok: 接管旧条目失败时保留旧条目并在下次读取重试")
+
+
+def check_keyring_delete_clears_both_entries() -> None:
+    with scratch_dir("orcsy-secret-del-") as td, fake_keyring({LEGACY_KEY: "sk-legacy"}) as kr:
+        store = SecretStore(td, backend="keyring")
+        # 事务里的第一次写入会先记录旧值（顺带接管旧条目），回滚应还原成接管后的值
+        store.begin_transaction()
+        store.set(LLM_SECRET_REF, "sk-new")
+        assert store.get(LLM_SECRET_REF) == "sk-new"
+        store.rollback_transaction()
+        assert store.get(LLM_SECRET_REF) == "sk-legacy"
+        assert kr.entries == {(SERVICE, f"{LEGACY_KEY}@{store.scope}"): "sk-legacy"}, kr.entries
+
+        store.delete(LLM_SECRET_REF)
+        assert kr.entries == {}, "显式删除后作用域条目不得残留"
+
+    with scratch_dir("orcsy-secret-del2-") as td, fake_keyring({LEGACY_KEY: "sk-legacy"}) as kr:
+        # 告警密码、仓库 token 这类引用到用的时候才解析：还没读过就删，旧条目也得清掉，
+        # 否则下次读取会把用户刚删掉的 Key 捡回来
+        SecretStore(td, backend="keyring").delete(LLM_SECRET_REF)
+        assert kr.entries == {}, kr.entries
+        assert SecretStore(td, backend="keyring").get(LLM_SECRET_REF) is None, "删掉的 Key 被旧条目复活"
+    print("ok: keyring 后端的事务回滚与显式删除（作用域条目 + 旧版全局条目）")
+
+
+def check_scope_follows_data_dir_spelling() -> None:
+    with scratch_dir("orcsy-secret-scope-") as td:
+        expected = SecretStore(td, backend="file").scope
+        spellings = [Path(td.as_posix()), Path(str(td) + os.sep)]
+        if os.path.splitdrive(td)[0].lower() == os.path.splitdrive(os.getcwd())[0].lower():
+            spellings.append(Path(os.path.relpath(td)))
+        if os.name == "nt":  # Windows 路径不区分大小写；POSIX 上改大小写就是另一个目录
+            spellings.append(Path(str(td).upper()))
+        for spelling in spellings:
+            assert SecretStore(spelling, backend="file").scope == expected, spelling
+        assert SecretStore(td / "demo-run", backend="file").scope != expected
+        assert SecretStore(td, backend="file").status()["scope"] == expected
+    print("ok: 数据目录作用域对同一目录的不同写法稳定")
+
+
+def check_dangling_ref_in_key_optional_mode() -> None:
+    """引用在当前凭据库里不存在：没接管到旧条目的实例、移动/复制来的配置。"""
+    with (scratch_dir("orcsy-secret-dangling-") as td,
+          fake_keyring() as kr, secret_backend("keyring")):
+        try:
+            cfg_path = td / "config.yaml"
+            save_config(AppConfig(llm=LLMConfig(api_key_ref=LLM_SECRET_REF, model="m"),
+                                  source_path=cfg_path))
+            try:
+                load_config(cfg_path)
+                raise AssertionError("调度/校验入口：引用解析失败必须报错")
+            except SecretStoreError as e:
+                assert "按数据目录隔离" in str(e) and "重新填写" in str(e), e
+
+            # 看板/备份/重置密码（Key 可选）：按「尚未配置」启动，ref 原样留在配置里
+            cfg = load_config(cfg_path, require_api_key=False)
+            assert cfg.llm.api_key == "" and cfg.llm.api_key_ref == LLM_SECRET_REF
+            save_config(cfg)
+            raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+            assert raw["llm"]["api_key_ref"] == LLM_SECRET_REF, raw["llm"]
+            assert "api_key" not in raw["llm"], raw["llm"]
+
+            # 看板里重新填写：写进本数据目录的作用域，之后严格入口也恢复
+            store = get_secret_store()
+            assert store is not None and store.backend == "keyring", store
+            prepare_llm_mapping({"api_key": "sk-reentered", "model": "m2"}, LLM_SECRET_REF,
+                                fallback={"api_key_ref": LLM_SECRET_REF}, store=store)
+            assert load_config(cfg_path).llm.api_key == "sk-reentered"
+            assert kr.usernames() == {f"{LEGACY_KEY}@{store.scope}"}, kr.usernames()
+        finally:
+            configure_secret_store(Path(tempfile.mkdtemp(prefix="orcsy-secret-reset-")))
+    print("ok: 悬空引用——调度/校验明确报错，看板等 Key 可选入口按「尚未配置」启动")
+
+
+def check_temp_dir_stays_out_of_keyring() -> None:
+    """临时目录下的数据目录是一次性的（测试/e2e/demo）：auto 不探测 keyring，直接用 0600 文件。
+
+    回归背景：tests/test_single_instance_shutdown.py 用明文 api_key 起 `orcsy web`，开发机上
+    auto 探测到 keyring，启动迁移把假 Key 写进了真实凭据库。
+    """
+    with scratch_dir("orcsy-secret-ephemeral-") as td, \
+            fake_keyring() as kr, secret_backend("auto"):
+        # scratch_dir 就在系统临时目录下
+        store = SecretStore(td)
+        assert store.backend == "file", store.backend
+        store.set(LLM_SECRET_REF, "sk-ephemeral")
+        assert store.get(LLM_SECRET_REF) == "sk-ephemeral"
+        assert (td / SECRETS_FILENAME).is_file()
+        assert kr.calls == [] and kr.entries == {}, "临时目录的数据目录不得触碰 keyring"
+        # 显式指定后端仍然优先于这条规则
+        assert SecretStore(td, backend="keyring").backend == "keyring"
+    print("ok: 临时目录下的数据目录不进 OS 凭据库（测试/e2e/demo 不再写真实凭据库）")
+
+
 def main() -> int:
     _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
     if callable(_stdout_reconfigure):
@@ -288,6 +540,13 @@ def main() -> int:
     check_config_migration_roundtrip()
     check_dashboard_save()
     check_transaction_rollback()
+    check_keyring_isolated_per_data_dir()
+    check_keyring_adopts_legacy_entry()
+    check_keyring_adopt_failure_keeps_legacy()
+    check_keyring_delete_clears_both_entries()
+    check_scope_follows_data_dir_spelling()
+    check_dangling_ref_in_key_optional_mode()
+    check_temp_dir_stays_out_of_keyring()
     print("\nSecretStore 自检全部通过 ✅")
     return 0
 

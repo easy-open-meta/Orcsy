@@ -17,7 +17,7 @@ _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
 if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
-from orcsy.metrics import compare_metrics, compute_metrics
+from orcsy.runtime.metrics import compare_metrics, compute_metrics
 
 
 def _task(tasks_dir: Path, task_id: str, *, review_round: int = 0,

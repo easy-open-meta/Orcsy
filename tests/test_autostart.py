@@ -8,7 +8,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import orcsy.autostart as autostart
+import orcsy.app.autostart as autostart
 from orcsy.web import AppState
 
 

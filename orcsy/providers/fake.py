@@ -6,8 +6,7 @@ import json
 import time
 
 from ..config import ApprovalProviderConfig
-from .base import (ProviderDecision, ProviderError, ProviderHandle,
-                   decision_from_payload, verify_callback_signature)
+from .base import ProviderDecision, ProviderError, ProviderHandle, decision_from_payload, verify_callback_signature
 
 
 class FakeProvider:

@@ -2,7 +2,7 @@
 
 > 状态：**SEC-03 已实现；SEC-06 Windows AppContainer MVP 已实现（2026-12-13）**
 > 关联：[`roadmap.md`](roadmap.md) §8（P0/P1 安全执行）、[`design-operation-risk.md`](design-operation-risk.md)、
-> [`windows_sandbox.py`](../orcsy/windows_sandbox.py)、[`tools_cmd.py`](../orcsy/tools_cmd.py)
+> [`windows_sandbox.py`](../orcsy/security/windows_sandbox/__init__.py)、[`tools_cmd.py`](../orcsy/tools/cmd/__init__.py)
 
 ## 1. 定位与边界
 

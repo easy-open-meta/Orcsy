@@ -18,11 +18,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.approvals import get_manager
 from orcsy.config import LLMConfig, ProjectConfig
 from orcsy.executor import TaskExecutor
-from orcsy.git_ops import Git
-from orcsy.task_model import parse_task_file
+from orcsy.git.ops import Git
+from orcsy.security.approvals import get_manager
+from orcsy.tasks.model import parse_task_file
 
 
 class ApprovalFakeLLM:
@@ -64,7 +64,7 @@ def make_project(root: Path, name: str) -> ProjectConfig:
 
 def make_task(proj: Path, task_id: str) -> None:
     (proj / "tasks" / f"{task_id}.md").write_text(
-        f"---\ntitle: 审批测试任务\npriority: P1\nstatus: open\n---\n\n改点什么。\n",
+        "---\ntitle: 审批测试任务\npriority: P1\nstatus: open\n---\n\n改点什么。\n",
         encoding="utf-8")
     g = Git(proj)
     g.run("add", "-A")

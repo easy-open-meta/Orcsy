@@ -7,24 +7,25 @@ mock Agent 完成任务 → /api/state 显示任务归档、调度周期 +1。
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 import tempfile
 import threading
 import time
 import urllib.parse
-import os
+
 os.environ.setdefault('NO_PROXY', '127.0.0.1,localhost')  # 本机回环不走系统代理（环境可能带 http_proxy）
 import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.config import AppConfig, UpdateConfig, LLMConfig, ProjectConfig, WebConfig
+from orcsy.config import AppConfig, LLMConfig, ProjectConfig, UpdateConfig, WebConfig
 from orcsy.executor import TaskExecutor
-from orcsy.git_ops import Git
-from orcsy.logging_setup import setup_logging
-from orcsy.scheduler import Scheduler
+from orcsy.git.ops import Git
+from orcsy.runtime.logging_setup import setup_logging
+from orcsy.runtime.scheduler import Scheduler
 from orcsy.web import AppState, make_server
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -98,9 +99,10 @@ def main() -> int:
         ]
 
         def run_task_mock(self, task, guide_content, skills=None):
-            from orcsy.llm import finish_response
-            from orcsy.executor import TaskResult
             import json as _json
+
+            from orcsy.executor import TaskResult
+            from orcsy.llm import finish_response
             from orcsy.tools import ToolContext, dispatch_tool
             ctx = ToolContext(root=self.worktree if self.is_git_repo else self.project.path)
             if self.is_git_repo:

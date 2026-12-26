@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import httpx
 
 from orcsy.config import LLMConfig
-from orcsy.llm import LLMClient, LLMError, LLMResponseError
+from orcsy.llm import LLMClient, LLMResponseError
 
 
 class FakeResp:

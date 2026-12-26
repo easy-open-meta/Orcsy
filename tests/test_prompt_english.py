@@ -13,15 +13,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.config import LLMConfig, ProjectConfig
+from orcsy.config import ProjectConfig
 from orcsy.executor import TaskExecutor
 from orcsy.llm import _text_protocol_block
-from orcsy.prompts import (
-    build_review_prompt, build_review_system_prompt, build_role_prompt_extra,
+from orcsy.runtime.prompts import (
+    build_review_prompt,
+    build_review_system_prompt,
+    build_role_prompt_extra,
     build_system_prompt,
 )
-from orcsy.subagent import _SUBAGENT_SYSTEM_PROMPT
-from orcsy.task_model import parse_task_file
+from orcsy.runtime.subagent import _SUBAGENT_SYSTEM_PROMPT
+from orcsy.tasks.model import parse_task_file
 from orcsy.tools import TOOLS
 
 _CJK = re.compile(r"[\u4e00-\u9fff]")

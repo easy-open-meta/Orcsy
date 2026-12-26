@@ -34,7 +34,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.config import AppConfig, LLMConfig, WebConfig
-from orcsy.scheduler import Scheduler
+from orcsy.runtime.scheduler import Scheduler
 from orcsy.web import AppState, make_server
 
 PORT_MAIN = 5211   # 线程创建失败用例

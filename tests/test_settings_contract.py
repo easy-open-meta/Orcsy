@@ -13,9 +13,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.auth import hash_password
 from orcsy.config import AppConfig, LLMConfig, ReviewConfig, UpdateConfig, WebConfig, load_config, save_config
-from orcsy.scheduler import Scheduler
+from orcsy.runtime.scheduler import Scheduler
+from orcsy.security.auth import hash_password
 from orcsy.web import AppState, mask_secret
 
 TEST_KEY_1 = "sk-orcsy-test-key-alpha-12345"

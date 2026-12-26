@@ -18,9 +18,8 @@ if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="surrogateescape")
 
 from orcsy.config import ProjectConfig, ReplanConfig, resolve_replan, validate_replan
-from orcsy.replanning import (apply_replan, consider_replan, list_plans,
-                              load_plan, record_split)
-from orcsy.task_model import parse_task_file
+from orcsy.runtime.replanning import apply_replan, consider_replan, list_plans, load_plan, record_split
+from orcsy.tasks.model import parse_task_file
 
 
 def _task(tasks_dir: Path, task_id: str, *, status: str = "open",

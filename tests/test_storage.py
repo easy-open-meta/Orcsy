@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "."))
@@ -99,7 +99,7 @@ def check_sigv4_canonical_request() -> None:
 
 
 def check_sigv4_sign_deterministic() -> None:
-    now = datetime(2013, 5, 24, 0, 0, 0, tzinfo=timezone.utc)
+    now = datetime(2013, 5, 24, 0, 0, 0, tzinfo=UTC)
     kw = dict(method="PUT", url="https://s3.example.com/bk/k", body=b"data",
               headers={"content-type": "application/octet-stream"},
               region="us-east-1", service="s3",

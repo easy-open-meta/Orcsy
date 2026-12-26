@@ -160,12 +160,12 @@
 
 | 问题 | 已核实结论 | 证据 |
 |---|---|---|
-| 密码是加密还是哈希 | PBKDF2-HMAC-SHA256带盐哈希；英语hash并未译错。不能顺着中文“密文”把英文改成encrypted。中文建议精确说密码哈希/密碼雜湊。 | `orcsy/auth.py:29-45`、`orcsy/settings_service.py:146-160` |
-| 台湾金额“元”的币种 | 配置明确是CNY；标签应说人民币，不随界面改成TWD/USD，也不改数值。 | `orcsy/config.py:273-288`、`orcsy/budget.py:205-209`、双语指南成本章节 |
-| 脱敏不落盘的范围 | 内存映射不落盘，不等于全部原始敏感信息永不出现在磁盘；模型请求体脱敏也不等于认证头脱敏。finish不还原，其余工具参数在分派前还原。 | `orcsy/llm.py:760-773`、`orcsy/masking.py` |
-| 保留天数为0 | 关闭按时间归档/清理，不排除独立的总大小上限清理。 | `orcsy/logging_setup.py:74`、`:90`、`:142` |
-| 人工最终提交 | 是默认策略，不是无条件承诺；开启commit_and_merge可自动提交合并。沙箱内部WIP提交与最终人工提交是不同层面。 | `orcsy/executor.py:1009-1014`、`orcsy/config.py` |
-| npm registry与HTTP_PROXY | 前者是包源地址，后者是网络代理，不能当作同义参数。 | `orcsy/mirrors.py:63` |
+| 密码是加密还是哈希 | PBKDF2-HMAC-SHA256带盐哈希；英语hash并未译错。不能顺着中文“密文”把英文改成encrypted。中文建议精确说密码哈希/密碼雜湊。 | `orcsy/security/auth.py:29-45`、`orcsy/web/settings_service.py:146-160` |
+| 台湾金额“元”的币种 | 配置明确是CNY；标签应说人民币，不随界面改成TWD/USD，也不改数值。 | `orcsy/config/__init__.py:273-288`、`orcsy/runtime/budget.py:205-209`、双语指南成本章节 |
+| 脱敏不落盘的范围 | 内存映射不落盘，不等于全部原始敏感信息永不出现在磁盘；模型请求体脱敏也不等于认证头脱敏。finish不还原，其余工具参数在分派前还原。 | `orcsy/llm/__init__.py:760-773`、`orcsy/security/masking.py` |
+| 保留天数为0 | 关闭按时间归档/清理，不排除独立的总大小上限清理。 | `orcsy/runtime/logging_setup.py:74`、`:90`、`:142` |
+| 人工最终提交 | 是默认策略，不是无条件承诺；开启commit_and_merge可自动提交合并。沙箱内部WIP提交与最终人工提交是不同层面。 | `orcsy/executor/__init__.py:1009-1014`、`orcsy/config/__init__.py` |
+| npm registry与HTTP_PROXY | 前者是包源地址，后者是网络代理，不能当作同义参数。 | `orcsy/integrations/mirrors.py:63` |
 | 停机与熔断暂停 | 暂停领取新任务不等于整个应用停机；长超时提示中的强制停止也应只指可被停止的任务执行。 | 对应词条调用上下文及当前配置/调度源码 |
 
 初审被否决的6项及原因保存在 JSON `curation.rejectedInitialSuggestions`；另有86次修订或补充，其中英文 hash 的初审误判已纠正，不应依据不精确源文案改成 encrypted。合法地区变体与开发者用词也不应自动抹除。

@@ -6,8 +6,7 @@ import json
 import time
 
 from ..config import ApprovalProviderConfig
-from .base import (ApproverDecision, ProviderDecision, ProviderError,
-                   ProviderHandle, _http_json)
+from .base import ApproverDecision, ProviderDecision, ProviderError, ProviderHandle, _http_json
 
 
 class FeishuProvider:

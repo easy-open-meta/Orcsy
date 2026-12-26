@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.config import LLMConfig
 from orcsy.llm import LLMClient, TaskStopped, finish_response
-from orcsy.task_model import Task
+from orcsy.tasks.model import Task
 from orcsy.tools import FinishSignal, ToolContext
 
 

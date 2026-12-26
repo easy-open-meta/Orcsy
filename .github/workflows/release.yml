@@ -78,7 +78,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: dashboard-html
-          path: orcsy/dashboard_html.py
+          path: orcsy/web/dashboard_html.py
           retention-days: 5
 
       - name: Build Windows artifacts
@@ -138,7 +138,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: dashboard-html
-          path: orcsy
+          path: orcsy/web
 
       - name: Install Inno Setup 6
         run: |
@@ -295,7 +295,8 @@ jobs:
           test -n "$root"
           # 启动器文件与包目录同名会让 tar 解包失败（orcsy 文件 vs orcsy/ 目录）
           test -x "$root/orcsy.sh"
-          test -f "$root/orcsy/tools.py"
+          test -f "$root/orcsy/tools/__init__.py"
+          test -f "$root/orcsy/web/dashboard_html.py"
           python3 -m compileall -q "$root"
           python3 -m pip install --quiet --target "$workdir/deps" "$root"
           PYTHONPATH="$workdir/deps" python3 -m orcsy --version

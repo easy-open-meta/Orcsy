@@ -102,7 +102,7 @@
 
 ### 3.1 工具协议定义 (`delegate_explore`)
 
-在 `orcsy/tools.py` 中新增 `delegate_explore` 工具：
+在 `orcsy/tools/__init__.py` 中新增 `delegate_explore` 工具：
 
 ```python
 {
@@ -145,7 +145,7 @@
 
 ### 3.2 子代理执行引擎 (`SubagentRunner`)
 
-新建 `orcsy/subagent.py`：
+新建 `orcsy/runtime/subagent.py`：
 1. **轻量上下文构建**：
    - 系统提示词：简短明确的只读调研员指令（“你是专职代码调研员，任务是针对指定关注点进行快速探索，提取关键数据结构、接口与文件路径，在 3~5 轮内调用 finish 输出结论，严禁冗长叙述”）；
    - 工具集：**严格限定为只读工具**（`list_dir`、`find_files`、`read_file`、`grep`、`read_skill`、`finish`），严禁包含任何文件写入、命令执行或二次派生工具。
@@ -181,7 +181,7 @@
 | **F4 严格只读隔离** | 子代理仅放行只读探索工具，不分配 Worktree，严禁写文件与跑命令 | 保证子代理的任何行为零副作用，不会污染或破坏主仓库代码 |
 | **F5 统一强停与用量记账** | 子代理的 prompt/completion tokens 实时累计并入父任务台账，且直接受看板「强制停止」信号管控 | 用户点击强停时所有子代理 0.2 秒内全部同步打断，台账数据分毫不漏 |
 
-### 4.1 厂商配额自适应并发预算（`orcsy/concurrency.py`）
+### 4.1 厂商配额自适应并发预算（`orcsy/runtime/concurrency.py`）
 
 F2 管的是「一次**派**几个子代理」，但真正打给厂商的是每个子代理每轮的**独立 HTTP 请求**。厂商的 RPM / 并发数 / TPM 限制作用在这些请求上，而厂商**从不提供查询并发上限的接口**——能拿到的唯一可靠信号是 429 与 `Retry-After` 响应头。因此第二层熔断按 AIMD（加性增 / 乘性减）自适应：
 
@@ -203,8 +203,8 @@ F2 管的是「一次**派**几个子代理」，但真正打给厂商的是每�
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
 │  M1: 子代理执行核心与探索工具实现 (Core Engine & delegate_explore)         │
-│  - 实现 orcsy/subagent.py (SubagentRunner, 上下文隔离, 并发线程驱动)      │
-│  - 在 orcsy/tools.py 实现并注册 delegate_explore 只读委托工具             │
+│  - 实现 orcsy/runtime/subagent.py (SubagentRunner, 上下文隔离, 并发线程驱动)      │
+│  - 在 orcsy/tools/__init__.py 实现并注册 delegate_explore 只读委托工具             │
 │  - 接入父任务 TaskControls 强停信号与 Tokens 用量合并累加               │
 │  - 编写 tests/test_subagent.py 单元测试验证并发安全与熔断门禁            │
 └──────────────────────────────────┬─────────────────────────────────────┘

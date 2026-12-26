@@ -12,8 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.agent import ProjectAgent
-from orcsy.config import (LLMConfig, ProjectConfig, ProjectTeamConfig,
-                          TeamMemberConfig)
+from orcsy.config import LLMConfig, ProjectConfig, ProjectTeamConfig, TeamMemberConfig
 from orcsy.executor import TaskResult
 
 

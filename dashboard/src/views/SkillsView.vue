@@ -44,13 +44,14 @@ function removeSkills(names: string[]): void {
   if (chosen.length === 1) {
     const s = chosen[0]
     content = s.origin === 'created'
-      ? `将彻底删除技能 ${s.name}（含附属文件），不可恢复——本程序新建的技能没有别处副本！`
-      : `将从技能库删除技能 ${s.name} 的副本？（原样本仍在 AI 工具目录里，随时可重新扫描导入）`
+      ? tFmt('将彻底删除技能 {name}（含附属文件），不可恢复——本程序新建的技能没有别处副本！', { name: s.name })
+      : tFmt('将从技能库删除技能 {name} 的副本？（原样本仍在 AI 工具目录里，随时可重新扫描导入）', { name: s.name })
+  } else if (created.length) {
+    content = tFmt('将删除选中的 {p0} 个技能？外部导入的技能可重新扫描找回', { p0: chosen.length })
+      + tFmt('；其中 {p0} 个为自建技能（{p1}），将彻底丢失不可恢复！',
+        { p0: created.length, p1: created.map(s => s.name).join('、') })
   } else {
-    content = `将删除选中的 ${chosen.length} 个技能？外部导入的技能可重新扫描找回`
-      + (created.length
-        ? `；其中 ${created.length} 个为自建技能（${created.map(s => s.name).join('、')}），将彻底丢失不可恢复！`
-        : '。')
+    content = tFmt('将删除选中的 {p0} 个技能？外部导入的技能可重新扫描找回。', { p0: chosen.length })
   }
   window.$dialog?.warning({
     title: t('删除技能'),

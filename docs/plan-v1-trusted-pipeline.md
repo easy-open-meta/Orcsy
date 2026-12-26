@@ -57,14 +57,14 @@
 | --- | --- | --- | --- | --- |
 | 1 | 基线为 V0.24.0 | ✅ 准确 | [B] `orcsy/__init__.py` `__version__`；`pyproject.toml` | — |
 | 2 | 许可证 Apache-2.0 | ✅ 准确 | [B] `LICENSE` 首行 | — |
-| 3 | 看板默认 `127.0.0.1:5116` | ✅ 准确 | [B] `orcsy/config.py` `WebConfig.port = 5116`；`config.example.yaml` | — |
+| 3 | 看板默认 `127.0.0.1:5116` | ✅ 准确 | [B] `orcsy/config/__init__.py` `WebConfig.port = 5116`；`config.example.yaml` | — |
 | 4 | 四种部署方式（Windows 安装包 / 源码 / Docker / systemd） | ✅ 准确 | [B] `build/`、`Dockerfile`、`deploy/linux/orcsy.service`、README | — |
-| 5 | 定时扫描 `tasks/`，按优先级派发，每项目一 Agent，worktree 内执行 | ✅ 准确 | [B] `orcsy/scheduler.py`、`agent.py`、`worktree.py`、`task_model.py` | — |
-| 6 | PM / 前后端 / QA / 审查 Agent 分工 | ✅ 准确 | [B] `orcsy/review.py`、`templates/roles/*.md`、`prompts.py` | — |
-| 7 | 看板「仅回环且**无鉴权**」 | ❌ 不准确 | [B] `orcsy/auth.py`（PBKDF2-HMAC-SHA256，10 万次迭代）；`web.py` `SESSION_TTL / SESSION_TTL_REMEMBER / login() / _login_locked_until`；`config.example.yaml` `web.auth_password / api_keys / cors_origins / trusted_proxies` | 「无鉴权」只对「空密码 + 仅回环」这一种默认形态成立，不能概括产品现状 |
-| 8 | host 非回环且密码为空时拒绝启动、拒绝保存 | ✅ 准确 | [B] `orcsy/web.py`（bind guard）、`tests/test_web_bind_guard.py` | — |
-| 9 | 「扫描任务 → 自动提交 Git 并回写状态」 | ⚠️ 部分准确 | [B] `orcsy/config.py` `GitConfig.commit_and_merge: bool = False`；`resolve_commit_and_merge`；README「人工把关提交页」 | 自动提交是可选项且默认关闭；概述句按默认行为写会误导读者 |
-| 10 | 密钥不出本地、数据脱敏 | ✅ 准确 | [B] `orcsy/masking.py`；`llm.py` 出站脱敏会话；README「密钥不出本地」 | 注意：`api_key` 本身明文存于 `config.yaml`（README 已声明），「不出本地」≠「不落盘」 |
+| 5 | 定时扫描 `tasks/`，按优先级派发，每项目一 Agent，worktree 内执行 | ✅ 准确 | [B] `orcsy/runtime/scheduler.py`、`agent.py`、`worktree.py`、`task_model.py` | — |
+| 6 | PM / 前后端 / QA / 审查 Agent 分工 | ✅ 准确 | [B] `orcsy/runtime/review.py`、`templates/roles/*.md`、`prompts.py` | — |
+| 7 | 看板「仅回环且**无鉴权**」 | ❌ 不准确 | [B] `orcsy/security/auth.py`（PBKDF2-HMAC-SHA256，10 万次迭代）；`web.py` `SESSION_TTL / SESSION_TTL_REMEMBER / login() / _login_locked_until`；`config.example.yaml` `web.auth_password / api_keys / cors_origins / trusted_proxies` | 「无鉴权」只对「空密码 + 仅回环」这一种默认形态成立，不能概括产品现状 |
+| 8 | host 非回环且密码为空时拒绝启动、拒绝保存 | ✅ 准确 | [B] `orcsy/web/__init__.py`（bind guard）、`tests/test_web_bind_guard.py` | — |
+| 9 | 「扫描任务 → 自动提交 Git 并回写状态」 | ⚠️ 部分准确 | [B] `orcsy/config/__init__.py` `GitConfig.commit_and_merge: bool = False`；`resolve_commit_and_merge`；README「人工把关提交页」 | 自动提交是可选项且默认关闭；概述句按默认行为写会误导读者 |
+| 10 | 密钥不出本地、数据脱敏 | ✅ 准确 | [B] `orcsy/security/masking.py`；`llm.py` 出站脱敏会话；README「密钥不出本地」 | 注意：`api_key` 本身明文存于 `config.yaml`（README 已声明），「不出本地」≠「不落盘」 |
 | 11 | 单实例、实例间无内建协调机制 | ✅ 准确 | [B] `scheduler.py` 仅进程内 `_cycle_lock` | 无跨进程/跨实例租约 |
 | 12 | 社区 1 Star、0 Fork | ❌ 不准确 | [A] Gitee OpenAPI `stars_count: 0`，`forks_count: 1`（检索时点 2026-11-15） | 数字颠倒；此类「自嘲式数据」失实会削弱文档可信度 |
 | 13 | 页面存在「企业版 / 高校版」入口，README 未说明 | ❌ 未证实 | [B] `website/*.html`、`README*.md`、`docs/*.md` 全量检索无「企业版 / 高校版 / Enterprise」 | 可能来自推广物料或旧版页面；当前仓库与官网静态页均无 |
@@ -72,7 +72,7 @@
 | 15 | 状态机为 `PENDING/READY/CLAIMED/RUNNING/REVIEW/DONE/FAILED/BUDGET_EXCEEDED` | ❌ 不准确 | [B] `task_model.py` 与 `config.py`：`VALID_STATUS = (open, in_progress, done, blocked, cancelled)`；`review_pending`、`review_round`、`requeue_seq` 为附加标记 | 状态机可以「映射」，不能「替换」；否则看板筛选、旧任务文件、`tests/test_claim_order.py` 等全部受影响 |
 | 16 | 任务 front-matter 使用 `depends_on_refs` | ❌ 不准确 | [B] `task_model.py` 解析 `meta.get("depends_on")`；`depends_on_refs` 仅是 `create_tasks` 工具参数（`prompts.py`） | 按文档示例写 YAML 会导致依赖静默失效，是最容易踩的坑 |
 | 17 | `risk`、`review_required` 为可选 front-matter | ⚠️ 目标而非现状 | [B] `task_model.py` 无这两个字段 | 可作为新增字段，但需先定义语义（当前 `produces_code` 已按角色决定是否审查） |
-| 18 | 预算硬闸（token / 成本上限、进程终止） | ✅ 缺口成立 | [B] `orcsy/usage.py` 只有 `record()/summary()`，无阈值与终止路径 | 台账是现成的数据基础 |
+| 18 | 预算硬闸（token / 成本上限、进程终止） | ✅ 缺口成立 | [B] `orcsy/runtime/usage.py` 只有 `record()/summary()`，无阈值与终止路径 | 台账是现成的数据基础 |
 | 19 | 任务指纹 / lease / checkpoint 全缺 | ⚠️ 部分成立 | [B] `agent.py` 启动恢复（`in_progress` 重置）、`review_pending` 补审扫描、`requeue_seq` 优先级、worktree 保留策略 | 已有「粗粒度续跑」，缺「细粒度幂等」：无指纹、无 TTL 租约、提交前无二次校验 |
 | 20 | 审查不通过不产生合并提交 | ✅ 已实现（文档当成待做） | [B] `review.py`（独立模型、只读工具集）；`config.py` `max_review_rounds=2`；executor 审查失败保留 WIP 与 worktree | 该条应从「P0 改造」降为「已有能力，补验收用例」 |
 | 21 | 审查不通过后「自动回滚」 | ❌ 未实现 | [B] `executor.py`：审查 fail/error 时保留 WIP 分支与 worktree 供返工；无 revert 流程 | 现状是「隔离 + 返工」，比回滚更安全，不建议改成自动回滚 |
@@ -173,7 +173,7 @@
 
 **目标**：任一 `run_id` 能在看板还原「谁在什么时间、用哪个模型、调了什么工具、改了什么、测试结果、审查结论、花了多少 token」。
 
-> **实现状态（2026-11-15，分支 `feat/trusted-pipeline-r1`）**：已落地 `orcsy/runlog.py`、
+> **实现状态（2026-11-15，分支 `feat/trusted-pipeline-r1`）**：已落地 `orcsy/runlog/__init__.py`、
 > executor/llm/review 事件接入、`/api/runs` 三只读端点、任务详情「运行记录」回放；
 > 覆盖测试 `tests/test_runlog.py`（含 HTTP 路由）与 `tests/e2e_fake_llm.py`（真实执行链路）。
 > 2026-11-16 追加：目录迁移（`last_root` / journal / 活跃 run 合并 / 进度与 UI 锁定），
@@ -220,12 +220,12 @@
 
 | 文件 | 改动 |
 | --- | --- |
-| `orcsy/runlog.py`（新增） | `RunRecorder`：`start()/event()/artifact()/finish()`；按 retention 清理；线程安全；写盘失败只告警（沿用 usage 的旁路容错哲学） |
-| `orcsy/executor.py` | `run_task()` 首尾开/关 run；`_agent_loop()` 的进度、工具调用、审查、提交处发事件；`LLMError/TaskStopped/异常` 三个出口写 `exit_reason` |
-| `orcsy/llm.py` | `LLMClient` 增加可选 `event_sink` 回调（避免反向依赖 runlog）；每轮写 `model_call`（模型、tokens、耗时、是否截断） |
-| `orcsy/review.py` | 审查结束写 `review_verdict` 与 `review.json` |
-| `orcsy/task_service.py` | 状态变更写 `claim`/`run_end`（人工改状态也留痕） |
-| `orcsy/web.py` | 新增只读 API（见 4.9） |
+| `orcsy/runlog/__init__.py`（新增） | `RunRecorder`：`start()/event()/artifact()/finish()`；按 retention 清理；线程安全；写盘失败只告警（沿用 usage 的旁路容错哲学） |
+| `orcsy/executor/__init__.py` | `run_task()` 首尾开/关 run；`_agent_loop()` 的进度、工具调用、审查、提交处发事件；`LLMError/TaskStopped/异常` 三个出口写 `exit_reason` |
+| `orcsy/llm/__init__.py` | `LLMClient` 增加可选 `event_sink` 回调（避免反向依赖 runlog）；每轮写 `model_call`（模型、tokens、耗时、是否截断） |
+| `orcsy/runtime/review.py` | 审查结束写 `review_verdict` 与 `review.json` |
+| `orcsy/tasks/service.py` | 状态变更写 `claim`/`run_end`（人工改状态也留痕） |
+| `orcsy/web/__init__.py` | 新增只读 API（见 4.9） |
 | `dashboard/src/views/DashboardView.vue` | 任务抽屉新增「运行记录」Tab：timeline + diff + review + usage |
 | `dashboard/src/api.ts` | 新增 runs 客户端 |
 
@@ -351,7 +351,7 @@ resilience:
 
 **现实约束（重要）**：Agent 的 `run_command` 可以启动任意子进程（`npm install`、`pip`、`git fetch`），**进程级网络隔离不可能由应用层保证**。因此本项只承诺：
 
-1. 应用自身发起的 HTTP（模型调用、Issue 平台、镜像测速、网页抓取、更新检查）**全部**经 `orcsy/egress.py` 判定；
+1. 应用自身发起的 HTTP（模型调用、Issue 平台、镜像测速、网页抓取、更新检查）**全部**经 `orcsy/security/egress.py` 判定；
 2. 白名单 = 显式配置的模型端点 host + Issue 平台 host + 镜像源 host + `egress.extra_hosts`；
 3. 非白名单拒绝并写审计；默认 `mode: allowlist`；
 4. 子进程出网不拦截，但 `env` 注入的代理与镜像、以及 run 事件中的命令名可审计。
@@ -366,7 +366,7 @@ egress:
 **验收**：单测遍历 20 个 URL 断言 allow/deny；配置 DeepSeek 端点后 `llm` 请求通过、未配置的 `evil.example` 被拒且审计有记录；文档中删除「默认 0 次外网请求」这类不可验证表述。
 
 > **实现状态（2026-11-16，分支 `feat/trusted-pipeline-r6`）**：已落地
-> `orcsy/egress.py`（allowlist/off、通配与端口匹配、回环放行、拒绝审计、
+> `orcsy/security/egress.py`（allowlist/off、通配与端口匹配、回环放行、拒绝审计、
 > 更新包 CDN 运行时放行），接入 `llm` / `issues` / `updater` / `mirrors` /
 > `tools_net` 五类出网点，新增 `GET /api/egress` 与设置页「出网白名单」分区；
 > 覆盖测试 `tests/test_egress.py`（20+ URL 矩阵、审计不落 token、各出网点
@@ -390,7 +390,7 @@ agent_profiles:
     capabilities: {stream_events: true, interrupt: true, self_diff: false}
 ```
 
-`orcsy/harness.py` 协议：`spawn(ctx) -> process`；`ctx` 含 worktree、任务正文、上游摘要、环境变量（密钥以引用注入，不写明文）；事件解析优先 JSONL，否则按行落 `stdout`；退出码 `0/非0`，另留 `78`（预算）、`79`（需人工）；超时用进程树终止（复用 `tools_cmd` 的实现）。外部执行**同样过审查门与 RunLog**，diff 由系统计算，不信任 harness 自报。
+`orcsy/integrations/harness.py` 协议：`spawn(ctx) -> process`；`ctx` 含 worktree、任务正文、上游摘要、环境变量（密钥以引用注入，不写明文）；事件解析优先 JSONL，否则按行落 `stdout`；退出码 `0/非0`，另留 `78`（预算）、`79`（需人工）；超时用进程树终止（复用 `tools_cmd` 的实现）。外部执行**同样过审查门与 RunLog**，diff 由系统计算，不信任 harness 自报。
 
 **分期**：先 Claude Code CLI + 通用 CLI 两个；Codex/OpenCode 仅配置接入，不写死版本矩阵；每个 harness 配一条契约测试（假二进制回放固定输出）。
 
@@ -511,13 +511,13 @@ budget:
 | A | Neo4j Operations Manual, Introduction | 社区版单实例 / 企业版集群、在线备份、RBAC、LDAP |
 | A | Gitee OpenAPI `gitee.com/api/v5/repos/java-and-net/Orcsy` | stars 0 / forks 1 / Apache-2.0 / 描述 |
 | B | `orcsy/__init__.py` | 版本 0.24.0 |
-| B | `orcsy/auth.py`、`orcsy/web.py`（`SESSION_TTL*`、`login`、`_login_locked_until`） | 鉴权、会话、锁定 |
-| B | `orcsy/config.py`（`VALID_STATUS`、`GitConfig.commit_and_merge`、`ReviewConfig.max_review_rounds`） | 状态域、提交默认值、返工上限 |
-| B | `orcsy/task_model.py`（`depends_on` 解析） | 依赖字段命名 |
-| B | `orcsy/review.py`、`orcsy/executor.py` | 审查门、审查失败保留 WIP |
-| B | `orcsy/usage.py` | 台账只记录不限额 |
-| B | `orcsy/hosts.py`、`orcsy/tools_net.py`、`orcsy/mirrors.py` | 局部出网防护 |
-| B | `orcsy/scheduler.py`、`orcsy/agent.py` | 无项目级熔断；启动恢复 |
+| B | `orcsy/security/auth.py`、`orcsy/web/__init__.py`（`SESSION_TTL*`、`login`、`_login_locked_until`） | 鉴权、会话、锁定 |
+| B | `orcsy/config/__init__.py`（`VALID_STATUS`、`GitConfig.commit_and_merge`、`ReviewConfig.max_review_rounds`） | 状态域、提交默认值、返工上限 |
+| B | `orcsy/tasks/model.py`（`depends_on` 解析） | 依赖字段命名 |
+| B | `orcsy/runtime/review.py`、`orcsy/executor/__init__.py` | 审查门、审查失败保留 WIP |
+| B | `orcsy/runtime/usage.py` | 台账只记录不限额 |
+| B | `orcsy/security/hosts.py`、`orcsy/tools/net.py`、`orcsy/integrations/mirrors.py` | 局部出网防护 |
+| B | `orcsy/runtime/scheduler.py`、`orcsy/agent/__init__.py` | 无项目级熔断；启动恢复 |
 | B | `config.example.yaml` | 现有配置项与默认值 |
 | D | Apache License 2.0 第 4/6 条 | 闭源衍生、再许可、商标 |
 | E | n8n 许可证（本轮未取到正文） | 标注存疑，未作为结论依据 |

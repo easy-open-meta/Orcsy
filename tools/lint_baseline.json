@@ -1,0 +1,222 @@
+{
+ "ruff": "0.17.8",
+ "files": {
+  "build/release.py": {
+   "F841": 1
+  },
+  "entry_tray.py": {
+   "E402": 1
+  },
+  "entry_web.py": {
+   "E402": 1
+  },
+  "orcsy/harness_adapters/claude_code.py": {
+   "UP022": 1
+  },
+  "orcsy/harness_adapters/codex.py": {
+   "UP022": 1
+  },
+  "tests/e2e_auth.py": {
+   "B007": 1,
+   "UP031": 1
+  },
+  "tests/e2e_project_import.py": {
+   "E402": 5,
+   "E741": 1
+  },
+  "tests/e2e_project_team.py": {
+   "F841": 3
+  },
+  "tests/e2e_skills.py": {
+   "E402": 6
+  },
+  "tests/test_activity.py": {
+   "E702": 1
+  },
+  "tests/test_adaptive_limiter.py": {
+   "E402": 5
+  },
+  "tests/test_api_external.py": {
+   "B011": 1
+  },
+  "tests/test_architect_role.py": {
+   "E402": 9
+  },
+  "tests/test_code_graph.py": {
+   "E402": 4
+  },
+  "tests/test_code_graph_languages.py": {
+   "E402": 1
+  },
+  "tests/test_completion_evidence.py": {
+   "E402": 3
+  },
+  "tests/test_config_discovery.py": {
+   "E402": 2
+  },
+  "tests/test_debug_session.py": {
+   "B011": 1
+  },
+  "tests/test_devserver.py": {
+   "B011": 4
+  },
+  "tests/test_env_setup.py": {
+   "F841": 1
+  },
+  "tests/test_evaluation.py": {
+   "E402": 1
+  },
+  "tests/test_exchange_rate.py": {
+   "B008": 2
+  },
+  "tests/test_exec_sandbox.py": {
+   "E402": 3
+  },
+  "tests/test_harness.py": {
+   "E402": 2
+  },
+  "tests/test_harness_adapters.py": {
+   "E402": 3
+  },
+  "tests/test_harness_executor.py": {
+   "E402": 5
+  },
+  "tests/test_knowledge_refs.py": {
+   "E402": 14
+  },
+  "tests/test_llm_response_retry.py": {
+   "B023": 3,
+   "B904": 1
+  },
+  "tests/test_local_debug_config.py": {
+   "B011": 5
+  },
+  "tests/test_log_rotation.py": {
+   "E402": 2
+  },
+  "tests/test_metrics.py": {
+   "E402": 1
+  },
+  "tests/test_mirrors.py": {
+   "F841": 1
+  },
+  "tests/test_no_change_completion.py": {
+   "E402": 6
+  },
+  "tests/test_notify.py": {
+   "E402": 3
+  },
+  "tests/test_operation_policy.py": {
+   "E402": 4
+  },
+  "tests/test_orc02_coordinator.py": {
+   "E702": 3
+  },
+  "tests/test_phase2_roles.py": {
+   "C405": 1,
+   "F841": 1
+  },
+  "tests/test_probe.py": {
+   "E402": 2
+  },
+  "tests/test_process_guard.py": {
+   "E402": 2
+  },
+  "tests/test_project_chat.py": {
+   "E402": 6
+  },
+  "tests/test_prompt_cache.py": {
+   "E402": 4
+  },
+  "tests/test_prompt_cache_benchmark.py": {
+   "E402": 2
+  },
+  "tests/test_quality_gates.py": {
+   "E402": 7
+  },
+  "tests/test_quorum_approval.py": {
+   "C408": 1
+  },
+  "tests/test_replanning.py": {
+   "E402": 3
+  },
+  "tests/test_requirement_handoff.py": {
+   "E402": 8
+  },
+  "tests/test_resilience.py": {
+   "C408": 1
+  },
+  "tests/test_review_disposition_api.py": {
+   "E402": 7
+  },
+  "tests/test_review_hardening.py": {
+   "E402": 5
+  },
+  "tests/test_review_verification.py": {
+   "E402": 1
+  },
+  "tests/test_review_web_api.py": {
+   "F841": 1
+  },
+  "tests/test_runlog_migration.py": {
+   "E702": 7
+  },
+  "tests/test_security_review_tuning.py": {
+   "E402": 8
+  },
+  "tests/test_storage.py": {
+   "C408": 1
+  },
+  "tests/test_subagent.py": {
+   "F841": 1
+  },
+  "tests/test_task_approval.py": {
+   "E402": 9,
+   "F841": 1
+  },
+  "tests/test_task_batch.py": {
+   "E402": 3
+  },
+  "tests/test_task_batch_web.py": {
+   "E402": 4
+  },
+  "tests/test_task_comments.py": {
+   "E402": 7,
+   "E731": 2,
+   "F841": 1
+  },
+  "tests/test_task_dependencies.py": {
+   "F841": 1
+  },
+  "tests/test_task_frontmatter_yaml.py": {
+   "E402": 1
+  },
+  "tests/test_task_import.py": {
+   "E402": 2
+  },
+  "tests/test_task_import_web.py": {
+   "E402": 5
+  },
+  "tests/test_task_rollback.py": {
+   "E402": 9
+  },
+  "tests/test_task_split.py": {
+   "F841": 1
+  },
+  "tests/test_tools_extra.py": {
+   "F841": 1
+  },
+  "tests/test_transaction.py": {
+   "E402": 6
+  },
+  "tests/test_windows_sandbox.py": {
+   "E402": 5
+  },
+  "tests/test_zentao.py": {
+   "F841": 1
+  },
+  "tools/harness/m3_acceptance.py": {
+   "E402": 5
+  }
+ }
+}

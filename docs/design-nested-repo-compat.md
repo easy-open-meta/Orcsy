@@ -18,7 +18,7 @@
 
 ### 2.1 检测
 
-`orcsy/git_ops.py::Git.gitlinks()`：
+`orcsy/git/ops.py::Git.gitlinks()`：
 
 ```
 git ls-files -s -z

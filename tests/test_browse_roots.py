@@ -16,7 +16,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.config import AppConfig, LLMConfig, SchedulerConfig, UpdateConfig, WebConfig
-from orcsy.scheduler import Scheduler
+from orcsy.runtime.scheduler import Scheduler
 from orcsy.web import AppState, _browse_root_entries
 
 HOME = Path.home()

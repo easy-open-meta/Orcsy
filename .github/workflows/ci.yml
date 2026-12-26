@@ -1,0 +1,162 @@
+name: CI
+
+# 每次 push / PR 跑一遍静态检查与单元回归；打包发布仍由 release.yml 负责。
+# 要让它成为合并前的硬门禁，还需在仓库 Settings → Branches 里把 "CI / …" 设为
+# required status check。
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一分支上的新 push 取消还在跑的旧 run
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONIOENCODING: utf-8
+  # ruff 版本须与 tools/lint_baseline.json 的生成版本一致；升级后重新生成基线
+  RUFF_VERSION: "0.17.8"
+  PYRIGHT_VERSION: "1.1.390"
+
+jobs:
+  # ---- 静态检查：pyright 严格语法门 + ruff 基线不回升 + 看板 i18n + 页面同步 ----
+  static:
+    name: Static checks (pyright, ruff budget, i18n, dashboard page sync)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # 语言包是 .ts，i18n 脚本靠 Node 自带的类型剥离直接 import（22.18+）
+          node-version: 22
+
+      - name: Install uv
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install Python and dependencies
+        run: |
+          uv python install 3.12
+          uv sync --python 3.12
+
+      # 与 CONTRIBUTING.md 的本地命令一致：只报未绑定/未定义变量等确定性错误
+      - name: pyright (strict syntax gate)
+        run: npx --yes pyright@${{ env.PYRIGHT_VERSION }}
+
+      # 仓库有历史存量告警（见 tools/lint_baseline.json），只拦新增；
+      # ruff 在有告警时退出码为 1 属预期，是否通过由 lint_budget 判定
+      - name: ruff (no new findings vs tools/lint_baseline.json)
+        run: |
+          uvx ruff@${{ env.RUFF_VERSION }} check . --output-format json --output-file ruff-report.json || true
+          uv run python tools/lint_budget.py ruff-report.json
+
+      - name: Dashboard i18n (missing / duplicate / asymmetric keys)
+        working-directory: dashboard
+        run: |
+          npm ci
+          node ../tools/i18n_missing.mjs
+
+      # 改了 dashboard/src 却忘记重新生成 orcsy/web/dashboard_html.py 时在这里拦下
+      - name: Build dashboard and check the embedded page is in sync
+        working-directory: dashboard
+        run: |
+          npm run build
+          cd ..
+          uv run python tools/check_page_sync.py
+
+  # ---- 单元 / 子系统回归：先保证开发主平台（Windows）----
+  unit-windows:
+    name: Unit tests (windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        run: irm https://astral.sh/uv/install.ps1 | iex
+        shell: pwsh
+
+      - name: Install Python and dependencies
+        run: |
+          uv python install 3.12
+          uv sync --python 3.12
+        shell: pwsh
+
+      - name: Git identity and long paths (tests commit inside temporary repos)
+        run: |
+          git config --global user.name "orcsy-ci"
+          git config --global user.email "orcsy-ci@localhost"
+          git config --global core.longpaths true
+        shell: pwsh
+
+      - name: Unit and subsystem tests
+        run: |
+          uv run python tests/run_all.py --unit-only --jobs 4 `
+            --junit-xml reports/unit-windows.xml `
+            --json-report reports/unit-windows.json `
+            --log-dir reports/logs *> run_all.log
+          $code = $LASTEXITCODE
+          Get-Content run_all.log -Tail 80
+          exit $code
+        shell: pwsh
+
+      - name: Upload test reports and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-windows-reports
+          path: |
+            reports/
+            run_all.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # ---- 单元 / 子系统回归：Linux 与 Windows 双平台均为门禁 ----
+  unit-linux:
+    name: Unit tests (linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install Python and dependencies
+        run: |
+          uv python install 3.12
+          uv sync --python 3.12
+
+      - name: Git identity (tests commit inside temporary repos)
+        run: |
+          git config --global user.name "orcsy-ci"
+          git config --global user.email "orcsy-ci@localhost"
+
+      - name: Unit and subsystem tests
+        run: |
+          set -o pipefail
+          uv run python tests/run_all.py --unit-only --jobs 4 \
+            --junit-xml reports/unit-linux.xml \
+            --json-report reports/unit-linux.json \
+            --log-dir reports/logs 2>&1 | tee run_all.log
+
+      - name: Upload test reports and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-linux-reports
+          path: |
+            reports/
+            run_all.log
+          if-no-files-found: ignore
+          retention-days: 7

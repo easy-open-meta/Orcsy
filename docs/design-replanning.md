@@ -1,8 +1,8 @@
 # 动态重规划触发器（ORC-01）设计（v1）
 
 > 状态：**已实现（计划快照 + 三类触发 + 下游阻断 + 次数上限 + 历史 API/看板 + 项目级覆盖 + 测试）**｜2026-12-06
-> 关联：[`roadmap.md`](roadmap.md) §8（P1 编排）、[`replanning.py`](../orcsy/replanning.py)、
-> [`tools_task.py`](../orcsy/tools_task.py)
+> 关联：[`roadmap.md`](roadmap.md) §8（P1 编排）、[`replanning.py`](../orcsy/runtime/replanning.py)、
+> [`tools_task.py`](../orcsy/tools/task.py)
 
 ## 1. 定位
 

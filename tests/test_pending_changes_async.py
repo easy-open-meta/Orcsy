@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy import git_service
+import orcsy.git.service as git_service
 
 
 def fake_agent(name: str, path: str):

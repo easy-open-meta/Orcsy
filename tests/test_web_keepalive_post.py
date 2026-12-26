@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.config import load_config
-from orcsy.scheduler import Scheduler
+from orcsy.runtime.scheduler import Scheduler
 from orcsy.web import AppState, make_server
 
 

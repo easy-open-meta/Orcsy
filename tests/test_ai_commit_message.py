@@ -24,10 +24,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import httpx
 
 import orcsy.llm as llm_mod
+import orcsy.llm.client as llm_client_mod
 from orcsy.config import load_config
-from orcsy.git_ops import Git
+from orcsy.git.ops import Git
 from orcsy.llm import generate_commit_message
-from orcsy.scheduler import Scheduler
+from orcsy.runtime.scheduler import Scheduler
 from orcsy.web import AppState
 
 
@@ -319,7 +320,7 @@ def check_generation_timeout_values() -> None:
 
 def check_generation_timeout_errors() -> None:
     """保留重试次数，但手动生成不得显示任务受阻/强制停止指引。"""
-    with patch.object(llm_mod, "_LLM_RETRY_BACKOFF", (0, 0, 0)):
+    with patch.object(llm_client_mod, "_LLM_RETRY_BACKOFF", (0, 0, 0)):
         for provider in ("openai", "anthropic"):
             for seconds in (900, -1):
                 with patch.object(httpx, "post", side_effect=httpx.ReadTimeout("timed out")) as post:
@@ -363,7 +364,7 @@ def check_api_timeout_configuration_and_safety() -> None:
                 result = state.generate_commit_message({"name": "proj"})
                 assert result["ok"] is True, result
                 assert post.call_args.kwargs["timeout"] == expected
-        with (patch.object(llm_mod, "_LLM_RETRY_BACKOFF", (0, 0, 0)),
+        with (patch.object(llm_client_mod, "_LLM_RETRY_BACKOFF", (0, 0, 0)),
               patch.object(httpx, "post", side_effect=httpx.ReadTimeout("timed out")) as post):
             result = state.generate_commit_message({"name": "proj"})
             assert result["ok"] is False, result

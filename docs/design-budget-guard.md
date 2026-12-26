@@ -38,7 +38,7 @@ budget:
   标 `usd` 的单价先按原币算出美元金额，再乘汇率折成人民币——**成本上限、
   项目当日台账、用量页指标统一以人民币计**，国内外模型可以混用、共用同一个上限；
   同时另记一笔原生美元小计 `cost_usd`（仅供对账展示，不参与闸门判断）。
-- **汇率自动获取（`orcsy/exchange_rate.py`）**：`usd_to_cny_source` 缺省 `auto`——
+- **汇率自动获取（`orcsy/integrations/exchange_rate.py`）**：`usd_to_cny_source` 缺省 `auto`——
   依次尝试中国货币网中间价（主源，国内访问最快、数据权威、免密钥）与 jsDelivr 上的
   currency-api（备用源）。缓存 24 小时内直接使用，过期后首次使用时重新获取；失败时
   先用过期缓存，从未成功过才回退手动值；失败后 1 小时内不重试。结果落在
@@ -94,13 +94,13 @@ budget:
 
 | 位置 | 改动 |
 | --- | --- |
-| `orcsy/budget.py` | `BudgetStore` / `BudgetTracker` / `BudgetExceeded` / 模块级配置与单例 |
-| `orcsy/llm.py` | `LLMClient.budget`；`_post` 前 precheck；`_acc_usage` 后 record |
-| `orcsy/executor.py` | 每任务建 tracker；异常收敛为 blocked；review 共享 tracker |
-| `orcsy/subagent.py` | 子代理继承父 tracker，超限由父循环停止 |
-| `orcsy/agent.py` | 扫描前项目软停；回写 block_reason；清旧原因 |
-| `orcsy/task_model.py` | `block_reason` 解析与 frontmatter 读写 |
-| `orcsy/settings_service.py` / `web.py` | 分块保存、热生效、状态曝光、项目预算标签 |
+| `orcsy/runtime/budget.py` | `BudgetStore` / `BudgetTracker` / `BudgetExceeded` / 模块级配置与单例 |
+| `orcsy/llm/__init__.py` | `LLMClient.budget`；`_post` 前 precheck；`_acc_usage` 后 record |
+| `orcsy/executor/__init__.py` | 每任务建 tracker；异常收敛为 blocked；review 共享 tracker |
+| `orcsy/runtime/subagent.py` | 子代理继承父 tracker，超限由父循环停止 |
+| `orcsy/agent/__init__.py` | 扫描前项目软停；回写 block_reason；清旧原因 |
+| `orcsy/tasks/model.py` | `block_reason` 解析与 frontmatter 读写 |
+| `orcsy/web/settings_service.py` / `web.py` | 分块保存、热生效、状态曝光、项目预算标签 |
 | 前端 | 设置页「预算与成本」；项目卡片「预算暂停」 |
 
 ---

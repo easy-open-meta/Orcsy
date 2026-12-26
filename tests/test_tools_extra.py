@@ -183,7 +183,7 @@ class _Handler(BaseHTTPRequestHandler):
                     "</body></html>").encode()
             ctype = "text/html; charset=utf-8"
         elif self.path == "/raw.txt":
-            body, ctype = "plain text body".encode(), "text/plain"
+            body, ctype = b"plain text body", "text/plain"
         elif self.path == "/img":
             body, ctype = b"\x89PNG\x00\x00", "image/png"
         else:
@@ -358,7 +358,7 @@ def check_persist_path_dirs() -> None:
 
 
 def check_terminal_output_guard() -> None:
-    from orcsy.tools_cmd import _clean_terminal_output, _format_command_output
+    from orcsy.tools.cmd import _clean_terminal_output, _format_command_output
     raw = "\x1b[31mred\x1b[0m\r\nline\x00\ufeff"
     cleaned = _clean_terminal_output(raw)
     assert "\x1b" not in cleaned and "\x00" not in cleaned

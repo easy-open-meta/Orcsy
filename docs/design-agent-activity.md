@@ -45,13 +45,13 @@ MVP 不引入 SSE/WebSocket：当前 HTTP 服务为 `ThreadingHTTPServer`，长�
 
 | 模块/位置 | 现状 | 与本需求的缺口 |
 |---|---|---|
-| `orcsy/runlog.py` | `RunRecorder` 写 `events.jsonl`；事件类型含 `run_start/chat/model_call/tool_call/tool_result/progress/review_*` 等；`/api/runs`、`/api/runs/detail` 按 run 回放；支持 `runlog.enabled=false` | 主要面向历史证据与事后回放；无跨 Agent 实时聚合视图；`tool_call` 只有完成后的 `ok/ms/preview`；无 `tool_start` 状态；子代理无事件 |
-| `orcsy/llm.py` | `run_task_loop` 中 `_step_llm` 完成后发 `chat`/`model_call`；`dispatch_tool` 完成后 `rec.tool_event(...)`；`on_progress` 在工具**执行前**回调 | 缺少工具执行开始/结束的实时句柄；无按 Agent 区分；模型等待期间没有「请求中」状态；思考/正文面向回放，不宜直接当实时动作标签 |
-| `orcsy/task_state.py`（CTX-03） | `.state/<task>.json` 有 `phase`、`summary`、`last_progress`、`revision`、checkpoint；`_PHASE_BY_TOOL` 把工具映射到 `exploring/editing/testing/debugging/planning/finishing` | 只有单任务一份摘要，无当前动作耗时/成功失败/多 Agent 并列；不包含审查/子代理/合并等阶段；`last_progress` 仍是原始进度行，不是面向用户的语义描述 |
-| `orcsy/executor.py` | `run_task` 创建 RunLog recorder，注入 `LLMClient.event_sink`；有 `_rec_event`；CI/质量门/安全审查/风险审批/合并/事务等多阶段 | 无统一的「阶段活动」出口供实时面板消费；长非 LLM 阶段（审查、合并、审批等待）在实时视图会停留在上一个工具调用 |
-| `orcsy/review.py` | `review_task` 复用调用方的 `run_recorder`，`client.event_sink = run_recorder.event` | 审查 Agent 没有独立的实时身份/活动行，事件 actor 仍是执行 run 的 actor；看板无法区分「主 Agent」与「审查 Agent」 |
-| `orcsy/subagent.py` + `tools_task.py` | `delegate_explore` 并行 2～4 个只读子代理，各自 `run_task_loop`，受轮次/停止/预算约束 | 子代理线程无 recorder、无事件出口；父 Agent 的工具调用结束前完全看不到子代理活动 |
-| `orcsy/agent.py` + `scheduler.py` | `active_roles` 仅记录 `task_id -> member_id`；`parallel_worktree` 波次内多任务各开线程，多项目可 `max_parallel_agents` 并行 | 只有任务级成员映射，缺角色/模型/动作/耗时；并行波次之间无统一活动视图 |
+| `orcsy/runlog/__init__.py` | `RunRecorder` 写 `events.jsonl`；事件类型含 `run_start/chat/model_call/tool_call/tool_result/progress/review_*` 等；`/api/runs`、`/api/runs/detail` 按 run 回放；支持 `runlog.enabled=false` | 主要面向历史证据与事后回放；无跨 Agent 实时聚合视图；`tool_call` 只有完成后的 `ok/ms/preview`；无 `tool_start` 状态；子代理无事件 |
+| `orcsy/llm/__init__.py` | `run_task_loop` 中 `_step_llm` 完成后发 `chat`/`model_call`；`dispatch_tool` 完成后 `rec.tool_event(...)`；`on_progress` 在工具**执行前**回调 | 缺少工具执行开始/结束的实时句柄；无按 Agent 区分；模型等待期间没有「请求中」状态；思考/正文面向回放，不宜直接当实时动作标签 |
+| `orcsy/tasks/state.py`（CTX-03） | `.state/<task>.json` 有 `phase`、`summary`、`last_progress`、`revision`、checkpoint；`_PHASE_BY_TOOL` 把工具映射到 `exploring/editing/testing/debugging/planning/finishing` | 只有单任务一份摘要，无当前动作耗时/成功失败/多 Agent 并列；不包含审查/子代理/合并等阶段；`last_progress` 仍是原始进度行，不是面向用户的语义描述 |
+| `orcsy/executor/__init__.py` | `run_task` 创建 RunLog recorder，注入 `LLMClient.event_sink`；有 `_rec_event`；CI/质量门/安全审查/风险审批/合并/事务等多阶段 | 无统一的「阶段活动」出口供实时面板消费；长非 LLM 阶段（审查、合并、审批等待）在实时视图会停留在上一个工具调用 |
+| `orcsy/runtime/review.py` | `review_task` 复用调用方的 `run_recorder`，`client.event_sink = run_recorder.event` | 审查 Agent 没有独立的实时身份/活动行，事件 actor 仍是执行 run 的 actor；看板无法区分「主 Agent」与「审查 Agent」 |
+| `orcsy/runtime/subagent.py` + `tools_task.py` | `delegate_explore` 并行 2～4 个只读子代理，各自 `run_task_loop`，受轮次/停止/预算约束 | 子代理线程无 recorder、无事件出口；父 Agent 的工具调用结束前完全看不到子代理活动 |
+| `orcsy/agent/__init__.py` + `scheduler.py` | `active_roles` 仅记录 `task_id -> member_id`；`parallel_worktree` 波次内多任务各开线程，多项目可 `max_parallel_agents` 并行 | 只有任务级成员映射，缺角色/模型/动作/耗时；并行波次之间无统一活动视图 |
 | `dashboard/src/store.ts` + `App.vue` | 5 秒轮询 `/api/state`；页面隐藏/弹窗时暂停；移动端用 `summary=true` 轻量响应 | 没有独立活动数据源；5 秒且全量 payload 过重；`log_tail` 仅文本 |
 | `dashboard/src/views/DashboardView.vue` | 仅展示 `runningProjects`（含 `in_progress` / `awaiting_approval` / `active_roles`）项目卡片与底部运行日志 | 无 Agent 动作行、轮次、耗时、最近步骤、子代理/审查展示 |
 | `dashboard/src/components/Dialogs.vue` | 任务详情内有运行记录列表与 `/api/runs/detail` 事件回放、审查问题裁决 | 适合作为历史回放入口；实时面板应可跳转任务详情/运行记录，而非重造回放 UI |
@@ -87,7 +87,7 @@ MVP 不引入 SSE/WebSocket：当前 HTTP 服务为 `ThreadingHTTPServer`，长�
   ProjectAgent / Scheduler (并行任务与波次，天然多线程调用)
         │  旁路调用，异常静默，不做磁盘 I/O
         ▼
-ActivityRegistry（orcsy/activity.py，进程内单例，RLock，有界环形步骤）
+ActivityRegistry（orcsy/activity/__init__.py，进程内单例，RLock，有界环形步骤）
         │  snapshot()
         ▼
 GET /api/activity（鉴权同 /api/state；纯内存；Cache-Control: no-store）
@@ -159,7 +159,7 @@ Dashboard「Agent 行动轨迹」面板（分组/实时计时/展开步骤/子�
           "at": "2026-12-18T15:01:58+08:00",
           "action": "edit_file",
           "tool": "edit_file",
-          "target": "orcsy/executor.py",
+          "target": "orcsy/executor/__init__.py",
           "status": "ok",
           "duration_ms": 12
         }
@@ -202,7 +202,7 @@ Dashboard「Agent 行动轨迹」面板（分组/实时计时/展开步骤/子�
 | `run_command` + build/typecheck | `run_build` | `构建/类型检查 · npm run build` |
 | `run_command` + lint（ruff/eslint/…） | `run_lint` | `代码检查 · ruff check .` |
 | `run_command` + 其他 | `run_command` | `执行命令 · git status` |
-| `read_file` / `edit_file` / `write_file` / `multi_edit` / `delete_file` / `move_file` | `read_file` / `edit_file` / `write_file` / … | `编辑文件 · orcsy/executor.py` |
+| `read_file` / `edit_file` / `write_file` / `multi_edit` / `delete_file` / `move_file` | `read_file` / `edit_file` / `write_file` / … | `编辑文件 · orcsy/executor/__init__.py` |
 | `list_dir` / `find_files` / `grep` / `code_map` | `browse_dir` / `find_files` / `search_code` / `code_map` | `搜索代码 · "ActivityRegistry"（orcsy/）` |
 | `delegate_explore` | `delegate_explore` | `派生探索子代理 · 3 个（后端接口 / 数据库 / 前端）` |
 | `browser_*` | `browser_action` | `浏览器操作 · 打开 http://...` / `点击元素` |
@@ -224,7 +224,7 @@ Dashboard「Agent 行动轨迹」面板（分组/实时计时/展开步骤/子�
 
 ## 6. 后端实现
 
-### 6.1 新增 `orcsy/activity.py`
+### 6.1 新增 `orcsy/activity/__init__.py`
 
 建议接口（具体命名实现时按代码风格微调）：
 
@@ -251,7 +251,7 @@ class ActivityHandle:
 - `describe_activity()` / 命令分类复用现有规则，避免两份正则漂移（提取 `runlog._TEST_CMD_RE` 或共享到 `activity.py` 供两边引用）；
 - 脱敏复用 `orcsy.runlog.redact_text` 或轻量 masking 调用，禁止写原始敏感参数。
 
-### 6.2 LLM 循环埋点（`orcsy/llm.py`）
+### 6.2 LLM 循环埋点（`orcsy/llm/__init__.py`）
 
 在 `LLMClient` 增加活动上下文/回调（与 `event_sink` 并存，互不依赖）：
 
@@ -266,7 +266,7 @@ class ActivityHandle:
 
 > 注意：现有 `on_progress` 在工具执行前已回调并更新 CTX-03/task markdown；实现时复用同一工具描述结果，避免重复解析参数与重复脱敏。
 
-### 6.3 执行器埋点（`orcsy/executor.py`）
+### 6.3 执行器埋点（`orcsy/executor/__init__.py`）
 
 - `run_task` 开头：`begin_agent(kind="task", ...)`，传入 `task.title`、有效模型、角色/成员名、`run_id`；
 - `finally`：无论完成、失败、阻断、停止都 `end(status=...)`，防幽灵条目；
@@ -277,14 +277,14 @@ class ActivityHandle:
   - 审查开始/结束：由 `review_task` 自己的活动行负责，或 executor 在调用间隙显示 `review_code`。
 - 将 `ActivityHandle` 传入 `LLMClient`、`review_task` 与子代理（也可放入 `ToolContext` / 客户端属性）；外部 Harness 任务至少展示任务级“执行外部 Harness”阶段与模型/工具活动（若 harness 事件能提供）。
 
-### 6.4 审查 Agent（`orcsy/review.py`）
+### 6.4 审查 Agent（`orcsy/runtime/review.py`）
 
 - `review_task` 开始时 `begin_agent(kind="review", task_id=..., task_title=..., role="review", model=review_llm.model, parent_agent_id=主任务活动 ID)`；
 - 审查的 `LLMClient` 挂独立 `ActivityHandle`，读取文件/运行测试/等待模型均独立记录到审查行；
 - `finally` 中 `end(status="done" if verdict in (pass/fail) else "error", summary=verdict)`；审查结论作为 `last_result` 摘要。
 - 可选增强 RunLog：允许 `RunRecorder.event` 接收 `actor` 覆盖，使历史回放也能区分审查 Agent（不影响实时 MVP）。
 
-### 6.5 子代理（`orcsy/subagent.py`）
+### 6.5 子代理（`orcsy/runtime/subagent.py`）
 
 - `run_subagents_fan_out`：为每个 `SubagentTask` `begin_agent(agent_kind="subagent", parent_agent_id=parent_handle.agent_id, display_name=task.name, ...)`；
 - `_run_single_subagent`：将子代理 `ActivityHandle` 挂到其 `LLMClient`，沿用 6.2 的模型/工具埋点；
@@ -292,7 +292,7 @@ class ActivityHandle:
 - 父 Agent：`delegate_explore` 工具的 `current` 展示 `派生探索子代理 · N 个`，直到 fan-out 返回；看板将子代理行缩进展示在父 Agent 下；
 - 子代理的停止沿父 `stop_event` 传播，停止时同步更新子代理活动为 `stopped`。
 
-### 6.6 调度器（`orcsy/agent.py` / `scheduler.py`）
+### 6.6 调度器（`orcsy/agent/__init__.py` / `scheduler.py`）
 
 - 无需重构并行模型：现有项目级并行（`max_parallel_agents`）和项目小组 `parallel_worktree` 波次已经按任务开线程，`ActivityRegistry` 以 `agent_id` 隔离即可同时展示多项目/多任务；
 - 保留 `active_roles` 兼容现有校验/清理逻辑；可把 `parallel_group` 或波次标识附加到活动条目供后续分组；
@@ -389,7 +389,7 @@ class ActivityHandle:
 
 | 阶段 | 内容 | 估时 |
 |---|---|---:|
-| **M1 基础投影** | 新增 `orcsy/activity.py`（Registry/Handle/描述器/脱敏/快照/上限）；`LLMClient` 模型等待 + tool start/finish + 拦截/重试/停止埋点；`TaskExecutor` begin/end + 阶段埋点；`GET /api/activity` + 鉴权；单测 | 2 人日 |
+| **M1 基础投影** | 新增 `orcsy/activity/__init__.py`（Registry/Handle/描述器/脱敏/快照/上限）；`LLMClient` 模型等待 + tool start/finish + 拦截/重试/停止埋点；`TaskExecutor` begin/end + 阶段埋点；`GET /api/activity` + 鉴权；单测 | 2 人日 |
 | **M2 全类型覆盖** | `review_task` 独立活动行；`subagent.py` 子代理活动与父子关联；执行器审查/CI/质量门/安全/审批/合并/落地阶段；RunLog 可选 `subagent_started`/`subagent_finished` + 测试 | 1.5 人日 |
 | **M3 看板呈现** | `AgentActivityPanel.vue` + Dashboard 集成；2s 轮询/暂停/退避/校时；动作语义三语；展开步骤/子代理层级/终态收起；移动端；点击任务与运行记录；`npm run build` + `tools/gen_page.py` | 1.5～2 人日 |
 | **M4 验收与文档** | 并发/隐私/性能/断线/停止回归；DevTools 实测（多 Agent 并发 + 子代理 + 审查）；双语用户指南/website 指南、CHANGELOG、roadmap 同步 | 0.5～1 人日 |
@@ -398,8 +398,8 @@ class ActivityHandle:
 
 ### 10.1 预计改动文件
 
-- 新增：`orcsy/activity.py`、`tests/test_activity.py`、`dashboard/src/components/AgentActivityPanel.vue`（或内联于 DashboardView 的独立组件）
-- 修改：`orcsy/llm.py`、`orcsy/executor.py`、`orcsy/review.py`、`orcsy/subagent.py`、`orcsy/agent.py`（如需 wave 标识）、`orcsy/web.py`、`orcsy/runlog.py`（可选事件类型）、`dashboard/src/api.ts`、`dashboard/src/views/DashboardView.vue`、`dashboard/src/locales/en.ts`、`dashboard/src/locales/zhTW.ts`、`orcsy/dashboard_html.py`（构建产物）、`tests/` 对应新增/扩展测试、`docs/` 指南与 `CHANGELOG.md`
+- 新增：`orcsy/activity/__init__.py`、`tests/test_activity.py`、`dashboard/src/components/AgentActivityPanel.vue`（或内联于 DashboardView 的独立组件）
+- 修改：`orcsy/llm/__init__.py`、`orcsy/executor/__init__.py`、`orcsy/runtime/review.py`、`orcsy/runtime/subagent.py`、`orcsy/agent/__init__.py`（如需 wave 标识）、`orcsy/web/__init__.py`、`orcsy/runlog/__init__.py`（可选事件类型）、`dashboard/src/api.ts`、`dashboard/src/views/DashboardView.vue`、`dashboard/src/locales/en.ts`、`dashboard/src/locales/zhTW.ts`、`orcsy/web/dashboard_html.py`（构建产物）、`tests/` 对应新增/扩展测试、`docs/` 指南与 `CHANGELOG.md`
 
 ## 11. 验收标准
 
@@ -447,11 +447,11 @@ class ActivityHandle:
 
 ## 15. 实施记录（2026-12-18）
 
-- 新增 `orcsy/activity.py`：进程内 `ActivityRegistry` / `ActivityHandle`，按 `agent_kind`（`task` / `review` / `subagent`）与 `parent_agent_id` 关联；环形步骤保留最近 20 条、全局上限 200 Agent、完成后保留 5 秒 `recent`；`describe_activity` 统一语义化动作与目标（文件相对路径、命令/测试/构建/lint 分类、搜索、子代理、浏览器、网络、审批与合入阶段等），目标与摘要经 RunLog 脱敏助手处理并截断（≤120 字，换行折叠）。
-- 埋点：`orcsy/llm.py` 覆盖模型等待/响应、工具开始/完成、护栏拦截、`finish` 参数补齐重试与强制收尾、`TaskStopped` 清理；`orcsy/executor.py` 包装 `run_task` 增加 Agent 开始/正常结束/异常结束（`finally` 防幽灵条目），并补齐 CI/质量门/安全审查/独立审查/提交/合入/落地/风险审批阶段与审批等待态；`orcsy/review.py` 以独立 `review` Agent 展示；`orcsy/subagent.py` 为每个子代理建立独立活动行与父子关联；审批等待（工具门与风险审批）同步 `waiting_approval` 状态。
+- 新增 `orcsy/activity/__init__.py`：进程内 `ActivityRegistry` / `ActivityHandle`，按 `agent_kind`（`task` / `review` / `subagent`）与 `parent_agent_id` 关联；环形步骤保留最近 20 条、全局上限 200 Agent、完成后保留 5 秒 `recent`；`describe_activity` 统一语义化动作与目标（文件相对路径、命令/测试/构建/lint 分类、搜索、子代理、浏览器、网络、审批与合入阶段等），目标与摘要经 RunLog 脱敏助手处理并截断（≤120 字，换行折叠）。
+- 埋点：`orcsy/llm/__init__.py` 覆盖模型等待/响应、工具开始/完成、护栏拦截、`finish` 参数补齐重试与强制收尾、`TaskStopped` 清理；`orcsy/executor/__init__.py` 包装 `run_task` 增加 Agent 开始/正常结束/异常结束（`finally` 防幽灵条目），并补齐 CI/质量门/安全审查/独立审查/提交/合入/落地/风险审批阶段与审批等待态；`orcsy/runtime/review.py` 以独立 `review` Agent 展示；`orcsy/runtime/subagent.py` 为每个子代理建立独立活动行与父子关联；审批等待（工具门与风险审批）同步 `waiting_approval` 状态。
 - RunLog 边界：实时视图只用内存注册表，不依赖 RunLog 落盘（`runlog.enabled=false` 仍可用）；RunLog 仍提供历史回放，并新增 `subagent_started` / `subagent_finished` 事件。
-- API：`orcsy/web.py` 新增 `GET /api/activity`（鉴权同 `/api/state`，纯内存无磁盘 I/O；支持 `project`、`include_recent=1`、`max_steps`，非法 `max_steps` 返回 400 JSON）。
-- **每轮模型吞吐/缓存指标（2026-12-18 追加）**：`orcsy/activity.py` 新增 `build_model_metrics()` 并写入 step.metrics / agent.last_model_metrics（`prompt_tokens`、`completion_tokens`、`cached_tokens`、`cache_write_tokens`、`duration_ms`、`input_tps`、`output_tps`、`cache_hit_rate`；tok/s 按整次请求耗时平均，缓存命中率沿用 `cached_tokens/prompt_tokens` 口径）；`orcsy/llm.py` 在主循环与强制收尾轮记录每轮 usage 增量与耗时；看板 Agent 行显示最近一轮指标，展开步骤逐轮显示「输出 x tok/s · 输入 y tok/s · 缓存命中 z%」，并附原始 tokens/缓存数/耗时 tooltip；三语 i18n 同步。
+- API：`orcsy/web/__init__.py` 新增 `GET /api/activity`（鉴权同 `/api/state`，纯内存无磁盘 I/O；支持 `project`、`include_recent=1`、`max_steps`，非法 `max_steps` 返回 400 JSON）。
+- **每轮模型吞吐/缓存指标（2026-12-18 追加）**：`orcsy/activity/__init__.py` 新增 `build_model_metrics()` 并写入 step.metrics / agent.last_model_metrics（`prompt_tokens`、`completion_tokens`、`cached_tokens`、`cache_write_tokens`、`duration_ms`、`input_tps`、`output_tps`、`cache_hit_rate`；tok/s 按整次请求耗时平均，缓存命中率沿用 `cached_tokens/prompt_tokens` 口径）；`orcsy/llm/__init__.py` 在主循环与强制收尾轮记录每轮 usage 增量与耗时；看板 Agent 行显示最近一轮指标，展开步骤逐轮显示「输出 x tok/s · 输入 y tok/s · 缓存命中 z%」，并附原始 tokens/缓存数/耗时 tooltip；三语 i18n 同步。
 - 看板：新增 `dashboard/src/components/AgentActivityPanel.vue` 并挂载到 `DashboardView` 顶部统计条下方；独立 2 秒轮询（页面隐藏暂停、回到前台立即刷新、失败退避、请求序号防乱序）、本地每秒计时、展开最近 20 步、子代理缩进嵌套、审查 Agent 独立行、最近完成区；`api.ts` 增加类型与 `api.activity`；`en.ts` / `zhTW.ts` 补齐三语文案；桌面与 390px 移动端实测无横向溢出/重叠。
 - 测试：新增 `tests/test_activity.py`（注册表生命周期/并发/过滤/脱敏截断/动作描述器、LLM 循环实时与停止、审查独立活动、子代理父子与 RunLog 事件、Executor 正常/异常清理），扩展 `tests/e2e_web.py` 覆盖 `/api/activity` 初始/活跃/最近/参数校验；并回归通过 `e2e_fake_llm.py`、`e2e_review.py`、`test_subagent.py`、`test_task_split.py`、`test_watchdog.py`、`test_task_state.py`、`test_orc02_coordinator.py`、`test_obs02_model_routing.py`。
 - 同步文档：`docs/api.md`、`docs/roadmap.md`、`CHANGELOG.md`、双语用户指南与 `website/guide*.html`。

@@ -1,6 +1,6 @@
 # 统一出口白名单（egress）设计
 
-> 版本：V1-R6　|　落地：2026-11-16　|　模块：`orcsy/egress.py`
+> 版本：V1-R6　|　落地：2026-11-16　|　模块：`orcsy/security/egress.py`
 > 关联：`docs/plan-v1-trusted-pipeline.md` §4.8、`docs/design-audit.md`
 
 ## 1. 目标与边界

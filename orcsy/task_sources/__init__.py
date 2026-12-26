@@ -198,14 +198,15 @@ def resolve_credential(source: dict[str, Any], store: Any = None) -> str:
     ref = str(source.get("credential_ref") or "").strip()
     if not ref:
         return ""
+    from orcsy.security.secret_store import get_secret_store, missing_ref_message
+
     if store is None:
-        from ..secret_store import get_secret_store
         store = get_secret_store()
     if store is None:
         raise SourceError(f"凭据引用 {ref} 无法解析：SecretStore 未初始化")
     value = store.get(ref)
     if not value:
-        raise SourceError(f"凭据引用 {ref} 在 {store.backend} 中不存在")
+        raise SourceError(missing_ref_message(ref, store))
     return value
 
 

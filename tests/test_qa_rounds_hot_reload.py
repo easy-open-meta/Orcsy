@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -24,8 +23,8 @@ from orcsy.config import (
     ProjectTeamConfig,
     validate_project_team,
 )
-from orcsy.task_model import parse_task_file
-from orcsy.task_service import requeue_qa_blocked_tasks
+from orcsy.tasks.model import parse_task_file
+from orcsy.tasks.service import requeue_qa_blocked_tasks
 
 
 def _write_task(proj: ProjectConfig, tid: str, *, status: str = "blocked",

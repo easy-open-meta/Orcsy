@@ -21,19 +21,25 @@ _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
 if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
-from orcsy.config import (  # noqa: E402
-    AppConfig, LLMConfig, ProjectConfig, UpdateConfig, load_config, save_config)
-from orcsy.egress import _collect_urls  # noqa: E402
-from orcsy.issues import normalize_repo  # noqa: E402
-from orcsy.scheduler import Scheduler  # noqa: E402
-from orcsy.secret_store import (  # noqa: E402
-    migrate_config_secrets, migrate_repo_token, resolve_repo_token)
-import orcsy.secret_store as secret_store  # noqa: E402
+import orcsy.security.secret_store as secret_store  # noqa: E402
+from orcsy.config import AppConfig, ProjectConfig, load_config, save_config  # noqa: E402
+from orcsy.integrations.issues import normalize_repo  # noqa: E402
+from orcsy.runtime.scheduler import Scheduler  # noqa: E402
+from orcsy.security.egress import _collect_urls  # noqa: E402
+from orcsy.security.secret_store import migrate_config_secrets, migrate_repo_token, resolve_repo_token  # noqa: E402
 from orcsy.task_sources import (  # noqa: E402
-    ExternalTask, Scope, SourceError, get_provider, list_scopes, normalize_task_sources,
-    provider_types, register_provider, resolve_credential, sync_task_source, test_source)
-from orcsy.task_sources.importer import (  # noqa: E402
-    build_task_file, import_external_tasks, preview_items, task_stem)
+    ExternalTask,
+    Scope,
+    SourceError,
+    get_provider,
+    list_scopes,
+    normalize_task_sources,
+    provider_types,
+    register_provider,
+    resolve_credential,
+    test_source,
+)
+from orcsy.task_sources.importer import build_task_file, import_external_tasks, preview_items, task_stem  # noqa: E402
 
 
 class FakeStore:

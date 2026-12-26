@@ -17,8 +17,8 @@ if callable(_stdout_reconfigure):
 
 from orcsy.config import LLMConfig, ProjectConfig
 from orcsy.llm import LLMClient
-from orcsy.prompts import PROMPT_CACHE_VERSION, build_system_prompt, prompt_cache_info
-from orcsy.usage import UsageStore
+from orcsy.runtime.prompts import PROMPT_CACHE_VERSION, build_system_prompt, prompt_cache_info
+from orcsy.runtime.usage import UsageStore
 
 
 def _prompt(name: str, architecture: str, notes: str) -> str:

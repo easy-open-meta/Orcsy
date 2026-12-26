@@ -12,11 +12,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.config import ProjectConfig
-from orcsy.prompts import (ARCHITECTURE_FILE, ARCHITECTURE_MAX_CHARS,
-                           build_role_prompt_extra, build_system_prompt)
-from orcsy.session_bus import (SessionBus, batch_id_for, bus_path,
-                               cleanup_if_finished, prune_expired)
-from orcsy.task_model import parse_task_file, read_dependency_overview
+from orcsy.runtime.prompts import (
+    ARCHITECTURE_FILE,
+    ARCHITECTURE_MAX_CHARS,
+    build_role_prompt_extra,
+    build_system_prompt,
+)
+from orcsy.runtime.session_bus import SessionBus, batch_id_for, bus_path, cleanup_if_finished, prune_expired
+from orcsy.tasks.model import parse_task_file, read_dependency_overview
 from orcsy.tools import ToolContext, dispatch_tool
 
 ROOT = "T-ROOT"

@@ -8,7 +8,7 @@
 import sys
 from pathlib import Path
 
-import orcsy.templates as _tpl
+import orcsy.runtime.templates as _tpl
 
 _bundled = Path(getattr(sys, "_MEIPASS", ".")) / "orcsy" / "templates"
 if _bundled.is_dir():

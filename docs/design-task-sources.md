@@ -1,16 +1,16 @@
 # 批量添加与第三方 DevOps 任务面板接入设计
 
 > 状态：**M1/M2/M3/M4/M5/M6 均已实现（2026-12-12 ~ 2026-12-16）：M2 内核、M3 禅道适配器（REST API v1；离线契约测试 + 临时 Docker 禅道 23.0 开源版真实实例验收通过：task/story/bug）、M4 Azure DevOps 适配器 + HTML→MD（离线契约测试 + 真实实例验收通过：eom-official/orcsy-test）、M5 前端来源管理（三语 + 移动端验收通过；2026-12-16 补禅道对象/scope 字段）、M6 文档/配置样本/全量回归/安全复核**｜2026-12-09
-> 目标版本：0.44.1+
-> 关联：[`task_batch.py`](../orcsy/task_batch.py)、[`issues.py`](../orcsy/issues.py)（现有仓库 Issues 导入）、
-> [`scheduler.py`](../orcsy/scheduler.py)、[`task_service.py`](../orcsy/task_service.py)、
-> [`secret_store.py`](../orcsy/secret_store.py)、[`egress.py`](../orcsy/egress.py)、
+> 目标版本：0.45.0+
+> 关联：[`task_batch.py`](../orcsy/tasks/batch.py)、[`issues.py`](../orcsy/integrations/issues.py)（现有仓库 Issues 导入）、
+> [`scheduler.py`](../orcsy/runtime/scheduler.py)、[`task_service.py`](../orcsy/tasks/service.py)、
+> [`secret_store.py`](../orcsy/security/secret_store.py)、[`egress.py`](../orcsy/security/egress.py)、
 > [`design-credential-security.md`](design-credential-security.md)、[`design-egress.md`](design-egress.md)
 
 ## 1. 背景与目标
 
 当前任务来源只有两种：看板/任务文件手写，或绑定单个远程仓库导入 open Issue
-（[`issues.py`](../orcsy/issues.py)）。实际使用中还有两类需求：
+（[`issues.py`](../orcsy/integrations/issues.py)）。实际使用中还有两类需求：
 
 1. 一次性把一批事项（Excel/文档里的清单、会议纪要列表）快速变成任务；
 2. 团队已经在禅道 / Azure DevOps 的任务面板里维护工作项，希望 Orcsy
@@ -40,12 +40,12 @@
 
 | 能力 | 位置 | 复用方式 |
 |---|---|---|
-| 平台认证/分页拉取/错误提示 | [`issues.py`](../orcsy/issues.py) | 抽成 provider 模式，保留现有实现不动 |
-| 定时拉取循环 | [`scheduler.py`](../orcsy/scheduler.py) `_issues_loop` | 泛化为 `_task_source_loop`，兼容旧 `repo.auto_pull_interval` |
-| 项目级绑定与三态保存 | [`config.py`](../orcsy/config.py) `repo`、[`web.py`](../orcsy/web.py) `_project_payload` | 新增 `task_sources` 列表字段，沿用「键缺失=保持原值」语义 |
-| 凭据存储 | [`secret_store.py`](../orcsy/secret_store.py) | 新来源只存 `credential_ref`，不落明文 |
-| 出网白名单 | [`egress.py`](../orcsy/egress.py) | 配置的 `base_url` 主机自动加白 |
-| 任务创建/校验/ID | [`task_service.py`](../orcsy/task_service.py) `create_or_update_task` | 批量添加与导入统一复用 |
+| 平台认证/分页拉取/错误提示 | [`issues.py`](../orcsy/integrations/issues.py) | 抽成 provider 模式，保留现有实现不动 |
+| 定时拉取循环 | [`scheduler.py`](../orcsy/runtime/scheduler.py) `_issues_loop` | 泛化为 `_task_source_loop`，兼容旧 `repo.auto_pull_interval` |
+| 项目级绑定与三态保存 | [`config.py`](../orcsy/config/__init__.py) `repo`、[`web.py`](../orcsy/web/__init__.py) `_project_payload` | 新增 `task_sources` 列表字段，沿用「键缺失=保持原值」语义 |
+| 凭据存储 | [`secret_store.py`](../orcsy/security/secret_store.py) | 新来源只存 `credential_ref`，不落明文 |
+| 出网白名单 | [`egress.py`](../orcsy/security/egress.py) | 配置的 `base_url` 主机自动加白 |
+| 任务创建/校验/ID | [`task_service.py`](../orcsy/tasks/service.py) `create_or_update_task` | 批量添加与导入统一复用 |
 | 前端绑定 UI / 同步按钮 | [`Dialogs.vue`](../dashboard/src/components/Dialogs.vue)、[`ProjectsView.vue`](../dashboard/src/views/ProjectsView.vue) | 新增「任务来源」分区与「同步任务」下拉 |
 
 ## 3. 总体架构
@@ -243,7 +243,7 @@ projects:
 
 ## 6. 批量添加（M1）
 
-> 状态：**已实现（2026-12-12）**。后端 `orcsy/task_batch.py`，API
+> 状态：**已实现（2026-12-12）**。后端 `orcsy/tasks/batch.py`，API
 > `POST /api/task/batch-create`、`POST /api/task/import-markdown`，看板项目卡片
 > 「批量添加」对话框（逐行输入 / 导入 MD / 行级结果）。
 > 单测 `tests/test_task_batch.py`、`tests/test_task_import.py`，
@@ -463,8 +463,8 @@ projects:
 | 动态 UI | 插件若不声明配置 schema（字段/密码/下拉/scope 列表），设置页无法渲染，只能 YAML 手配 |
 | API 稳定性 | 0.x 阶段接口仍会变：插件必须带 `api_version`，加载时校验；1.0.0 后才能承诺兼容 |
 
-现有可借鉴的先例是外部 Harness 注册表（[`config.py`](../orcsy/config.py) `harnesses`、
-[`harness.py`](../orcsy/harness.py) 的 CLI/JSONL 契约）：同样的「注册表 + 进程边界」
+现有可借鉴的先例是外部 Harness 注册表（[`config.py`](../orcsy/config/__init__.py) `harnesses`、
+[`harness.py`](../orcsy/integrations/harness.py) 的 CLI/JSONL 契约）：同样的「注册表 + 进程边界」
 思路可直接复用到任务源插件。
 
 ### 13.3 两种可行形态

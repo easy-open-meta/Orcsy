@@ -48,3 +48,7 @@ traceE*.py
 
 # tools/seed_demo.py 生成的一次性演示运行目录
 demo-run/
+
+deploy/DEMO_ACCESS.txt
+deploy/deploy-demo-server.sh
+deploy/orcsy-demo-deploy.tar.gz

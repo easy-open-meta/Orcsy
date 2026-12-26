@@ -10,6 +10,38 @@ dimensions (Added/Fixed/Changed); for engineering details see the `docs/` design
 
 ## [Unreleased]
 
+## [0.45.0] — 2026-12-27
+
+### Added / 新增
+- **CI workflow (`.github/workflows/ci.yml`)**: every push/PR runs the static gates (pyright, ruff budget, dashboard i18n, build + embedded-page sync) and the unit suite in parallel on Windows and Linux; both platforms are blocking and upload JUnit/JSON reports plus per-test logs.
+  **中文**：**CI 工作流（`.github/workflows/ci.yml`）**：每次 push/PR 运行静态门禁（pyright、ruff 棘轮、看板 i18n、构建与入库页面同步），并在 Windows 与 Linux 上并行运行单元回归；双平台均为阻断门禁，并上传 JUnit/JSON 报告与逐测试日志。
+- **Test system upgrade**: `tests/run_all.py` now supports parallel subprocess scheduling (`--jobs`), port-conflict/serial resource awareness, tier selection (`--unit-only` / `--e2e-only`), sharding (`--shard`), `--fail-fast`, `--list`, JUnit XML / JSON reports and per-test log capture; added runner self-tests (`tests/test_test_runner.py`) and `tests/README.md`; fixed Linux-only test issues in Windows sandbox/harness/audit tests and stabilized the webhook alert test with a dedicated loopback port.
+  **中文**：**测试体系升级**：`tests/run_all.py` 支持并行子进程调度（`--jobs`）、固定端口/独占资源冲突避让、层级选择（`--unit-only` / `--e2e-only`）、分片（`--shard`）、`--fail-fast`、`--list`、JUnit XML / JSON 报告与逐测试日志；新增运行器自检（`tests/test_test_runner.py`）与 `tests/README.md`；修复 Windows 沙箱/Harness/审计测试在 Linux 下的兼容问题，并给 Webhook 告警测试固定回环端口以避免 Windows 动态端口偶发连接重置。
+- **Dashboard "Advanced execution" card** shows the App-side execution policy (`allowed` / `denied`; allowed is highlighted red because it bypasses Runner isolation).
+  **中文**：**看板「高级执行」卡片**展示 App 侧执行策略（`allowed` / `denied`；放行标红，因为绕过 Runner 隔离）。
+
+### Fixed / 修复
+- **Credential-store entries are scoped per data directory**: another instance (demo, test copy, copied `config.yaml`) no longer overwrites the main instance's stored keys. **Upgrade note:** the first instance started after upgrading takes over the previously shared entry; other instances on the same machine re-enter their keys once. Key-optional entry points (dashboard, backup/restore, reset-password) start with the key reported as not configured; `orcsy run` / `orcsy validate` still fail with recovery guidance.
+  **中文**：**凭据库条目按数据目录隔离**：另一个实例（demo、测试副本、复制走的 `config.yaml`）不再覆盖正式实例保存的 Key。**升级说明**：升级后第一个启动的实例接管原先共用的条目；同一台机器上的其他实例各需重新填写一次 Key。Key 可选的入口（看板、备份/恢复、重置密码）按「尚未配置」启动；`orcsy run` / `orcsy validate` 仍报错并给出恢复方法。
+- **Tests wrote keys into the real OS credential store**: data directories under the system temp directory now use the 0600 `secrets.json` directly (explicit `ORCSY_SECRET_BACKEND` still wins); `run_all.py` also pins `ORCSY_SECRET_BACKEND=file`, and the updater's elevated-install tests no longer run the real pre-upgrade backup against `%APPDATA%\Orcsy`.
+  **中文**：**测试会往真实 OS 凭据库写 Key**：临时目录下的数据目录改用 0600 的 `secrets.json`（显式 `ORCSY_SECRET_BACKEND` 仍优先）；`run_all.py` 另外固定 `ORCSY_SECRET_BACKEND=file`，updater 的提权安装用例不再执行读取 `%APPDATA%\Orcsy` 的真实升级前备份。
+- **Settings UI always showed default task-comment limits**: a duplicate `task_comments_cfg` key in `full_state` dropped `max_concurrent` / `max_per_task` / `max_turns` from `/api/state`.
+  **中文**：**设置页的任务评论上限永远显示默认值**：`full_state` 中重复的 `task_comments_cfg` 键导致 `/api/state` 缺少 `max_concurrent` / `max_per_task` / `max_turns`。
+- **Untranslated system confirmations (i18n audit E03)** in the English / Traditional Chinese UIs (restart, skill deletion, discard, force-stop, clear tasks, install package, edit conflict); two missing keys were added.
+  **中文**：**系统确认框未翻译（i18n 审校 E03）**：英文/繁中界面的重启、删除技能、丢弃改动、强制停止、清空任务、安装更新包、编辑冲突确认框已接入翻译；补上两条缺译。
+- **`tools/i18n_missing.mjs`** failed with `SyntaxError` after a broken regex escaping; restored, and it now exits non-zero on missing, duplicate, or asymmetric keys.
+  **中文**：**`tools/i18n_missing.mjs`** 因正则转义丢失报 `SyntaxError`；已修复，并在缺译、重复 key、两包不对称时以非零退出。
+- **Login password field** had no `id` / `name`; it now sets `id="login-password"`, `name="password"` and `autocomplete="current-password"`.
+  **中文**：**登录密码框**补齐 `id="login-password"`、`name="password"`、`autocomplete="current-password"`。
+- **pyright gate was red at HEAD**: `orcsy/web.py` used `Any` in three annotations without importing it (fixed).
+  **中文**：**pyright 门禁在 HEAD 上为红**：`orcsy/web.py` 三处注解用了 `Any` 未导入（已修复）。
+
+### Changed / 变更
+- **Runner mode fails closed for paths still running in the App**: with a Runner configured, `dev_server_start`, external harnesses, CI gate, pre-merge re-tests, eval acceptance and App-side git hooks are refused (hooks skipped) instead of running in the App; `ORCSY_RUNNER_ALLOW_APP_SIDE_EXEC=1` restores the old behavior.
+  **中文**：**Runner 模式下 App 内路径 fail closed**：配置 Runner 后，`dev_server_start`、外部 Harness、CI 门禁、合入前重测、评测验收不再在 App 内执行（App 侧 git 跳过仓库钩子）；设置 `ORCSY_RUNNER_ALLOW_APP_SIDE_EXEC=1` 可恢复旧行为。
+- **Module layout cleanup**: `orcsy/` top-level modules were moved into domain packages, and the large modules were split into focused submodules/mixins; original import paths remain compatible facades and behavior is unchanged.
+  **中文**：**模块目录整理**：`orcsy/` 顶层模块按领域归入包目录，大模块拆分为聚焦子模块/mixin；原导入路径保留为兼容门面，行为不变。
+
 ## [0.44.1] — 2026-12-23
 
 ### Changed / 变更

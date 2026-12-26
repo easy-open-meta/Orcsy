@@ -17,8 +17,9 @@ from typing import Any
 
 import yaml
 
-from ..issues import existing_task_stems
-from .base import ExternalTask, MAX_BODY_CHARS, MAX_LABELS, MAX_TITLE_CHARS
+from orcsy.integrations.issues import existing_task_stems
+
+from .base import MAX_BODY_CHARS, MAX_LABELS, MAX_TITLE_CHARS, ExternalTask
 
 _PRIORITY_RE = re.compile(r"^P[0-4]$")
 # 保留的系统节标记（与 M1 Markdown 导入同款）：外部内容不得伪造审查/进度等系统节

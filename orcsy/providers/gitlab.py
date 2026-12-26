@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import json
 from urllib.parse import quote
 
 from ..config import ApprovalProviderConfig
-from .base import (ApproverDecision, ProviderDecision, ProviderError,
-                   ProviderHandle, _headers_lower, _http_json)
+from .base import ApproverDecision, ProviderDecision, ProviderError, ProviderHandle, _headers_lower, _http_json
 from .issue import _issue_body, _issue_title, _parse_approval_command
 
 

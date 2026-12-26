@@ -1,7 +1,7 @@
 # 操作级风险分级执行（SEC-02）设计（v1）
 
 > 状态：**后端已实现（策略 + 审批门 + 测试）；看板可视化待补**｜2026-12-04
-> 关联：[`roadmap.md`](roadmap.md) §8（P0 安全执行）、[`approvals.py`](../orcsy/approvals.py)、
+> 关联：[`roadmap.md`](roadmap.md) §8（P0 安全执行）、[`approvals.py`](../orcsy/security/approvals.py)、
 > [`design-risk-approval-phase2.md`](design-risk-approval-phase2.md)
 
 ## 1. 定位

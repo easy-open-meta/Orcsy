@@ -16,7 +16,7 @@ _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
 if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
-from orcsy.evaluation import build_report, export_bundle, load_manifest
+from orcsy.runtime.evaluation import build_report, export_bundle, load_manifest
 
 
 def _task(project: Path, task_id: str, *, status: str, done: bool = False) -> None:
@@ -129,7 +129,7 @@ def check_export() -> None:
 
 def check_starter_template() -> None:
     # ECO-03：随附起步清单必须能直接通过 load_manifest 校验（防格式漂移）。
-    from orcsy.templates import TEMPLATES_DIR
+    from orcsy.runtime.templates import TEMPLATES_DIR
     text = (TEMPLATES_DIR / "eval.yaml").read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "eval.yaml"

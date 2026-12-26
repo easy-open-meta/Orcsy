@@ -8,11 +8,11 @@ loading。修复后 config/mirror_runtime 原子先行切换 + Agent 列表后�
 
 from __future__ import annotations
 
-from pathlib import Path
 import sys
 import tempfile
 import threading
 import time
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -23,7 +23,7 @@ from orcsy.config import (
     ProjectTeamConfig,
     SchedulerConfig,
 )
-from orcsy.scheduler import Scheduler
+from orcsy.runtime.scheduler import Scheduler
 
 
 def _make_cfg(tmp: Path, model: str = "m1") -> AppConfig:
@@ -149,7 +149,7 @@ def test_rebuild_keeps_stale_when_newer_config_arrives() -> None:
     """重建期间又保存了一次配置：不能把 stale 误清掉（否则丢更新）。"""
     with tempfile.TemporaryDirectory() as tmp:
         sched = Scheduler(_make_cfg(Path(tmp)))
-        import orcsy.scheduler as sched_mod
+        import orcsy.runtime.scheduler as sched_mod
         original = sched_mod.ProjectAgent
 
         def racing_agent(*args, **kwargs):
@@ -175,7 +175,7 @@ def test_rebuild_failure_keeps_old_agents() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         sched = Scheduler(_make_cfg(Path(tmp)))
         old_agents = list(sched.agents)
-        import orcsy.scheduler as sched_mod
+        import orcsy.runtime.scheduler as sched_mod
         original = sched_mod.ProjectAgent
 
         def boom(*args, **kwargs):

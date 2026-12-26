@@ -1,7 +1,7 @@
 # 通用 Harness 编码执行器接入方案（评估稿）
 
 > 状态：**M0–M3 已实现；Windows + Linux 双端真实 CLI 验收通过**（2026-12-12）：
-> `orcsy/harness.py` 契约与假 CLI 测试；`TaskExecutor` 已可按项目/成员配置走 external；
+> `orcsy/integrations/harness.py` 契约与假 CLI 测试；`TaskExecutor` 已可按项目/成员配置走 external；
 > `claims` 指纹含 Harness 摘要；顶层 `harnesses` 注册表、项目设置「编码执行器」与
 > 成员级看板选择已接线；M3 用 `orcsy/harness_adapters/` 的协议桥在 Windows 与
 > Ubuntu 24.04 完成 Claude Code 与 Codex CLI 的真实工作树任务，并系统验收停止、
@@ -24,9 +24,9 @@
 
 ## 2. 现状与接入点
 
-- `scheduler.py` 按周期触发项目扫描；`agent.py` 负责依赖/角色筛选、租约认领、回写与归档。单兵和小组分别构建 `TaskExecutor`（`orcsy/agent.py:195`、`orcsy/agent.py:257`）。
-- `TaskExecutor.run_task` 已包住停止信号、RunLog、预算、结果映射和审查/落地（`orcsy/executor.py:283`）；具体编码发生在 `_agent_loop`（`orcsy/executor.py:495`），内置调用 `LLMClient.run_task_loop`（`orcsy/executor.py:576`）。**替换编码阶段的策略选择，而非复制整条任务生命周期。**
-- 代码任务完成后，Orcsy 自己执行 WIP 提交和审查门（`orcsy/executor.py:1015`、`orcsy/executor.py:1084`）。任务指纹目前包含任务、指南、模型、角色，不含 runner 配置（`orcsy/claims.py:196`）；切换 Harness 必须使租约/续跑身份变化。
+- `scheduler.py` 按周期触发项目扫描；`agent.py` 负责依赖/角色筛选、租约认领、回写与归档。单兵和小组分别构建 `TaskExecutor`（`orcsy/agent/__init__.py:195`、`orcsy/agent/__init__.py:257`）。
+- `TaskExecutor.run_task` 已包住停止信号、RunLog、预算、结果映射和审查/落地（`orcsy/executor/__init__.py:283`）；具体编码发生在 `_agent_loop`（`orcsy/executor/__init__.py:495`），内置调用 `LLMClient.run_task_loop`（`orcsy/executor/__init__.py:576`）。**替换编码阶段的策略选择，而非复制整条任务生命周期。**
+- 代码任务完成后，Orcsy 自己执行 WIP 提交和审查门（`orcsy/executor/__init__.py:1015`、`orcsy/executor/__init__.py:1084`）。任务指纹目前包含任务、指南、模型、角色，不含 runner 配置（`orcsy/runtime/claims.py:196`）；切换 Harness 必须使租约/续跑身份变化。
 - `LLMConfig.provider` 只描述模型 API 协议，不能用 `provider: harness` 表示外部执行。现有预留方案 `runner: external`（`docs/plan-v1-trusted-pipeline.md:380`）方向正确，但其中的 `agent_profiles` 示例不覆盖单兵配置、权限隔离、预算不可观测等问题，本方案补齐这些边界。
 
 ## 3. 权责与完整流程
@@ -71,7 +71,7 @@ projects:
           harness: local-coder
 ```
 
-`profile` 与 `member` 的 runner/harness 解析顺序建议为项目单兵基底 → profile → member；实际小组成员必须解析出一对合法值。`llm` 仍用于内置 PM/QA/审查等，不强制外部 runner 的编码模型等于项目 `llm`；项目基础模型配置及审查模型校验不得因外部模式静默失效。保存和编辑路径必须同时覆盖 `orcsy/config.py` 的加载/验证/序列化、`orcsy/settings_service.py`、`orcsy/web.py`、看板 `api.ts` 与两处编辑器；旧 YAML 与旧任务无需变更。示例配置及 CLI 内嵌样例须继续保持字节一致。
+`profile` 与 `member` 的 runner/harness 解析顺序建议为项目单兵基底 → profile → member；实际小组成员必须解析出一对合法值。`llm` 仍用于内置 PM/QA/审查等，不强制外部 runner 的编码模型等于项目 `llm`；项目基础模型配置及审查模型校验不得因外部模式静默失效。保存和编辑路径必须同时覆盖 `orcsy/config/__init__.py` 的加载/验证/序列化、`orcsy/web/settings_service.py`、`orcsy/web/__init__.py`、看板 `api.ts` 与两处编辑器；旧 YAML 与旧任务无需变更。示例配置及 CLI 内嵌样例须继续保持字节一致。
 
 `HarnessContext`（进程内）：`run_id、task_id、role、project_root、work_root、任务正文/验收标准、上游摘要、AGENT.md 指引、续跑说明、超时、stop_event`。提示词显式说明只改 `work_root` 下代码、不修改任务文件与 Orcsy 元数据、不自行 commit/push；提示词不是权限边界。输入用 stdin 或 Orcsy 管理的临时文件（仅 prompt_file 模式，限制权限、退出时清理、避免文件名和日志泄漏正文）；可选将 `ORCSY_WORK_ROOT` 等非敏感标识作为环境变量。不要将 API Key、任务正文或环境密钥拼进命令行参数、异常字符串、事件日志或仓库内文件。
 
@@ -87,7 +87,7 @@ projects:
 | 凭据 | 仅继承必需环境，允许显式列出的变量引用；不把 `config.yaml` 全量环境注入。注意 CLI 可能读取用户主目录凭据和自行联网，产品文案必须说明。对输出和异常沿用审计/RunLog 脱敏，测试包含 token 回显。 |
 | 提交权限 | Orcsy 管理的 worktree 中 Harness 不应自行 commit/push/切分支；启动前/结束后核对 HEAD、分支与工作树，HEAD 漂移或 worktree 越界则阻断落地，不直接使用其自报 diff。OS 权限无法单靠提示词禁止其操作其他目录，强约束依赖沙箱。 |
 | 预算 | `BudgetTracker` 目前依据内置 LLM 用量计量，外部 CLI 未必提供可信实时 token/成本。**硬预算启用且无法获得可靠流式用量/终止能力时拒绝启动**，不能填零成本继续执行；能够计量时接入相同硬闸并杀进程树。超时/资源上限与成本预算是不同保证。 |
-| 停止与超时 | 复用任务 stop_event；定期轮询并终止整个进程树（参考 `orcsy/tools_cmd.py:282`），等待受限时间回收管道，落 `cancelled`/`timeout` 事件。服务关闭也必须回收子进程。 |
+| 停止与超时 | 复用任务 stop_event；定期轮询并终止整个进程树（参考 `orcsy/tools/cmd/__init__.py:282`），等待受限时间回收管道，落 `cancelled`/`timeout` 事件。服务关闭也必须回收子进程。 |
 | 崩溃与续跑 | 运行启动/结束记 RunLog；进程重启后不能假设原 CLI 已退出，先用记录的进程身份检查/回收遗留子进程，再依既有任务恢复；严禁自动二次提交。因 CLI 失败/超时留下的未提交改动默认保留以供人工审查，不直接带入下一次自动执行，需显式重新入队或经可验证恢复步骤。 |
 | 租约/指纹 | 把 `runner`、Harness ID、可执行文件与参数的稳定摘要纳入指纹（不含密钥），切换执行器不能复用旧 claim/review 续跑标记；WIP commit 前维持二次校验。 |
 
@@ -96,7 +96,7 @@ projects:
 | 阶段 | 改动 | 验收标准 |
 | --- | --- | --- |
 | M0 契约与安全基线 ✅ 已实现 | 定稿 schema、能力矩阵、JSONL 结果协议、运行前检查；假 CLI fixture | 明确预算/隔离/审查无法保障时拒绝运行；不破坏旧配置。**已实现**：`HarnessSpec` / `HarnessResult` / `validate_harness_spec` / `preflight_harness` / `run_harness`；绝对路径、`shell=False`、最小环境、JSONL 单终结事件、超时/停止杀进程树、单行/总量/事件上限、诊断脱敏；`tests/test_harness.py` 全部通过 |
-| M1 后端旁路 ✅ 已实现 | `orcsy/harness.py` 负责进程与事件；`executor.py` 只选择编码策略；`agent.py` 传生效 runner；`claims.py` 指纹增量 | **已实现**：项目/成员 `runner`+`harness` 解析，只读角色强制 builtin；`TaskExecutor` external 分支做预检→启动→事件收敛→映射 AgentResponse；改动的真值仍由 Orcsy 重新计算；指纹含 `external:<name>:<spec sha256>`，builtin 指纹保持不变。假 CLI 端到端（写文件→提交/落地→完成证据）见 `tests/test_harness_executor.py`；无改动/协议错误/超时/停止/非零退出在 M0 测试覆盖。重启恢复与真实 CLI 未验收 |
+| M1 后端旁路 ✅ 已实现 | `orcsy/integrations/harness.py` 负责进程与事件；`executor.py` 只选择编码策略；`agent.py` 传生效 runner；`claims.py` 指纹增量 | **已实现**：项目/成员 `runner`+`harness` 解析，只读角色强制 builtin；`TaskExecutor` external 分支做预检→启动→事件收敛→映射 AgentResponse；改动的真值仍由 Orcsy 重新计算；指纹含 `external:<name>:<spec sha256>`，builtin 指纹保持不变。假 CLI 端到端（写文件→提交/落地→完成证据）见 `tests/test_harness_executor.py`；无改动/协议错误/超时/停止/非零退出在 M0 测试覆盖。重启恢复与真实 CLI 未验收 |
 | M2 配置与产品入口 ✅ 已实现 | 配置加载/保存、Web 状态/保存、看板选择与预检、双语使用说明 | **已实现**：`harnesses` 顶层注册表 + 项目/成员 runner/harness 的加载、校验、保存与 `/api/state` 回显；项目设置可选择 builtin/external 与已注册 Harness；旧配置默认 builtin 不变；中英文使用说明已补；Harness 注册表可在设置页直接编辑 JSON。**2026-12-10 收口**：项目小组成员可单独覆盖 runner/harness（留空继承项目，显式空串清除），生效摘要回显最终执行器；项目非 Git 仓库、含嵌套仓库（gitlink）、未启用每任务 worktree、未注册 Harness 或成员角色不产出代码时，看板禁用 external 并显示原因；保存时未携带成员执行器键的旧调用方保持原值；注册表支持可视化添加/编辑（名称/绝对路径/argv/输入输出/超时/模型身份/用量上报），JSON 编辑保留为高级模式；支持「检测本机 CLI」一键探测 Claude Code / Codex（npm shim → 原生 exe、版本、默认模型）并填入模块化 adapter 预设（Claude 含 `Bash(python:*)` 放行），确认后保存；检测到多个 CLI 时弹窗多选（默认全选） |
 | M3 真实 CLI 验证 ✅ Windows + Linux 通过 | 按 §7 顺序接入 Claude Code、Codex 两个具名 adapter，分别做版本能力探测 | **2026-12-11 Windows 首验**：Claude Code 2.1.341 与 Codex CLI 0.166.0 经 `orcsy/harness_adapters/` 协议桥，在任务 worktree 内完成真实编码（除零修复 + 单测），Orcsy 重算 diff 后安全合入；Claude 24.9s、Codex 115.2s（源码）/176.5s（安装版），均自行执行单测并通过（见 §8）。**2026-12-12 Linux 收尾**：Ubuntu 24.04.5 上 Claude Code 2.1.220 与 Codex 0.166.0 通过完整 `TaskExecutor` 任务（25.4s / 146.7s），并系统验收停止（8s 内 cancelled、无残留进程）、异常退出（0.8~7.3s error）、未登录（2.7s / 14.2s error）与断网（150s 超时兜底、无假完成）；`tests/test_harness_adapters.py` 覆盖事件映射与失败原因回填，`tools/harness/m3_acceptance.py` 可复跑五场景 |
 

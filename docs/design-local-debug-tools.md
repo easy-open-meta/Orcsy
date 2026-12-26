@@ -99,13 +99,13 @@ TaskExecutor._agent_loop()                                   executor.py:263
 
 | 模块文件 | 职责 | 估算行数 |
 |----------|------|----------|
-| `orcsy/debug_session.py` | `DebugSession`：持有浏览器句柄、服务表、HTTP 客户端，统一关闭；任务级工件目录管理 | ~150 |
+| `orcsy/runtime/debug_session.py` | `DebugSession`：持有浏览器句柄、服务表、HTTP 客户端，统一关闭；任务级工件目录管理 | ~150 |
 | `orcsy/browser/discover.py` | Chrome / Edge 可执行文件自动发现、拉起、临时 profile 管理、`DevToolsActivePort` 端口发现 | ~180 |
 | `orcsy/browser/cdp.py` | CDP 同步客户端：请求/响应配对、后台事件分发线程、超时控制、stop_event 响应、顶层导航白名单拦截 | ~320 |
 | `orcsy/browser/page_script.py` | 页面注入脚本：DOM 遍历与紧凑文本树生成（打 `data-orcsy-ref`）、包围盒计算与交互定位 | ~150 |
 | `orcsy/browser/hosts.py` | 主机白名单合并规则、格式校验、DNS 解析后 IP 过滤与硬禁区拦截（浏览器与 http_request 共用） | ~100 |
-| `orcsy/devserver.py` | 后台服务管理：端口自动分配（`{PORT}` 替换）、就绪探针、日志环形缓冲、进程树终止 | ~250 |
-| `orcsy/tools_debug.py` | 14 个工具函数实现与 JSON Schema 定义，启动时挂入 `TOOLS` | ~450 |
+| `orcsy/runtime/devserver.py` | 后台服务管理：端口自动分配（`{PORT}` 替换）、就绪探针、日志环形缓冲、进程树终止 | ~250 |
+| `orcsy/tools/debug.py` | 14 个工具函数实现与 JSON Schema 定义，启动时挂入 `TOOLS` | ~450 |
 
 ### 3.3 工具清单与行为
 

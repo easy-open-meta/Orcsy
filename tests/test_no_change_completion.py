@@ -18,9 +18,9 @@ if callable(_stdout_reconfigure):
 
 from orcsy.config import LLMConfig, ProjectConfig
 from orcsy.executor import TaskExecutor
-from orcsy.git_ops import Git
+from orcsy.git.ops import Git
 from orcsy.llm import LLMClient
-from orcsy.task_model import parse_task_file
+from orcsy.tasks.model import parse_task_file
 from orcsy.tools import dispatch_tool
 
 

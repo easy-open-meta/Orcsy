@@ -21,8 +21,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.config import AppConfig, LLMConfig, LoggingConfig, WebConfig
-from orcsy.git_ops import Git
-from orcsy.scheduler import Scheduler
+from orcsy.git.ops import Git
+from orcsy.runtime.scheduler import Scheduler
 from orcsy.web import AppState
 
 WORKTREE = ".worktree-arranger"
@@ -111,7 +111,8 @@ def check_edit_does_not_touch_git() -> None:
         state = _state(tmp)
         # 先建一个非 git 项目（此时会自动 init）；删掉 .git 模拟用户事后清理
         state.save_project({"name": "edit-me", "path": str(root)})
-        import os, stat
+        import os
+        import stat
         def _rm_ro(action, name, exc):
             os.chmod(name, stat.S_IWRITE)
             os.unlink(name)

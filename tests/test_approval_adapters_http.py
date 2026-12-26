@@ -23,13 +23,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from mock_vendor_server import (DINGTALK_APP, FEISHU_APP, GITHUB_TOKEN,
-                                GITLAB_TOKEN, start_server)
-from orcsy.providers import (DingTalkProvider, FeishuProvider,
-                                      GitHubProvider, GitLabProvider,
-                                      ProviderError)
+from mock_vendor_server import DINGTALK_APP, FEISHU_APP, GITHUB_TOKEN, GITLAB_TOKEN, start_server
+
 from orcsy.config import ApprovalProviderConfig
-from orcsy.quorum_approval import QuorumApprovalManager
+from orcsy.providers import DingTalkProvider, FeishuProvider, GitHubProvider, GitLabProvider, ProviderError
+from orcsy.security.quorum_approval import QuorumApprovalManager
 
 MANIFEST = {
     "request_id": "req-http-1", "project": "p", "task_id": "t",

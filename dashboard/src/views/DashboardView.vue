@@ -293,7 +293,7 @@ async function delTask(p: ProjectT, t: TaskT): Promise<void> {
     positiveText: it('删除'),
     negativeText: it('取消'),
     async onPositiveClick() {
-      try { await api.taskDelete(p.name, t.id); window.$message?.('已删除') }
+      try { await api.taskDelete(p.name, t.id); window.$message?.(it('已删除')) }
       catch (e: any) { window.$message?.(e.message, 'error') }
       void import('../store').then(m => m.refresh(true))
     },
@@ -304,9 +304,8 @@ async function delTask(p: ProjectT, t: TaskT): Promise<void> {
 function stopTask(p: ProjectT, t: TaskT): void {
   window.$dialog?.warning({
     title: it('强制停止任务'),
-    content: `确定立即停止正在执行的任务 ${t.id}？\n\n`
-      + '当前工具调用（含正在跑的命令）会被中止，worktree 里未提交的改动将被丢弃，'
-      + it('任务标记为「已取消」——之后可点「重新入队」再跑。'),
+    content: tFmt('确定立即停止正在执行的任务 {p0}？\n\n当前工具调用（含正在跑的命令）会被中止，worktree 里未提交的改动将被丢弃，任务标记为「已取消」——之后可点「重新入队」再跑。',
+      { p0: t.id }),
     positiveText: it('强制停止'),
     negativeText: it('取消'),
     async onPositiveClick() {
@@ -327,7 +326,7 @@ async function delProject(p: ProjectT): Promise<void> {
     positiveText: it('移除'),
     negativeText: it('取消'),
       async onPositiveClick() {
-      try { await api.projectDelete(p.name); window.$message?.('已移除（文件已保留）') }
+      try { await api.projectDelete(p.name); window.$message?.(it('已移除（文件已保留）')) }
       catch (e: any) { window.$message?.(e.message, 'error') }
       void import('../store').then(m => m.refresh(true))
     },
@@ -469,7 +468,7 @@ const clearing = shallowRef('')
 async function clearTasks(p: ProjectT): Promise<void> {
   window.$dialog?.warning({
     title: it('清空任务'),
-    content: `确定清空项目 ${p.name} 的全部 ${p.tasks.length} 个任务？`
+    content: tFmt('确定清空项目 {p0} 的全部 {p1} 个任务？', { p0: p.name, p1: p.tasks.length })
       + it('已归档（done）的任务不受影响；任务文件将被删除，不可恢复。'),
     positiveText: it('清空'),
     negativeText: it('取消'),

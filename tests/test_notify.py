@@ -20,8 +20,8 @@ if callable(_stdout_reconfigure):
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy import notify as notify_mod
-from orcsy import tray as tray_mod
+import orcsy.app.tray as tray_mod
+import orcsy.integrations.notify as notify_mod
 from orcsy.config import NotifyConfig, load_config
 
 

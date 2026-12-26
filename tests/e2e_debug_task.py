@@ -17,8 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "."))
 import orcsy.executor
 from orcsy.config import LLMConfig, LocalDebugConfig, ProjectConfig
 from orcsy.executor import TaskExecutor
-from orcsy.git_ops import Git
-from orcsy.task_model import parse_task_file
+from orcsy.git.ops import Git
+from orcsy.tasks.model import parse_task_file
 
 
 class FakeDebugLLMClient:

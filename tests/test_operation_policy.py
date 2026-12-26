@@ -25,7 +25,7 @@ from orcsy.config import (
     validate_operation_policy,
 )
 from orcsy.executor import TaskExecutor
-from orcsy.operation_policy import (
+from orcsy.security.operation_policy import (
     RISK_COMMIT,
     RISK_DEPLOY,
     RISK_LOCAL_WRITE,
@@ -36,7 +36,7 @@ from orcsy.operation_policy import (
     classify_operation,
     decide_operation,
 )
-from orcsy.task_model import parse_task_file
+from orcsy.tasks.model import parse_task_file
 
 
 def _classify(cmd: list[str]) -> str:

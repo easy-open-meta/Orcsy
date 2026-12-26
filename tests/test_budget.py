@@ -15,16 +15,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import orcsy.budget as B
+import orcsy.runtime.budget as B
 from orcsy.agent import ProjectAgent
-from orcsy.config import (AppConfig, BudgetConfig, LLMConfig, ProjectConfig,
-                          RunLogConfig, UpdateConfig)
+from orcsy.config import AppConfig, BudgetConfig, LLMConfig, RunLogConfig, UpdateConfig
 from orcsy.executor import TaskExecutor
 from orcsy.llm import LLMClient
-from orcsy.scheduler import Scheduler
-from orcsy.settings_service import save_settings
-from orcsy.task_model import (parse_task_file, set_task_file_block_reason)
+from orcsy.runtime.scheduler import Scheduler
+from orcsy.tasks.model import parse_task_file, set_task_file_block_reason
 from orcsy.web import AppState
+from orcsy.web.settings_service import save_settings
 
 
 def _cfg(**kw) -> BudgetConfig:
@@ -328,6 +327,7 @@ def check_usd_currency() -> None:
 
     # 配置：币种/汇率校验 + 往返（人民币条目不落 currency 键）
     import yaml
+
     from orcsy.config import load_config, save_config
     tmp = Path(tempfile.mkdtemp(prefix="budget-usd-cfg-"))
     try:

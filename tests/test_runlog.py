@@ -18,10 +18,9 @@ from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.config import (AppConfig, LLMConfig, RunLogConfig, UpdateConfig)
-from orcsy.runlog import (ARTIFACTS, RunStore, init_run_store, redact_text,
-                          runs_root)
-from orcsy.scheduler import Scheduler
+from orcsy.config import AppConfig, LLMConfig, RunLogConfig, UpdateConfig
+from orcsy.runlog import RunStore, init_run_store, redact_text, runs_root
+from orcsy.runtime.scheduler import Scheduler
 from orcsy.web import AppState
 
 
@@ -313,7 +312,7 @@ def check_settings_save_and_hot_reload() -> None:
     import yaml
 
     import orcsy.runlog as RL
-    from orcsy.settings_service import save_settings
+    from orcsy.web.settings_service import save_settings
 
     tmp = Path(tempfile.mkdtemp(prefix="runlog-save-"))
     try:

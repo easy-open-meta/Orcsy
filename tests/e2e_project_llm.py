@@ -17,12 +17,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "."))
 
-from orcsy.config import (AppConfig, UpdateConfig, LLMConfig, LoggingConfig, ProjectConfig,
-                          SchedulerConfig, WebConfig)
-from orcsy.git_ops import Git
-from orcsy.scheduler import Scheduler
-from orcsy.web import AppState
 import os
+
+from orcsy.config import AppConfig, LLMConfig, LoggingConfig, ProjectConfig, SchedulerConfig, UpdateConfig, WebConfig
+from orcsy.git.ops import Git
+from orcsy.runtime.scheduler import Scheduler
+from orcsy.web import AppState
+
 os.environ.setdefault('NO_PROXY', '127.0.0.1,localhost')  # 本机回环不走系统代理（环境可能带 http_proxy）
 
 GLOBAL_MODEL = "global-model"
@@ -118,7 +119,7 @@ def main() -> int:
         state = AppState(cfg, sched)
         assert state.agents["proj-bound"].executor.llm.model == BOUND_MODEL
 
-        from orcsy.task_model import parse_task_file
+        from orcsy.tasks.model import parse_task_file
         task = parse_task_file(bound.path / "tasks" / "P1-demo.md")
         executor = state.agents["proj-bound"].executor
         executor.run_task.__globals__["LLMClient"] = SpyLLMClient

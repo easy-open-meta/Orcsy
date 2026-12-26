@@ -16,18 +16,26 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import orcsy.audit as A
-import orcsy.egress as E
-import orcsy.issues as issues_mod
+import orcsy.integrations.issues as issues_mod
+import orcsy.integrations.mirrors as mirrors_mod
 import orcsy.llm as llm_mod
-import orcsy.mirrors as mirrors_mod
+import orcsy.runtime.audit as A
+import orcsy.security.egress as E
 import orcsy.updater as updater_mod
-from orcsy.config import (AppConfig, EgressConfig, LLMConfig, ProjectConfig,
-                          RunLogConfig, UpdateConfig, WebConfig, load_config,
-                          save_config)
+from orcsy.config import (
+    AppConfig,
+    EgressConfig,
+    LLMConfig,
+    ProjectConfig,
+    RunLogConfig,
+    UpdateConfig,
+    WebConfig,
+    load_config,
+    save_config,
+)
 from orcsy.llm import LLMClient, LLMError, list_models
-from orcsy.scheduler import Scheduler
-from orcsy.tools_net import tool_web_fetch
+from orcsy.runtime.scheduler import Scheduler
+from orcsy.tools.net import tool_web_fetch
 from orcsy.web import AppState, make_server
 
 

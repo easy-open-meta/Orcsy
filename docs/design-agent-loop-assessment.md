@@ -35,15 +35,15 @@ Anthropic Applied AI 团队的实践文章，面向企业 agent 部署提出：
 
 | 文章建议 | Orcsy 现状 | 落点 |
 | :--- | :--- | :--- |
-| 渐进披露：只注入「名称+描述」索引，需要时读全文 | **已同构**。技能库只注入索引，`read_skill` 按需加载全文；LONG_TERM_MEMORY 按需读取、PROJECT_NOTES 首 600+末 900 裁剪注入 | [`skills.py`](../orcsy/skills.py)、[`prompts.py`](../orcsy/prompts.py) `_skills_section` |
-| 先把 subagent 作为主循环的工具调用（迁移基线） | **已处于该基线**。`delegate_explore` 即「主循环内的委派工具」，且满足保留条件②（用完即弃的新上下文 + 并行） | [`subagent.py`](../orcsy/subagent.py)、[`tools_task.py`](../orcsy/tools_task.py) `tool_delegate_explore` |
-| 警惕编排层级蔓延 | 子代理深度锁死 1（F1 递归锁死），子代理工具集剔除 `delegate_explore` 与全部写工具 | [`subagent.py`](../orcsy/subagent.py) |
-| harness 层设限（轮次/成本预算、写权限门控） | loop_guard 分层阈值、budget、只读熔断、SEC-06 沙箱与审批门控 | [`loop_guard.py`](../orcsy/loop_guard.py)、[`budget.py`](../orcsy/budget.py) |
-| eval 基建：黄金样例、留出集、验收命令、多次运行 | **已超配**。ECO-01/02：blind/heldout 划分、`tuning_used` 拒绝、成功率报告、工件导出；缺口仅在冷启动样例与多次运行指引（→ ECO-03） | [`evaluation.py`](../orcsy/evaluation.py) |
-| 中央团队审核工具与质量 | /commit 人工把关、CI/质量门、风险审批 | [`approvals.py`](../orcsy/approvals.py)、[`quality_gate.py`](../orcsy/quality_gate.py) |
-| 工具按意图分组；30~50 个后选择退化 | 已按意图分 9 组；默认关闭 browser/dev_server 等 16 个，**默认激活仅 21 个**，未到阈值 | [`tool_specs.py`](../orcsy/tool_specs.py) `TOOL_CATEGORIES`/`DEFAULT_OFF_TOOLS` |
-| 电话游戏效应（跨 agent 传递丢细节） | 任务 description ≥20 字、上游交付摘要、session_bus 运行态传递、架构黑板报 | [`task_model.py`](../orcsy/task_model.py)、[`session_bus.py`](../orcsy/session_bus.py) |
-| KV Cache 友好的提示词结构 | 通用协议前置形成跨项目共享稳定前缀（文章未细讲、Claude Code 同款优化） | [`prompts.py`](../orcsy/prompts.py) `build_system_prompt`（CTX-02） |
+| 渐进披露：只注入「名称+描述」索引，需要时读全文 | **已同构**。技能库只注入索引，`read_skill` 按需加载全文；LONG_TERM_MEMORY 按需读取、PROJECT_NOTES 首 600+末 900 裁剪注入 | [`skills.py`](../orcsy/agent/skills.py)、[`prompts.py`](../orcsy/agent/prompts.py) `_skills_section` |
+| 先把 subagent 作为主循环的工具调用（迁移基线） | **已处于该基线**。`delegate_explore` 即「主循环内的委派工具」，且满足保留条件②（用完即弃的新上下文 + 并行） | [`subagent.py`](../orcsy/runtime/subagent.py)、[`tools_task.py`](../orcsy/tools/task.py) `tool_delegate_explore` |
+| 警惕编排层级蔓延 | 子代理深度锁死 1（F1 递归锁死），子代理工具集剔除 `delegate_explore` 与全部写工具 | [`subagent.py`](../orcsy/runtime/subagent.py) |
+| harness 层设限（轮次/成本预算、写权限门控） | loop_guard 分层阈值、budget、只读熔断、SEC-06 沙箱与审批门控 | [`loop_guard.py`](../orcsy/runtime/loop_guard.py)、[`budget.py`](../orcsy/runtime/budget.py) |
+| eval 基建：黄金样例、留出集、验收命令、多次运行 | **已超配**。ECO-01/02：blind/heldout 划分、`tuning_used` 拒绝、成功率报告、工件导出；缺口仅在冷启动样例与多次运行指引（→ ECO-03） | [`evaluation.py`](../orcsy/runtime/evaluation.py) |
+| 中央团队审核工具与质量 | /commit 人工把关、CI/质量门、风险审批 | [`approvals.py`](../orcsy/security/approvals.py)、[`quality_gate.py`](../orcsy/quality_gate/__init__.py) |
+| 工具按意图分组；30~50 个后选择退化 | 已按意图分 9 组；默认关闭 browser/dev_server 等 16 个，**默认激活仅 21 个**，未到阈值 | [`tool_specs.py`](../orcsy/tools/specs.py) `TOOL_CATEGORIES`/`DEFAULT_OFF_TOOLS` |
+| 电话游戏效应（跨 agent 传递丢细节） | 任务 description ≥20 字、上游交付摘要、session_bus 运行态传递、架构黑板报 | [`task_model.py`](../orcsy/tasks/model.py)、[`session_bus.py`](../orcsy/runtime/session_bus.py) |
+| KV Cache 友好的提示词结构 | 通用协议前置形成跨项目共享稳定前缀（文章未细讲、Claude Code 同款优化） | [`prompts.py`](../orcsy/agent/prompts.py) `build_system_prompt`（CTX-02） |
 
 ## 3. 明确的非目标（防误读护栏）
 
@@ -68,7 +68,7 @@ Orcsy 有 runlog/budget 基建但缺委派侧指标，导致「2~4 并发子代�
 哪类项目最划算」无法回答。补齐后：
 
 - 用户在用量页直接看到委派的 token 占比与效果信号，据此调整委派习惯（或关掉 subagent 组）；
-- 后续若要调整 `_subagent_section` 的「2~4 个并发」指引（[`prompts.py`](../orcsy/prompts.py)），
+- 后续若要调整 `_subagent_section` 的「2~4 个并发」指引（[`prompts.py`](../orcsy/agent/prompts.py)），
   有基线数据可对比。
 
 ### 4.2 口径定义（v1 三项，v2 精化）
@@ -87,7 +87,7 @@ Orcsy 有 runlog/budget 基建但缺委派侧指标，导致「2~4 并发子代�
 ### 4.3 数据面（不改 usage 存储格式）
 
 现有 runlog 事件流已记录主 Agent 每轮 `tool_calls`（名称+参数前 300 字符）与逐次
-`tool_result`（[`runlog.py`](../orcsy/runlog.py) `chat_event`/`tool_result_event`），
+`tool_result`（[`runlog.py`](../orcsy/runlog/__init__.py) `chat_event`/`tool_result_event`），
 `post_delegation_exploration_rounds` 可直接离线计算。**唯一新增记录点**：`tool_delegate_explore`
 执行完成时补写一个 `delegation` 事件，字段：子代理数、逐子代理（轮数、耗时、token、工具
 调用计数）、汇总结论长度。子代理 token 从 `subagent.py` 的客户端回包聚合，不落 usage.jsonl
@@ -97,14 +97,14 @@ Orcsy 有 runlog/budget 基建但缺委派侧指标，导致「2~4 并发子代�
 
 - 复用 OBS-01 的指标卡/趋势图模式，指标页新增「委派」卡（次数、token 占比、后续手动探索
   轮数中位数）；
-- 落点：[`tools_task.py`](../orcsy/tools_task.py)（补记事件）、[`subagent.py`](../orcsy/subagent.py)
-  （回传 token 汇总）、[`metrics.py`](../orcsy/metrics.py)（口径与聚合）、看板指标页。
+- 落点：[`tools_task.py`](../orcsy/tools/task.py)（补记事件）、[`subagent.py`](../orcsy/runtime/subagent.py)
+  （回传 token 汇总）、[`metrics.py`](../orcsy/runtime/metrics.py)（口径与聚合）、看板指标页。
 
 ### 4.5 验收标准
 
 1. 一次含委派的运行结束后，runlog 有 `delegation` 事件且字段完整（脱敏口径与现有事件一致）；
 2. 指标页能看到上述三个 v1 指标，无委派的运行不出现空卡片/NaN；
-3. 口径进入 [`metrics.py`](../orcsy/metrics.py) `DEFINITIONS`（中文口径注释），单测覆盖：
+3. 口径进入 [`metrics.py`](../orcsy/runtime/metrics.py) `DEFINITIONS`（中文口径注释），单测覆盖：
    有委派、委派后大量手动探索、无委派三类样例的计算；
 4. 指标解释文案注明「结构性代理信号」，不写成人效结论。
 
@@ -113,7 +113,7 @@ Orcsy 有 runlog/budget 基建但缺委派侧指标，导致「2~4 并发子代�
 ### 5.1 动机
 
 文章实证：Claude Code 针对更强模型删减 80%+ 系统提示词，并警示 Frankenprompt（各团队
-往提示词各加一句 → 规则冲突、语气不一致）。[`prompts.py`](../orcsy/prompts.py) 的角色
+往提示词各加一句 → 规则冲突、语气不一致）。[`prompts.py`](../orcsy/agent/prompts.py) 的角色
 提示词随版本踩坑持续累加（输出协议、防循环、安全提示、委派指引……），只在新增时被审视、
 从未在模型能力变化时复审。审计 ≠ 删减：目标是找**过时**与**冲突**，非整体瘦身。
 

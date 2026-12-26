@@ -2,8 +2,8 @@
 
 > 状态：复评建议，**尚未实施**｜2026-11-23；本稿只更新方案，不改运行代码。
 > 目标：在后台兼容的前提下独立下发可恢复的单文件看板页面；用户选择启用后才能检查与应用。
-> 关联：[`plan-v1-trusted-pipeline.md`](plan-v1-trusted-pipeline.md)、`orcsy/updater.py`、
-> `orcsy/web.py` 的 `_load_page`、`orcsy/config.py` 的 `UpdateConfig`、
+> 关联：[`plan-v1-trusted-pipeline.md`](plan-v1-trusted-pipeline.md)、`orcsy/updater/__init__.py`、
+> `orcsy/web/__init__.py` 的 `_load_page`、`orcsy/config/__init__.py` 的 `UpdateConfig`、
 > [`design-release-quality-gaps.md`](design-release-quality-gaps.md) 的发布分级评估。
 
 ## 1. 复评结论与范围
@@ -94,7 +94,7 @@
 
 > 以下旧代码没有清单校验、兼容控制和受管激活状态；任何配置目录同级文件或环境变量均可绕过 UI OTA 的验证流程。未来若需本地调试覆盖，应独立于远程下发设计，不应复制这段作为生产实现。
 
-`orcsy/web.py` 三处改动：
+`orcsy/web/__init__.py` 三处改动：
 
 1) `_html()` 计算配置目录并透传：
 

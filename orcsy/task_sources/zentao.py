@@ -22,7 +22,12 @@ from typing import Any
 from urllib.parse import quote, urlparse
 
 from .base import (
-    ExternalTask, MAX_BODY_CHARS, MAX_TASKS_PER_SYNC, Scope, SourceError, http_json,
+    MAX_BODY_CHARS,
+    MAX_TASKS_PER_SYNC,
+    ExternalTask,
+    Scope,
+    SourceError,
+    http_json,
 )
 from .html_md import html_to_markdown
 
@@ -122,7 +127,7 @@ class ZenTaoProvider:
         base = self._base(cfg)
         # 仅用于内存 Token 缓存键；PBKDF2 派生避免明文/快速哈希入键
         cache_key = hashlib.pbkdf2_hmac(
-            "sha256", f"{base}\0{account}\0{password}".encode("utf-8"),
+            "sha256", f"{base}\0{account}\0{password}".encode(),
             b"orcsy-zentao-token-cache", 1000).hex()
         now = time.time()
         cached = _TOKEN_CACHE.get(cache_key)

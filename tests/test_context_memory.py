@@ -14,12 +14,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.config import LLMConfig, ProjectConfig
-from orcsy.llm import (LLMClient, _SUMMARY_MARK, _TRIM_PLACEHOLDER,
-                       _est_tokens, _est_tokens_msg)
-from orcsy.prompts import (NOTES_FILE, NOTES_MAX_CHARS, build_system_prompt)
+from orcsy.llm import _SUMMARY_MARK, _TRIM_PLACEHOLDER, LLMClient, _est_tokens, _est_tokens_msg
+from orcsy.runtime.prompts import NOTES_FILE, NOTES_MAX_CHARS, build_system_prompt
 from orcsy.tools import ToolContext, dispatch_tool
-from orcsy.tools_memory import (ARCHIVE_SUMMARY_MAX_CHARS, LONG_TERM_FILE,
-                                LONG_TERM_MAX_CHARS, NOTES_MAX_FILE_CHARS)
+from orcsy.tools.memory import ARCHIVE_SUMMARY_MAX_CHARS, LONG_TERM_FILE, LONG_TERM_MAX_CHARS, NOTES_MAX_FILE_CHARS
 
 
 def _client(**overrides) -> LLMClient:

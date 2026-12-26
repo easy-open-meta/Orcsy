@@ -17,9 +17,9 @@ if callable(_stdout_reconfigure):
 
 from orcsy.config import LLMConfig, ProjectConfig, ReviewConfig
 from orcsy.executor import TaskExecutor
-from orcsy.git_ops import Git
-from orcsy.harness import HarnessSpec
-from orcsy.task_model import parse_task_file
+from orcsy.git.ops import Git
+from orcsy.integrations.harness import HarnessSpec
+from orcsy.tasks.model import parse_task_file
 
 FAKE = r'''
 import json

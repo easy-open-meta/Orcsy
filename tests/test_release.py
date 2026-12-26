@@ -5,13 +5,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import http.server
 import importlib.util
 import io
 import re
 import shutil
 import socketserver
-import hashlib
 import sys
 import tarfile
 import tempfile
@@ -367,7 +367,7 @@ def check_linux_archives() -> None:
             names = tf.getnames()
         prefix = "orcsy-0.15.0-linux-amd64"
         assert f"{prefix}/orcsy.sh" in names, names[:5]
-        assert f"{prefix}/orcsy/tools.py" in names
+        assert f"{prefix}/orcsy/tools/__init__.py" in names
         assert f"{prefix}/orcsy" not in names, "启动器与包目录同名会导致解包失败"
 
         deb_path = buildpy.build_linux_deb((0, 15, 0), "amd64")
@@ -384,7 +384,7 @@ def check_linux_archives() -> None:
         with tarfile.open(fileobj=io.BytesIO(entries["data.tar.gz"]), mode="r:gz") as tf:
             data_names = tf.getnames()
         assert "./opt/orcsy/orcsy" in data_names, data_names[:5]
-        assert "./opt/orcsy/tools.py" in data_names
+        assert "./opt/orcsy/tools/__init__.py" in data_names
         with tarfile.open(fileobj=io.BytesIO(entries["control.tar.gz"]), mode="r:gz") as tf:
             member = next((n for n in tf.getnames() if n.endswith("postinst")), None)
             assert member is not None

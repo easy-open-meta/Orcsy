@@ -1,7 +1,7 @@
 # Windows ARM64 原生安装包与自更新
 
 > 落地：2026-11-26　|　分支：`main`（随 0.35.0 批次）
-> 关联：`build/build.py`、`build/installer.iss`、`orcsy/updater.py`、`.github/workflows/release.yml`
+> 关联：`build/build.py`、`build/installer.iss`、`orcsy/updater/__init__.py`、`.github/workflows/release.yml`
 
 ## 1. 背景：为什么过去只有 zip
 
@@ -22,7 +22,7 @@ x64 exe。ARM64 用户当时有两条路：
 
 ## 3. 更新器：按运行架构选包（最关键）
 
-`orcsy/updater.py` 新增：
+`orcsy/updater/__init__.py` 新增：
 
 - `_host_update_arch()`：取 `platform.machine()`，即**当前运行进程**的架构
   （x64 构建在 ARM64 上仿真运行时仍是 `AMD64`，因此继续领 amd64 包）；
@@ -57,7 +57,7 @@ x64 exe。ARM64 用户当时有两条路：
 
 ## 5. CI（`.github/workflows/release.yml`）
 
-- x64 job 额外上传 `dashboard-html` artifact（`orcsy/dashboard_html.py`）；
+- x64 job 额外上传 `dashboard-html` artifact（`orcsy/web/dashboard_html.py`）；
 - 新增 `build-windows-arm64` job：
   - `runs-on: windows-11-arm`（GitHub 官方 ARM64 Windows runner）；
   - `uv python install 3.12` + `uv sync --dev --python 3.12 --managed-python`，

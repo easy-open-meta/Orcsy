@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "."))
 
-from orcsy.debug_session import DebugSession
+from orcsy.runtime.debug_session import DebugSession
 
 
 def test_session_lifecycle_and_idempotence() -> None:

@@ -13,11 +13,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from orcsy.config import LLMConfig, ProjectConfig
 from orcsy.executor import TaskExecutor
 from orcsy.llm import AgentResponse
-from orcsy.model_capabilities import (
-    evaluate_route, model_capabilities, record_route_decision,
-)
 from orcsy.runlog import RunStore
-from orcsy.task_model import Task
+from orcsy.runtime.model_capabilities import evaluate_route, model_capabilities, record_route_decision
+from orcsy.tasks.model import Task
 
 
 def _task(desc: str = "Do the requested change.") -> Task:

@@ -26,9 +26,9 @@ _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
 if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
+from orcsy.harness_adapters._common import stderr_tail
 from orcsy.harness_adapters.claude_code import interpret_result as claude_interpret
 from orcsy.harness_adapters.codex import interpret_events as codex_interpret
-from orcsy.harness_adapters._common import stderr_tail
 
 
 def check_stderr_tail() -> None:

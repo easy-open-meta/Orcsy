@@ -23,9 +23,9 @@ from orcsy.config import (
     validate_agent_profiles,
     validate_project_team,
 )
-from orcsy.git_ops import Git
+from orcsy.git.ops import Git
 from orcsy.llm import LLMClient
-from orcsy.task_model import parse_task_file
+from orcsy.tasks.model import parse_task_file
 from orcsy.tools import dispatch_tool
 
 

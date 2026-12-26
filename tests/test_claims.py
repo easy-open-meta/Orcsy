@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 import shutil
 import sys
 import tempfile
@@ -17,13 +16,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from orcsy.agent import ProjectAgent, recover_interrupted_tasks
-from orcsy.claims import ProjectClaims
 from orcsy.config import LLMConfig, ProjectConfig
 from orcsy.executor import TaskExecutor
-from orcsy.task_model import (append_progress, parse_task_file,
-                              set_task_file_block_notes,
-                              set_task_file_block_reason,
-                              set_task_file_review_pending, set_task_file_status)
+from orcsy.runtime.claims import ProjectClaims
+from orcsy.tasks.model import (
+    append_progress,
+    parse_task_file,
+    set_task_file_block_notes,
+    set_task_file_block_reason,
+    set_task_file_review_pending,
+    set_task_file_status,
+)
 
 
 def make_project(root: Path, *, body: str = "实现 demo。\n") -> ProjectConfig:
@@ -221,7 +224,8 @@ def check_commit_guard() -> None:
 
 def check_scan_twice_does_not_rerun() -> None:
     """真实 ProjectAgent 扫描：首轮执行并归档，后续 100 轮不再触发模型调用。"""
-    from e2e_fake_llm import FakeLLMClient, make_project as e2e_make_project, make_task
+    from e2e_fake_llm import FakeLLMClient, make_task
+    from e2e_fake_llm import make_project as e2e_make_project
 
     tmp = Path(tempfile.mkdtemp(prefix="claims-scan-"))
     try:
@@ -268,7 +272,8 @@ def check_scan_twice_does_not_rerun() -> None:
 
 def check_scan_stale_claim_blocks() -> None:
     """执行中任务正文被改写 → 提交前二次校验失败，结果 blocked 且不落地 done。"""
-    from e2e_fake_llm import FakeLLMClient, make_project as e2e_make_project, make_task
+    from e2e_fake_llm import FakeLLMClient, make_task
+    from e2e_fake_llm import make_project as e2e_make_project
 
     tmp = Path(tempfile.mkdtemp(prefix="claims-stale-"))
     try:
@@ -327,8 +332,10 @@ def check_pending_review_stale() -> None:
 
 def check_merged_resume_archives() -> None:
     """合并后崩溃：恢复时直接归档，不再调用模型/不重复提交。"""
-    from e2e_fake_llm import FakeLLMClient, make_project as e2e_make_project, make_task
-    from orcsy.task_model import set_task_file_resume
+    from e2e_fake_llm import FakeLLMClient, make_task
+    from e2e_fake_llm import make_project as e2e_make_project
+
+    from orcsy.tasks.model import set_task_file_resume
 
     tmp = Path(tempfile.mkdtemp(prefix="claims-merged-"))
     try:

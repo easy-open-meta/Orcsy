@@ -18,11 +18,11 @@ _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)  # GBK 控制台�
 if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
-from orcsy import project_chat as pc
-from orcsy import task_comments as tc
+import orcsy.tasks.chat as pc
+import orcsy.tasks.comments as tc
 from orcsy.config import AppConfig, LLMConfig, ProjectConfig, UpdateConfig
-from orcsy.scheduler import Scheduler
-from orcsy.task_model import append_progress, parse_task_file
+from orcsy.runtime.scheduler import Scheduler
+from orcsy.tasks.model import append_progress, parse_task_file
 from orcsy.web import AppState
 
 LLM_CFG = LLMConfig(api_key="k", base_url="http://localhost:9", model="worker-x")

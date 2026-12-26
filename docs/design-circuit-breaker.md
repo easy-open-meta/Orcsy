@@ -81,10 +81,10 @@ resilience:
 
 | 位置 | 改动 |
 | --- | --- |
-| `orcsy/resilience.py` | `ResilienceStore`（事件/暂停/恢复/自动恢复）、模块级配置与单例 |
-| `orcsy/agent.py` | 扫描前与本轮循环内检查暂停；任务回写后记录健康事件 |
-| `orcsy/scheduler.py` / `web.py` | 初始化、热生效、`full_state` 曝光项目 `health` |
-| `orcsy/settings_service.py` | `resilience` 分块保存与校验 |
+| `orcsy/runtime/resilience.py` | `ResilienceStore`（事件/暂停/恢复/自动恢复）、模块级配置与单例 |
+| `orcsy/agent/__init__.py` | 扫描前与本轮循环内检查暂停；任务回写后记录健康事件 |
+| `orcsy/runtime/scheduler.py` / `web.py` | 初始化、热生效、`full_state` 曝光项目 `health` |
+| `orcsy/web/settings_service.py` | `resilience` 分块保存与校验 |
 | `POST /api/project/resume` | 人工恢复（记录日志，R5 起入审计） |
 | 前端 | 设置页「熔断与恢复」；项目卡片「已熔断」+「恢复」按钮 |
 

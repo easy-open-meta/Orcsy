@@ -1,8 +1,8 @@
 # 成本、质量、返工闭环指标（OBS-01）设计（v1）
 
 > 状态：**已实现（obs-2：指标计算 + 时间/人工修订口径 + 审查问题统计 + HTTP/看板）**｜2026-12-06
-> 关联：[`roadmap.md`](roadmap.md) §8（P1 可观测性）、[`metrics.py`](../orcsy/metrics.py)、
-> [`runlog.py`](../orcsy/runlog.py)、[`usage.py`](../orcsy/usage.py)
+> 关联：[`roadmap.md`](roadmap.md) §8（P1 可观测性）、[`metrics.py`](../orcsy/runtime/metrics.py)、
+> [`runlog.py`](../orcsy/runlog/__init__.py)、[`usage.py`](../orcsy/runtime/usage.py)
 
 ## 1. 定位
 

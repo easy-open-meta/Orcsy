@@ -23,7 +23,6 @@ import argparse
 import importlib.util
 import os
 import sys
-import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -34,9 +33,9 @@ import httpx
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from orcsy import USER_AGENT  # noqa: E402
-from orcsy.issues import IssueError, detect_repo  # noqa: E402
 from build.verify_release import ArtifactError, verify_checksums  # noqa: E402
+from orcsy import USER_AGENT  # noqa: E402
+from orcsy.integrations.issues import IssueError, detect_repo  # noqa: E402
 
 
 class ReleaseError(Exception):

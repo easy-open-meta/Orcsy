@@ -13,7 +13,6 @@ import json
 import shutil
 import sys
 import tempfile
-import time
 from pathlib import Path
 from unittest import mock
 
@@ -23,15 +22,13 @@ _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)  # GBK 控制台�
 if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
-from orcsy import task_approval as ta
-from orcsy import task_comments as tc
-from orcsy import task_service
+import orcsy.tasks.approval as ta
+import orcsy.tasks.comments as tc
+import orcsy.tasks.service as task_service
 from orcsy.agent import ProjectAgent
-from orcsy.config import (AppConfig, LLMConfig, ProjectConfig, TaskApprovalConfig,
-                          UpdateConfig)
-from orcsy.scheduler import Scheduler
-from orcsy.task_model import (STATUS_AWAITING_APPROVAL, Task, parse_task_file,
-                              scan_tasks)
+from orcsy.config import AppConfig, LLMConfig, ProjectConfig, TaskApprovalConfig, UpdateConfig
+from orcsy.runtime.scheduler import Scheduler
+from orcsy.tasks.model import STATUS_AWAITING_APPROVAL, Task, parse_task_file, scan_tasks
 from orcsy.tools import FinishSignal, ToolContext, dispatch_tool
 from orcsy.web import AppState
 
@@ -435,7 +432,7 @@ def check_settings_and_task_edit() -> None:
                         update=UpdateConfig(auto_check=False))
         (tmp / "config.yaml").write_text("llm: {}\n", encoding="utf-8")
         state = AppState(cfg, Scheduler(cfg), log_path=str(tmp / "orcsy.log"))
-        from orcsy.settings_service import save_settings
+        from orcsy.web.settings_service import save_settings
         save_settings(state, {"task_approval": {"enabled": True, "timeout_minutes": 30}})
         assert state.config.task_approval.enabled and state.config.task_approval.timeout_minutes == 30
         assert state.config.task_approval.timeout_action == "block", "缺省字段保持"

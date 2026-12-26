@@ -9,11 +9,16 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from orcsy.config import (BUILT_IN_ROLES, VALID_AGENT_ROLES, ProjectTeamConfig,
-                          TeamMemberConfig, load_config, save_config)
-from orcsy.git_ops import Git
-from orcsy.prompts import build_role_prompt_extra
-from orcsy.worktree import WorktreeManager
+from orcsy.config import (
+    BUILT_IN_ROLES,
+    VALID_AGENT_ROLES,
+    ProjectTeamConfig,
+    load_config,
+    save_config,
+)
+from orcsy.git.ops import Git
+from orcsy.git.worktree import WorktreeManager
+from orcsy.runtime.prompts import build_role_prompt_extra
 
 
 def check_role_registration() -> None:

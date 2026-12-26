@@ -1,7 +1,7 @@
 # 外部知识引用（轻量引用注入）设计
 
 > 状态：**已实现（2026-12-21）**｜优先级：P1（路线图 §8「QA 测试资产、外部知识引用、历史任务召回与运行异常转任务」的首个切片）
-> 关联：[`roadmap.md`](roadmap.md) §8、[`prompts.py`](../orcsy/prompts.py)、[`knowledge.py`](../orcsy/knowledge.py)、[`tools_knowledge.py`](../orcsy/tools_knowledge.py)、[`tools_net.py`](../orcsy/tools_net.py)、[`design-prompt-cache.md`](design-prompt-cache.md)、[`design-task-sources.md`](design-task-sources.md)
+> 关联：[`roadmap.md`](roadmap.md) §8、[`prompts.py`](../orcsy/agent/prompts.py)、[`knowledge.py`](../orcsy/agent/knowledge.py)、[`tools_knowledge.py`](../orcsy/tools/knowledge.py)、[`tools_net.py`](../orcsy/tools/net.py)、[`design-prompt-cache.md`](design-prompt-cache.md)、[`design-task-sources.md`](design-task-sources.md)
 
 ## 1. 背景与目标
 
@@ -30,7 +30,7 @@ knowledge_refs:
     enabled: true          # 默认 true
 ```
 
-约束（`orcsy/knowledge.py` `normalize_knowledge_refs`）：
+约束（`orcsy/agent/knowledge.py` `normalize_knowledge_refs`）：
 
 - 单项目最多 50 条；未知字段/非法类型/重复 ID 一律 `ValueError`；
 - 规范化固定字段顺序（`id/title/description/kind/path|url/enabled`），保证 YAML 往返字节稳定；
@@ -49,7 +49,7 @@ knowledge_refs:
 
 ## 4. `read_knowledge` 工具
 
-新增只读工具 `read_knowledge(id)`（`orcsy/tools_knowledge.py`，注册进 `TOOLS` 与 `external_net` 分类，默认启用）：
+新增只读工具 `read_knowledge(id)`（`orcsy/tools/knowledge.py`，注册进 `TOOLS` 与 `external_net` 分类，默认启用）：
 
 | kind | 行为 |
 | --- | --- |

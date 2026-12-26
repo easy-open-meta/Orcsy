@@ -22,14 +22,12 @@ _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
 if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
-import orcsy.exchange_rate as X  # noqa: E402
-from orcsy.config import (  # noqa: E402
-    AppConfig, BudgetConfig, LLMConfig, RunLogConfig, UpdateConfig,
-    load_config, save_config)
-from orcsy.egress import _collect_urls  # noqa: E402
-from orcsy.scheduler import Scheduler  # noqa: E402
-from orcsy.settings_service import save_settings  # noqa: E402
+import orcsy.integrations.exchange_rate as X  # noqa: E402
+from orcsy.config import AppConfig, BudgetConfig, LLMConfig, RunLogConfig, UpdateConfig, load_config, save_config  # noqa: E402
+from orcsy.runtime.scheduler import Scheduler  # noqa: E402
+from orcsy.security.egress import _collect_urls  # noqa: E402
 from orcsy.web import AppState  # noqa: E402
+from orcsy.web.settings_service import save_settings  # noqa: E402
 
 _CHINA_BODY = {"head": {"rep_code": "200"}, "records": [
     {"vrtName": "欧元/人民币", "vrtEName": "EUR/CNY", "price": "7.8000"},
@@ -208,7 +206,7 @@ def check_manual_and_persistence() -> None:
 # ---------- 5. 预算闸门与出网白名单 ----------
 
 def check_budget_and_egress() -> None:
-    from orcsy.budget import BudgetStore, BudgetTracker
+    from orcsy.runtime.budget import BudgetStore, BudgetTracker
     with tempfile.TemporaryDirectory() as td:
         # 自动汇率 7.0：美元模型按 7.0 折算；人民币模型不触发汇率获取
         f = FakeFetcher(china={"records": [{"vrtEName": "USD/CNY", "price": "7.0000"}]})

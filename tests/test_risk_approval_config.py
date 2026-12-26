@@ -13,10 +13,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.audit import get_audit_log
 from orcsy.config import load_config, save_config
-from orcsy.risk_approval import get_manager as get_risk_manager
-from orcsy.scheduler import Scheduler
+from orcsy.runtime.audit import get_audit_log
+from orcsy.runtime.scheduler import Scheduler
+from orcsy.security.risk_approval import get_manager as get_risk_manager
 from orcsy.web import AppState, make_server
 
 
@@ -122,8 +122,8 @@ def check_web_decisions() -> None:
             def worker():
                 box["outcome"] = mgr.request(
                     project="p", task_id="t", title="风险", risk_level="high",
-                    reasons=["自更新逻辑：orcsy/updater.py"],
-                    files=["orcsy/updater.py"], additions=2, deletions=1,
+                    reasons=["自更新逻辑：orcsy/updater/__init__.py"],
+                    files=["orcsy/updater/__init__.py"], additions=2, deletions=1,
                     branch="task", commit="abc", digest="digest-1",
                     timeout_seconds=10, requested_by="agent:backend")
 

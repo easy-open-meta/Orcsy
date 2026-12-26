@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy import harness_presets as hp
+import orcsy.integrations.harness_presets as hp
 
 
 def check_resolve_npm_shim() -> None:

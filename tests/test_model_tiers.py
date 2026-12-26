@@ -29,7 +29,7 @@ from orcsy.config import (
     save_config,
 )
 from orcsy.llm import LLMClient, LLMError, list_models
-from orcsy.model_tiers import (
+from orcsy.runtime.model_tiers import (
     ANTHROPIC_BUDGET_FRACTIONS,
     REASONING_EFFORT_VALUES,
     anthropic_thinking_budget,
@@ -246,7 +246,7 @@ def check_list_models_and_cache() -> None:
     """fetch_models 按厂商回报缓存能力；落盘后重建 AppState 仍可读回。"""
     import httpx
 
-    from orcsy.scheduler import Scheduler
+    from orcsy.runtime.scheduler import Scheduler
     from orcsy.web import AppState
 
     tmp = Path(tempfile.mkdtemp(prefix="orcsy-tier-cache-"))
@@ -359,7 +359,7 @@ def check_list_models_and_cache() -> None:
 
 def check_configured_caps_scope() -> None:
     """全局 / 审查 / 预设 / 项目 / 项目审查 / 成员 的生效模型都能从缓存取回能力。"""
-    from orcsy.scheduler import Scheduler
+    from orcsy.runtime.scheduler import Scheduler
     from orcsy.web import AppState
 
     tmp = Path(tempfile.mkdtemp(prefix="orcsy-tier-scope-"))
@@ -460,7 +460,7 @@ def check_roundtrip_and_settings() -> None:
             "  reasoning_effort: xhigh\n",
             encoding="utf-8",
         )
-        from orcsy.scheduler import Scheduler
+        from orcsy.runtime.scheduler import Scheduler
         from orcsy.web import AppState
 
         cfg = load_config(cfg_file, require_api_key=False)

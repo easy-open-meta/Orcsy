@@ -2354,7 +2354,7 @@ async function saveTask(force = false): Promise<void> {
       const latest: Record<string, any> = e.latestTask || {}
       ;(window as any).$dialog?.warning({
         title: t('任务已被修改'),
-        content: `${e.message}\n\n当前最新状态：[${latest.priority || '?'}] ${latest.title || latest.id || ''}`
+        content: `${e.message}\n\n${t('当前最新状态：')}[${latest.priority || '?'}] ${latest.title || latest.id || ''}`
           + tFmt('（{p0}）。\n\n选择「保留我的修改」将覆盖最新内容；「采用最新状态」会放弃本页未保存的输入。', { p0: latest.status || '?' }),
         positiveText: t('保留我的修改'),
         negativeText: t('采用最新状态'),

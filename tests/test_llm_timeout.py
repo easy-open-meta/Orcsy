@@ -200,7 +200,7 @@ def check_config_and_web() -> None:
             assert got == expect, (text, got)
         # Web 保存：-1/0 roundtrip 落盘 + full_state 回显
         from orcsy.config import AppConfig
-        from orcsy.scheduler import Scheduler
+        from orcsy.runtime.scheduler import Scheduler
         from orcsy.web import AppState
         cfg_file = tmp / "web.yaml"
         cfg_file.write_text("llm: {}\n", encoding="utf-8")

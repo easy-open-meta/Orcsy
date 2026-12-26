@@ -12,7 +12,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
-import json
 import time
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -79,7 +78,7 @@ def _http_json(method: str, url: str, *, headers: dict[str, str],
                body: dict | None = None, verify: bool = True,
                timeout: int = 10) -> Any:
     """Provider 出站请求统一过 egress；任何网络/HTTP 错误转 ProviderError。"""
-    from .. import egress
+    import orcsy.security.egress as egress
     try:
         egress.check(url, purpose="approval_provider")
     except Exception as exc:  # noqa: BLE001 — EgressDenied 等

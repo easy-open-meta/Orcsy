@@ -22,12 +22,11 @@ _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)  # GBK 控制台�
 if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
-from orcsy import task_comments as tc
-from orcsy.config import (AppConfig, LLMConfig, ProjectConfig, TaskCommentsConfig,
-                          UpdateConfig)
+import orcsy.tasks.comments as tc
+from orcsy.config import AppConfig, LLMConfig, ProjectConfig, TaskCommentsConfig, UpdateConfig
 from orcsy.llm import TaskStopped
 from orcsy.runlog import get_run_store
-from orcsy.scheduler import Scheduler
+from orcsy.runtime.scheduler import Scheduler
 from orcsy.tools import FinishSignal, dispatch_tool
 from orcsy.web import AppState
 
@@ -301,14 +300,19 @@ def check_runner_limits_and_status() -> None:
             _FakeDate = type("_FakeDate", (_dt_mod.date,),
                             {"today": classmethod(
                                 lambda cls: _dt_mod.date.today() + _dt_mod.timedelta(days=1))})
-            _orig_dt = tc._dt
-            tc._dt = SimpleNamespace(date=_FakeDate, datetime=_dt_mod.datetime,
-                                     timedelta=_dt_mod.timedelta)
+            import orcsy.tasks.comments.mentions as _tc_mentions
+            import orcsy.tasks.comments.runner as _tc_runner
+            _fake_dt = SimpleNamespace(date=_FakeDate, datetime=_dt_mod.datetime,
+                                       timedelta=_dt_mod.timedelta)
+            _orig_dt = (tc._dt, _tc_mentions._dt, _tc_runner._dt)
+            tc._dt = _fake_dt
+            _tc_mentions._dt = _fake_dt
+            _tc_runner._dt = _fake_dt
             try:
                 runner.submit("p", "P1-y")
                 assert _wait_for(lambda: len(FakeLLM.calls) >= 2), "明日应自动续跑"
             finally:
-                tc._dt = _orig_dt
+                tc._dt, _tc_mentions._dt, _tc_runner._dt = _orig_dt
             replies = [c for c in tc.read_comments(tasks_dir, "P1-y")
                        if c["author"]["type"] == "agent"]
             assert len(replies) == 2 and replies[-1]["reply_to"] == c2["id"]
@@ -338,7 +342,7 @@ def check_runner_limits_and_status() -> None:
 
             # 在途 @ 遇上归档：终态说明并消费这次 @——不调模型、不受每日上限
             # 约束，且线程并回归档文件（活跃区不留残片）
-            from orcsy.task_model import archive_task_file
+            from orcsy.tasks.model import archive_task_file
             cfg.task_comments.enabled = True
             c5 = tc.append_comment(tasks_dir, "P1-y", author={"type": "human", "id": "user"},
                                    body="@backend 第五次", mentions=["backend"])
@@ -414,7 +418,7 @@ def check_web_api() -> None:
         assert st["task_approvals"] == [] and st["task_approval_cfg"]["enabled"] is False
 
         # 归档任务：GET 仍可回看评论，POST 拒绝（看板只读态的后端兜底）
-        from orcsy.task_model import archive_task_file
+        from orcsy.tasks.model import archive_task_file
         arc = _task(proj.path / "tasks", "P1-arc")
         state.add_task_comment({"project": "p", "id": "P1-arc", "body": "归档前的讨论"})
         assert archive_task_file(arc, proj.path / "tasks"), "归档应成功"
@@ -443,7 +447,7 @@ def check_web_api() -> None:
 def check_create_task_keeps_comments_on_delete() -> None:
     tmp = Path(tempfile.mkdtemp(prefix="tc-del-"))
     try:
-        from orcsy import task_service
+        import orcsy.tasks.service as task_service
         proj = ProjectConfig(name="p", path=tmp / "proj")
         _task(proj.path / "tasks", "P1-d")
         agent = SimpleNamespace(tasks_dir=proj.path / "tasks", project=proj, claims=None)
@@ -582,8 +586,9 @@ def check_adopt_to_body() -> None:
     awaiting 采纳即编辑（凭证作废 + 写回 open 重新审批）、状态拒绝矩阵。"""
     tmp = Path(tempfile.mkdtemp(prefix="tc-adopt-"))
     try:
-        from orcsy import task_service
-        from orcsy.task_model import archive_task_file, parse_task_file as _pf
+        import orcsy.tasks.service as task_service
+        from orcsy.tasks.model import archive_task_file
+        from orcsy.tasks.model import parse_task_file as _pf
         proj = ProjectConfig(name="p", path=tmp / "proj")
         agent = SimpleNamespace(tasks_dir=proj.path / "tasks", project=proj, claims=None)
         agents = {"p": agent}

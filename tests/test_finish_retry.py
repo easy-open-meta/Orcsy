@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -19,7 +18,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.config import LLMConfig
 from orcsy.llm import (
-    AgentResponse, LLMClient, LLMResponseError, finish_response,
+    AgentResponse,
+    LLMClient,
+    LLMResponseError,
+    finish_response,
     finish_validation_error,
 )
 from orcsy.tools import FinishSignal, ToolContext
@@ -217,10 +219,10 @@ def check_malformed_response_retry() -> None:
 
 def check_review_protocol_failure_is_error_not_fail() -> None:
     """审查模型未给出有效结论（fallback/强制收尾）应判 error 待补审，不误触发返工。"""
+    import orcsy.runtime.review as review_mod
     from orcsy.config import ProjectConfig
-    import orcsy.review as review_mod
-    from orcsy.review import VERDICT_ERROR, VERDICT_FAIL, review_task
-    from orcsy.task_model import Task
+    from orcsy.runtime.review import VERDICT_ERROR, VERDICT_FAIL, review_task
+    from orcsy.tasks.model import Task
 
     def run_with(response: AgentResponse):
         class FakeClient:
@@ -279,11 +281,11 @@ def check_review_protocol_failure_is_error_not_fail() -> None:
 
 def check_review_preserves_outer_control() -> None:
     """执行器外层已注册停止信号时，review_task 复用而非覆盖/提前注销。"""
+    import orcsy.runtime.review as review_mod
     from orcsy.config import ProjectConfig
-    from orcsy.task_control import TaskControls
-    import orcsy.review as review_mod
-    from orcsy.review import review_task
-    from orcsy.task_model import Task
+    from orcsy.runtime.review import review_task
+    from orcsy.tasks.control import TaskControls
+    from orcsy.tasks.model import Task
 
     controls = TaskControls()
     outer = controls.begin("p", "T-CTRL")

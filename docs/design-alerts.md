@@ -1,9 +1,9 @@
 # 邮件 / Webhook 告警设计（v1）
 
 > 状态：**已实现（P1 + 审查/熔断/预算事件）**｜2026-12-07
-> 关联：[`notify.py`](../orcsy/notify.py)（本地提醒）、[`approvals.py`](../orcsy/approvals.py)、
-> [`risk_approval.py`](../orcsy/risk_approval.py)、[`task_approval.py`](../orcsy/task_approval.py)、
-> [`review.py`](../orcsy/review.py)、[`resilience.py`](../orcsy/resilience.py)、
+> 关联：[`notify.py`](../orcsy/integrations/notify.py)（本地提醒）、[`approvals.py`](../orcsy/security/approvals.py)、
+> [`risk_approval.py`](../orcsy/security/risk_approval.py)、[`task_approval.py`](../orcsy/tasks/approval.py)、
+> [`review.py`](../orcsy/runtime/review.py)、[`resilience.py`](../orcsy/runtime/resilience.py)、
 > [`design-credential-security.md`](design-credential-security.md)、[`design-egress.md`](design-egress.md)
 
 ## 1. 定位与边界
@@ -235,7 +235,7 @@ alerts:
 
 ### 5.3 发送架构
 
-新增 `orcsy/alerts.py`：
+新增 `orcsy/alerts/__init__.py`：
 
 ```
 emit_event(event) ─┐
@@ -425,13 +425,13 @@ API：
 
 ## 11. 改动清单（已落地）
 
-- [x] `orcsy/config.py`：`Alert*Config`、`AppConfig.alerts`、load 解析/校验、`save_config` 写回
-- [x] `orcsy/config.py` / `orcsy/egress.py`：webhook 主机推导
-- [x] `orcsy/alerts.py`：事件模型、规则引擎、队列/worker、邮件与 Webhook 通道、状态持久化
-- [x] `orcsy/alerts.py`：统一邮件模板 `format_email` + 各事件字段块
-- [x] `orcsy/agent.py`：done/blocked/review 事件（审批等状态事件由扫描器发现）
-- [x] `orcsy/scheduler.py`：alerts 扫描线程启停；`web.py`：`_apply_config` 注入、`full_state` 曝光、`/api/alerts/test`
-- [x] `orcsy/settings_service.py`：`alerts` 分块保存与三态密钥
+- [x] `orcsy/config/__init__.py`：`Alert*Config`、`AppConfig.alerts`、load 解析/校验、`save_config` 写回
+- [x] `orcsy/config/__init__.py` / `orcsy/security/egress.py`：webhook 主机推导
+- [x] `orcsy/alerts/__init__.py`：事件模型、规则引擎、队列/worker、邮件与 Webhook 通道、状态持久化
+- [x] `orcsy/alerts/__init__.py`：统一邮件模板 `format_email` + 各事件字段块
+- [x] `orcsy/agent/__init__.py`：done/blocked/review 事件（审批等状态事件由扫描器发现）
+- [x] `orcsy/runtime/scheduler.py`：alerts 扫描线程启停；`web.py`：`_apply_config` 注入、`full_state` 曝光、`/api/alerts/test`
+- [x] `orcsy/web/settings_service.py`：`alerts` 分块保存与三态密钥
 - [x] `orcsy/__main__.py` + `config.example.yaml`：模板同步
 - [x] `dashboard/src/api.ts`、`SettingsView.vue`、`locales/en.ts`、`locales/zhTW.ts`
 - [x] `tests/test_alerts.py`、`tests/config_samples/config-alerts.yaml`、`tests/test_settings_contract.py` 增补

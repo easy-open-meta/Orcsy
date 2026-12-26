@@ -18,8 +18,13 @@ from typing import Any
 from urllib.parse import quote, urlparse
 
 from .base import (
-    ExternalTask, MAX_BODY_CHARS, MAX_LABELS, MAX_TASKS_PER_SYNC, Scope,
-    SourceError, http_json,
+    MAX_BODY_CHARS,
+    MAX_LABELS,
+    MAX_TASKS_PER_SYNC,
+    ExternalTask,
+    Scope,
+    SourceError,
+    http_json,
 )
 from .html_md import html_to_markdown
 

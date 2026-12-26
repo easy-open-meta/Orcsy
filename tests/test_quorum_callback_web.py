@@ -13,12 +13,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.providers import sign_callback
-from orcsy.audit import get_audit_log
-from orcsy.claims import claims_state_dir
 from orcsy.config import load_config
-from orcsy.quorum_approval import get_manager
-from orcsy.scheduler import Scheduler
+from orcsy.providers import sign_callback
+from orcsy.runtime.audit import get_audit_log
+from orcsy.runtime.claims import claims_state_dir
+from orcsy.runtime.scheduler import Scheduler
+from orcsy.security.quorum_approval import get_manager
 from orcsy.web import AppState, make_server
 
 SECRET = "secret-1"
@@ -87,7 +87,7 @@ def main() -> None:
                 box["outcome"] = mgr.request(
                     project="p", task_id="t", title="风险任务",
                     risk_level="high", reasons=["自更新逻辑"],
-                    files=["orcsy/updater.py"], additions=1, deletions=1,
+                    files=["orcsy/updater/__init__.py"], additions=1, deletions=1,
                     branch="task", commit="abc", digest="digest-web",
                     provider_name="fake1",
                     provider_cfg=cfg.approval_providers["fake1"],

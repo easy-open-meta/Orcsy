@@ -19,10 +19,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.config import LLMConfig, ProjectConfig
 from orcsy.executor import TaskExecutor
-from orcsy.task_control import get_task_controls
+from orcsy.runtime.scheduler import Scheduler
+from orcsy.tasks.control import get_task_controls
 from orcsy.tools import _CHILD_PROCS
 from orcsy.web import AppState
-from orcsy.scheduler import Scheduler
 
 COMMAND = ["python", "-c", "import time; time.sleep(30)"]
 
@@ -66,7 +66,7 @@ def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="stop-e2e-"))
     try:
         proj = make_project(tmp, "stopproj")
-        from orcsy.task_model import parse_task_file
+        from orcsy.tasks.model import parse_task_file
         task = parse_task_file(proj.path / "tasks" / "P1-stop-me.md")
         llm_cfg = LLMConfig(api_key="fake", base_url="http://localhost:9", model="fake")
         executor = TaskExecutor(proj, llm_cfg)
@@ -111,7 +111,8 @@ def main() -> int:
         # Web 层：非运行任务报错、未知项目报错
         cfg_file = tmp / "config.yaml"
         cfg_file.write_text("llm: {}\n", encoding="utf-8")
-        from orcsy.config import AppConfig, LLMConfig as _LLM
+        from orcsy.config import AppConfig
+        from orcsy.config import LLMConfig as _LLM
         cfg = AppConfig(llm=_LLM(api_key="fake", base_url="http://localhost:9",
                                  model="fake"),
                         source_path=cfg_file)

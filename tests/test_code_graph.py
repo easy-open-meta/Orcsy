@@ -19,7 +19,7 @@ if callable(_stdout_reconfigure):
 from orcsy.code_graph import build_code_graph, format_outline, format_query
 from orcsy.config import CodeGraphConfig, load_config, save_config, validate_code_graph
 from orcsy.tools import ToolContext, dispatch_tool
-from orcsy.tools_codegraph import tool_code_map
+from orcsy.tools.codegraph import tool_code_map
 
 
 def _make_repo(root: Path) -> None:

@@ -21,7 +21,7 @@ _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)  # GBK 控制台�
 if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
-from orcsy import logging_setup as ls
+import orcsy.runtime.logging_setup as ls
 from orcsy.config import load_config
 
 NOW = time.time()
@@ -193,7 +193,7 @@ def check_size_full_and_off(tmp: Path) -> None:
 def check_web_roundtrip(tmp: Path) -> None:
     """Web 层：save_settings 校验/落盘 + full_state 回显。"""
     from orcsy.config import AppConfig, LLMConfig
-    from orcsy.scheduler import Scheduler
+    from orcsy.runtime.scheduler import Scheduler
     from orcsy.web import AppState
     tmp.mkdir(parents=True, exist_ok=True)
     cfg_file = tmp / "config.yaml"

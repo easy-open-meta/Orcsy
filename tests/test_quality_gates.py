@@ -16,7 +16,6 @@ _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)  # GBK 控制台�
 if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
-from orcsy.ci_gate import run_ci_gate
 from orcsy.config import (
     CIStepConfig,
     LLMConfig,
@@ -31,11 +30,12 @@ from orcsy.config import (
     validate_project_ci,
     validate_project_quality,
 )
-from orcsy.git_ops import Git
-from orcsy.masking import find_secrets
+from orcsy.git.ops import Git
 from orcsy.quality_gate import run_quality_gate, run_security_audit
-from orcsy.review import VERDICT_FAIL, VERDICT_PASS, ReviewIssue, ReviewResult, enforce_structured_verdict
-from orcsy.task_model import parse_task_file
+from orcsy.runtime.review import VERDICT_FAIL, VERDICT_PASS, ReviewIssue, ReviewResult, enforce_structured_verdict
+from orcsy.security.ci_gate import run_ci_gate
+from orcsy.security.masking import find_secrets
+from orcsy.tasks.model import parse_task_file
 
 PY = sys.executable
 
@@ -237,7 +237,7 @@ def check_secret_scan() -> None:
     assert findings[0]["preview"].startswith("sk-a")
     assert find_secrets("token = os.environ['TOKEN']\n") == []
     # 关闭脱敏开关不削弱扫描（安全门禁独立于出站脱敏）
-    import orcsy.masking as masking_mod
+    import orcsy.security.masking as masking_mod
     old = dict(masking_mod._FLAGS)
     try:
         masking_mod._FLAGS["enabled"] = False
@@ -406,7 +406,7 @@ def _inject(executor, task_llm, review_llm) -> None:
             raise AssertionError(f"[{self.role}] 脚本执行完仍未 finish")
 
     executor.run_task.__globals__["LLMClient"] = _Client
-    import orcsy.review as review_mod
+    import orcsy.runtime.review as review_mod
     review_mod.LLMClient = _Client
 
 

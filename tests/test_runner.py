@@ -10,8 +10,8 @@ import time
 from pathlib import Path
 
 from orcsy.config import LspConfig
-from orcsy.lsp import LspError, LspSession
-from orcsy.runner import (
+from orcsy.runtime.lsp import LspError, LspSession
+from orcsy.runtime.runner import (
     RunnerClient,
     RunnerError,
     RunnerServer,
@@ -20,12 +20,16 @@ from orcsy.runner import (
     set_runner_for_tests,
 )
 from orcsy.tools import ToolContext
-from orcsy.tools_cmd import tool_run_command
+from orcsy.tools.cmd import tool_run_command
 
 
 def check_runner() -> None:
     root = Path(tempfile.mkdtemp(prefix="orcsy-runner-"))
-    server = RunnerServer(root=root, tcp=("127.0.0.1", 0))
+    try:
+        server = RunnerServer(root=root, tcp=("127.0.0.1", 5312))
+    except OSError:
+        # CI machines may already use 5312; fall back to an OS-assigned loopback port.
+        server = RunnerServer(root=root, tcp=("127.0.0.1", 0))
     server.start_background()
     client = RunnerClient(tcp=server.address)  # type: ignore[arg-type]
     try:

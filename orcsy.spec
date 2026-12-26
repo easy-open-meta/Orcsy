@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 
 _common_datas = [('orcsy/templates', 'orcsy/templates')]
-# dashboard.html 已编译进 orcsy/dashboard_html.py，无需数据文件
+# dashboard.html 已编译进 orcsy/web/dashboard_html.py，无需数据文件
 
 _common_excludes = ['tkinter', 'matplotlib', 'numpy']
 
@@ -19,8 +19,8 @@ def build(name, script, console):
         pathex=[str(Path('.').resolve())],
         binaries=[],
         datas=list(_common_datas),
-        hiddenimports=['orcsy.web', 'orcsy.tray', 'orcsy.autostart',
-                       'orcsy.harness_presets', 'orcsy.harness_adapters.claude_code',
+        hiddenimports=['orcsy.web', 'orcsy.app.tray', 'orcsy.app.autostart',
+                       'orcsy.integrations.harness_presets', 'orcsy.harness_adapters.claude_code',
                        'orcsy.harness_adapters.codex'],
         hookspath=[],
         runtime_hooks=[],

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -12,9 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.config import LLMConfig, ProjectConfig
 from orcsy.executor import TaskExecutor
-from orcsy.git_ops import Git
+from orcsy.git.ops import Git
 from orcsy.llm import LLMClient
-from orcsy.task_model import (
+from orcsy.tasks.model import (
     append_task_dependencies,
     collect_task_statuses,
     detect_dependency_cycle,

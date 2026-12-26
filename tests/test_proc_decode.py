@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.tools import _decode_proc_output, dispatch_tool, ToolContext
+from orcsy.tools import ToolContext, _decode_proc_output, dispatch_tool
 
 
 def test_decode_utf8_native() -> None:
     """utf-8 输出（go/node/python）原样解码，零损耗。"""
-    raw = "中文路径测试 OK ✓ emoji".encode("utf-8")
+    raw = "中文路径测试 OK ✓ emoji".encode()
     assert _decode_proc_output(raw) == "中文路径测试 OK ✓ emoji"
     assert _decode_proc_output(b"") == ""
     print("ok: utf-8 输出原样解码 / 空输出安全")
@@ -49,7 +49,7 @@ def test_decode_gbk_long_output() -> None:
 
 def test_decode_utf8_single_bad_byte() -> None:
     """真 utf-8 输出偶发 1 个坏字节：保持 utf-8，不误切 ANSI。"""
-    raw = "中文路径测试".encode("utf-8") + b"\xff"
+    raw = "中文路径测试".encode() + b"\xff"
     text = _decode_proc_output(raw)
     assert "中文路径测试" in text, repr(text)
     assert text.count("\ufffd") == 1, repr(text)

@@ -9,11 +9,11 @@ from pathlib import Path
 from threading import Event
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from orcsy.git_ops import Git
 from orcsy.config import LLMConfig, ProjectConfig
 from orcsy.executor import TaskExecutor, TaskResult
-from orcsy.task_model import Task
-from orcsy.premerge import PremergeConflict, PremergeError, verify_candidate
+from orcsy.git.ops import Git
+from orcsy.security.premerge import PremergeError, verify_candidate
+from orcsy.tasks.model import Task
 
 
 def _git(repo: Path, *args: str) -> str:

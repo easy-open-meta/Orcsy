@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.task_model import parse_task_file, scan_tasks, set_task_file_order
+from orcsy.tasks.model import parse_task_file, scan_tasks, set_task_file_order
 
 
 def make_task(root: Path, tid: str, priority: str, order: int | None = None) -> None:
@@ -66,7 +66,7 @@ def main() -> int:
         print("ok: set_task_file_order 写入/清除 → 领取顺序联动")
 
         # ---- 受阻任务重新入队插队（requeue_seq）----
-        from orcsy.task_model import set_task_file_status
+        from orcsy.tasks.model import set_task_file_status
         for f in tmp.glob("*.md"):
             f.unlink()
         make_task(tmp, "OLD-p1", "P1")
@@ -90,7 +90,7 @@ def main() -> int:
         print("ok: 多个重入队任务按受阻新近度排序")
 
         # 领取后开工清戳（agent._mark_in_progress 行为）：不再占用插队位
-        from orcsy.task_model import _set_frontmatter_field
+        from orcsy.tasks.model import _set_frontmatter_field
         _set_frontmatter_field(tmp / "OLD-p1.md", None, "requeue_seq", None)
         assert parse_task_file(tmp / "OLD-p1.md").requeue_seq == 0
         tasks, _ = scan_tasks(tmp)

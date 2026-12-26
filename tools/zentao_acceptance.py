@@ -27,8 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import yaml
 
-from orcsy.task_sources import (
-    SourceError, list_scopes, normalize_task_source, sync_task_source, test_source)
+from orcsy.task_sources import SourceError, list_scopes, normalize_task_source, sync_task_source, test_source
 
 
 def _split_env(name: str) -> list[str]:

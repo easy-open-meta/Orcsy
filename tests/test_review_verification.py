@@ -15,7 +15,7 @@ _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
 if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
-from orcsy.review import (
+from orcsy.runtime.review import (
     VERDICT_FAIL,
     VERDICT_PASS,
     ReviewIssue,

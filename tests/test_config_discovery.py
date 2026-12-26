@@ -158,7 +158,7 @@ def check_frozen_skips_cwd(tmp: Path, monkey_data: Path) -> None:
 
 def check_migration(tmp: Path) -> None:
     """旧「文档」配置与技能库一次性复制到新数据目录；原件保留；幂等。"""
-    import orcsy.__main__ as m
+    import orcsy.cli.config as m
 
     legacy, target = tmp / "legacy-docs" / "Orcsy", tmp / "appdata" / "Orcsy"
     legacy.mkdir(parents=True)
@@ -207,7 +207,7 @@ def check_init_default_dir(tmp: Path) -> None:
 
 def check_autocreate_when_empty(tmp: Path) -> None:
     """所有候选都不存在时，在默认数据目录自动生成模板配置（零配置开箱即用）。"""
-    import orcsy.__main__ as m
+    import orcsy.cli.config as m
 
     data = tmp / "data"
     cwd = os.getcwd()
@@ -235,7 +235,7 @@ def check_autocreate_when_empty(tmp: Path) -> None:
 
 def check_no_shadow_when_unreadable(tmp: Path) -> None:
     """已有候选只是暂时读不了（如 OneDrive 占位）时不自动建空配置遮蔽真实配置。"""
-    import orcsy.__main__ as m
+    import orcsy.cli.config as m
 
     data = tmp / "data"
     cwd = os.getcwd()

@@ -22,9 +22,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy import alerts, egress
+import orcsy.security.egress as egress
+from orcsy import alerts
 from orcsy.config import AppConfig, MaskingConfig, alert_to_yaml, parse_alerts_config
-from orcsy.masking import configure as configure_masking
+from orcsy.security.masking import configure as configure_masking
 
 
 def _cfg(tmp: Path, *, email: bool = False, webhook: bool = False) -> AppConfig:
@@ -205,6 +206,7 @@ def check_email_channel() -> None:
 class _HookHandler(BaseHTTPRequestHandler):
     status = 200
     records: list[dict] = []
+    protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args):
         pass
@@ -217,11 +219,13 @@ class _HookHandler(BaseHTTPRequestHandler):
         })
         self.send_response(type(self).status)
         self.send_header("Content-Length", "0")
+        self.send_header("Connection", "close")
+        self.close_connection = True
         self.end_headers()
 
 
 def check_webhook_channel() -> None:
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _HookHandler)
+    server = ThreadingHTTPServer(("127.0.0.1", 5311), _HookHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "."))
 
-from orcsy.archive import archive_project, prune_archives
+from orcsy.storage.archive import archive_project, prune_archives
 
 
 class _Proj:

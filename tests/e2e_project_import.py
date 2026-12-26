@@ -12,12 +12,13 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import sys
 import tempfile
 import threading
 import urllib.error
-import os
+
 os.environ.setdefault('NO_PROXY', '127.0.0.1,localhost')  # 本机回环不走系统代理（环境可能带 http_proxy）
 import urllib.request
 from pathlib import Path
@@ -28,7 +29,7 @@ if callable(_stdout_reconfigure):
 
 from orcsy.config import LLMConfig, load_config
 from orcsy.llm import FinishSignal, LLMClient, finish_response
-from orcsy.scheduler import Scheduler
+from orcsy.runtime.scheduler import Scheduler
 from orcsy.tools import ToolContext
 from orcsy.web import AppState, make_server
 
@@ -155,7 +156,7 @@ def check_open_folder(root: Path, port: int) -> None:
     assert not r.get("ok") and "未知项目" in r.get("message", ""), r
     print("4. 打开文件夹：未知项目被拦截 ✅")
 
-    import orcsy.web as web_mod
+    import orcsy.web.state_projects as web_mod
 
     opened: list[str] = []
     # 跨平台记录「调起文件管理器」：Windows 走 os.startfile；Linux/macOS 走

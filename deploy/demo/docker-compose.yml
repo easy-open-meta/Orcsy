@@ -1,0 +1,54 @@
+name: orcsy-demo
+
+services:
+  orcsy-demo-llm:
+    image: orcsy:latest
+    container_name: orcsy-demo-llm
+    restart: unless-stopped
+    entrypoint: ["python"]
+    command: ["/opt/demo/mock_llm.py"]
+    environment:
+      DEMO_LLM_HOST: 0.0.0.0
+      DEMO_LLM_PORT: "8000"
+      DEMO_LLM_DELAY: "0.35"
+    volumes:
+      - ./mock_llm.py:/opt/demo/mock_llm.py:ro
+    networks:
+      - orcsy-demo-net
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    healthcheck:
+      disable: true
+    security_opt:
+      - no-new-privileges:true
+
+  orcsy-demo:
+    image: orcsy:latest
+    container_name: orcsy-demo
+    restart: unless-stopped
+    environment:
+      ORCSY_DATA_DIR: /data
+      ORCSY_SKIP_UPDATE_CHECK: "1"
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:5117:5116"
+    volumes:
+      - ./data:/data
+      - ./projects:/projects
+    depends_on:
+      - orcsy-demo-llm
+    networks:
+      - orcsy-demo-net
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 256
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  orcsy-demo-net:
+    name: orcsy-demo-net

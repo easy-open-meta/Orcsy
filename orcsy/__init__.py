@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-__version__ = "0.44.1"
+__version__ = "0.45.0"
 
 # 对外 HTTP 请求的统一身份（httpx 默认 UA 是 python-httpx/x.y，无辨识度）
 USER_AGENT = f"Orcsy/{__version__}"
 
 # 先初始化基础元数据以避免 issues/llm 等子模块在导入时发生循环部分初始化
+from orcsy.security.masking import MaskingSession  # noqa: E402
+from orcsy.tasks.model import Task  # noqa: E402
+
 from .agent import ProjectAgent  # noqa: E402
 from .config import AppConfig, LLMConfig, ProjectConfig, TaskStatus  # noqa: E402
 from .executor import TaskExecutor, TaskResult  # noqa: E402
-from .masking import MaskingSession  # noqa: E402
-from .task_model import Task  # noqa: E402
 
 __all__ = [
     "AppConfig",

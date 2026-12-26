@@ -1,7 +1,7 @@
 # 智能体死循环分层护栏（loop guard）
 
 > 状态：已实现（2026-12-08）
-> 代码：`orcsy/loop_guard.py`，接入 `orcsy/llm.py` 的 `run_task_loop`
+> 代码：`orcsy/runtime/loop_guard.py`，接入 `orcsy/llm/__init__.py` 的 `run_task_loop`
 > 测试：`tests/test_loop_guard.py`、`tests/test_unlimited_turns.py`
 
 ## 1. 事故与旧护栏失效分析

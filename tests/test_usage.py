@@ -13,10 +13,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import orcsy.usage as U
-from orcsy.config import AppConfig, UpdateConfig, LLMConfig
-from orcsy.scheduler import Scheduler
-from orcsy.usage import UsageStore, get_usage_store, init_usage_store
+import orcsy.runtime.usage as U
+from orcsy.config import AppConfig, LLMConfig, UpdateConfig
+from orcsy.runtime.scheduler import Scheduler
+from orcsy.runtime.usage import UsageStore, get_usage_store, init_usage_store
 from orcsy.web import AppState
 
 
@@ -228,7 +228,6 @@ def check_role_entries_match_aggregate() -> None:
     历史 bug：看板角色行展开走 /api/runs 按 role=review 过滤，而 runlog
     台账压根没有 review 这个 role 值 → 聚合行有数、展开永远「暂无运行记录」。
     """
-    import orcsy.web as W
     tmp = Path(tempfile.mkdtemp(prefix="usage-role-entries-"))
     try:
         st = UsageStore(tmp / "usage.jsonl")

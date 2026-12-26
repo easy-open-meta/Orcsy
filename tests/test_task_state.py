@@ -10,10 +10,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.task_model import Task
-from orcsy.task_state import (
-    MAX_CHECKPOINTS, STATE_VERSION, clear_state, load_state, progress_summary,
-    record_progress_line, state_path, tasks_dir_for_path, update_state,
+from orcsy.tasks.model import Task
+from orcsy.tasks.state import (
+    MAX_CHECKPOINTS,
+    STATE_VERSION,
+    clear_state,
+    load_state,
+    progress_summary,
+    record_progress_line,
+    state_path,
+    tasks_dir_for_path,
+    update_state,
 )
 from orcsy.tools import ToolContext, dispatch_tool
 

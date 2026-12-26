@@ -12,9 +12,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "."))
 
-from orcsy.config import (AppConfig, LLMConfig, LoggingConfig, ProjectConfig,
-                          SchedulerConfig, WebConfig, load_config,
-                          normalize_llm_override, resolve_llm)
+from orcsy.config import (
+    AppConfig,
+    LLMConfig,
+    LoggingConfig,
+    ProjectConfig,
+    SchedulerConfig,
+    WebConfig,
+    load_config,
+    normalize_llm_override,
+    resolve_llm,
+)
 
 GLOBAL = LLMConfig(api_key="sk-global", base_url="https://api.deepseek.com/v1",
                    model="global-model", temperature=0.3)

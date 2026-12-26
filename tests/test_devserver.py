@@ -13,7 +13,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "."))
 
 import httpx
-from orcsy.devserver import DevServerManager, find_free_port
+
+from orcsy.runtime.devserver import DevServerManager, find_free_port
 
 
 def test_free_port() -> None:

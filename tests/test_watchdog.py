@@ -16,8 +16,8 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.scheduler import Scheduler
-from orcsy.task_control import TaskControls, get_task_controls
+from orcsy.runtime.scheduler import Scheduler
+from orcsy.tasks.control import TaskControls, get_task_controls
 
 
 def _task_text(status: str) -> str:
@@ -72,7 +72,7 @@ def check_reap_missing_or_archived() -> None:
 
 def check_running_status_guard() -> None:
     """执行中的任务不能被状态接口直接改走（避免失去「强制停止」入口）。"""
-    from orcsy.task_service import set_task_status
+    from orcsy.tasks.service import set_task_status
     with tempfile.TemporaryDirectory(prefix="orcsy-watchdog-") as td:
         tasks_dir = Path(td) / "tasks"
         tasks_dir.mkdir(parents=True)
@@ -97,7 +97,7 @@ def check_running_status_guard() -> None:
 
 def check_create_tasks_keeps_running_status() -> None:
     """PM create_tasks 拆分后任务仍须保持 in_progress，避免看门狗把拆分误杀成 cancelled。"""
-    from orcsy.task_model import parse_task_file
+    from orcsy.tasks.model import parse_task_file
     from orcsy.tools import ToolContext, dispatch_tool
     with tempfile.TemporaryDirectory(prefix="orcsy-watchdog-") as td:
         root = Path(td)
@@ -140,7 +140,8 @@ def check_partial_write_does_not_stop() -> None:
 def check_running_task_mutations_rejected() -> None:
     """执行中的任务禁止通过看板服务编辑/删除/清空，必须先显式强制停止。"""
     from types import SimpleNamespace
-    from orcsy import task_service
+
+    import orcsy.tasks.service as task_service
     with tempfile.TemporaryDirectory(prefix="orcsy-watchdog-") as td:
         tasks_dir = Path(td) / "tasks"
         tasks_dir.mkdir(parents=True)

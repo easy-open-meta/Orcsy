@@ -9,8 +9,7 @@ from pathlib import Path
 
 from orcsy.config import LLMConfig
 from orcsy.llm import LLMClient
-from orcsy.tools import TOOLS, ToolContext, dispatch_tool
-from orcsy.trust import (
+from orcsy.security.trust import (
     EXTERNAL_COMBINED_NOTICE,
     EXTERNAL_FOLLOWUP_WARNING,
     EXTERNAL_TOOL_CONTENT_NOTICE,
@@ -18,6 +17,7 @@ from orcsy.trust import (
     scan_injection,
     strip_leading_notices,
 )
+from orcsy.tools import TOOLS, ToolContext, dispatch_tool
 
 
 class _Recorder:

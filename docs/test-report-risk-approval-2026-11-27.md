@@ -13,7 +13,7 @@
   `QuorumApprovalManager`，并通过真实 HTTP `POST /api/risk-approval/callback/fake1`
   投递带 HMAC 的会签决定；
 - 任务执行链路使用脚本化 `LLMClient`（不联网）驱动真实 `TaskExecutor`：
-  修改 `orcsy/updater.py` → WIP 提交 → 风险门禁暂停 → 页面批准 → 合入。
+  修改 `orcsy/updater/__init__.py` → WIP 提交 → 风险门禁暂停 → 页面批准 → 合入。
 - 注：本机 Python 回环客户端偶发 `ConnectionReset`/`Timeout`（浏览器请求正常，
   重试即成功），测试用重试规避；按环境抖动处理，不判为产品缺陷。
 
@@ -31,7 +31,7 @@
 | 8 | 「使用当前访问域名」 | 通过：填入 `http://127.0.0.1:5124/api/risk-approval/callback/{provider}` |
 | 9 | 高风险策略切换为 quorum + 保存 | 通过：`/api/state` 返回 `policy.high=quorum`、provider/quorum/白名单/callback 均落盘 |
 | 10 | 非法 callback_url（http 非 localhost、无 `{provider}`） | 通过：后端 400，配置保持原有效值 |
-| 11 | 完整任务链路（脚本化 Agent） | 通过：改 `orcsy/updater.py` → WIP `arranger/real-task@9d4b85a` → 风险卡 → 页面批准 → `OUTCOME=done`，merge commit `3c63c72`，文件变 `version = 2` |
+| 11 | 完整任务链路（脚本化 Agent） | 通过：改 `orcsy/updater/__init__.py` → WIP `arranger/real-task@9d4b85a` → 风险卡 → 页面批准 → `OUTCOME=done`，merge commit `3c63c72`，文件变 `version = 2` |
 | 12 | keep-alive 连续 POST | 发现并修复：第二个 POST 复用旧 body 导致 501；修复后回归通过 |
 
 ## 3. 测试中发现并修复的问题

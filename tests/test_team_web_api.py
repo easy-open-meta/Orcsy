@@ -9,10 +9,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.config import (AppConfig, LLMConfig, ProjectConfig, load_config,
-                          resolve_llm)
-from orcsy.git_ops import Git
-from orcsy.scheduler import Scheduler
+from orcsy.config import ProjectConfig, load_config, resolve_llm
+from orcsy.git.ops import Git
+from orcsy.runtime.scheduler import Scheduler
 from orcsy.web import AppState
 
 
@@ -227,7 +226,7 @@ def check_project_team_save_and_task_crud() -> None:
             },
         })
         assert res_bump["requeued"] == ["P1-qa-blocked"], res_bump
-        from orcsy.task_model import parse_task_file
+        from orcsy.tasks.model import parse_task_file
         assert parse_task_file(blocked_path).status == "open"
         print("ok: 项目小组配置保存落盘 / 任务依赖 CRUD 校验 / 环拦截 / 预设防误删保护"
               " / QA 上限调高自动重新入队")
@@ -265,7 +264,7 @@ def check_manual_commit_and_git_init() -> None:
         assert len(res_big["diff"]) <= 1_000_300
         assert "下载补丁" in res_big["diff"]
         # 非法路径拒绝（GitError 与 ValueError 在端点层同样转 400）
-        from orcsy.git_ops import GitError
+        from orcsy.git.ops import GitError
         for bad_path in ("../escape.yaml", "..\\escape.yaml", "/abs/path"):
             try:
                 state.project_file_diff({"name": "my_project", "file": bad_path})
@@ -342,7 +341,7 @@ def check_manual_commit_exclude() -> None:
         assert "junit-report.tmp" in still and "__pycache__" in still, still
 
         # 全部排除 → 明确报错，不产生空提交
-        from orcsy.git_ops import GitError
+        from orcsy.git.ops import GitError
         try:
             state.manual_commit_project({
                 "name": "my_project", "message": "x",
@@ -398,7 +397,7 @@ def check_discard_changes() -> None:
         assert not g.is_dirty(), "丢弃后工作区应干净"
 
         # 无可匹配目标 → 明确报错
-        from orcsy.git_ops import GitError
+        from orcsy.git.ops import GitError
         for bad in (["no-such-file.txt"], ["../escape.yaml"]):
             try:
                 state.discard_project_files({"name": "my_project", "files": bad})

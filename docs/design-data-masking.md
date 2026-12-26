@@ -136,10 +136,10 @@ masking:
 
 | 文件 | 改动 |
 |------|------|
-| **orcsy/masking.py**（新增） | `configure(cfg)`/`enabled()` 模块级配置；`MaskingSession`（mask_text/mask_payload/restore/clear）；内置规则预编译；`validate_patterns` 供 config 复用 |
-| **orcsy/config.py** | `MaskingConfig` dataclass + `validate_masking_patterns()` + AppConfig 挂载（:501 附近）+ load_config 解析（:1226 notify 块后仿写） |
-| **orcsy/llm.py** | `__init__` 建 `self._masking = MaskingSession()`；`_post` 入口 `self._masking.mask_payload(payload)`（enabled 才生效）；run_task_loop 工具参数 dispatch 前 `restore`；finally `clear()` |
-| **orcsy/web.py** | `/api/config` 加 masking 分块保存（仿 notify 块 :2422）；`full_state` 暴露 masking 节；AppState 初始化与 `_apply_config` 加 `masking.configure(...)`（:208/:1590） |
+| **orcsy/security/masking.py**（新增） | `configure(cfg)`/`enabled()` 模块级配置；`MaskingSession`（mask_text/mask_payload/restore/clear）；内置规则预编译；`validate_patterns` 供 config 复用 |
+| **orcsy/config/__init__.py** | `MaskingConfig` dataclass + `validate_masking_patterns()` + AppConfig 挂载（:501 附近）+ load_config 解析（:1226 notify 块后仿写） |
+| **orcsy/llm/__init__.py** | `__init__` 建 `self._masking = MaskingSession()`；`_post` 入口 `self._masking.mask_payload(payload)`（enabled 才生效）；run_task_loop 工具参数 dispatch 前 `restore`；finally `clear()` |
+| **orcsy/web/__init__.py** | `/api/config` 加 masking 分块保存（仿 notify 块 :2422）；`full_state` 暴露 masking 节；AppState 初始化与 `_apply_config` 加 `masking.configure(...)`（:208/:1590） |
 | **orcsy/__main__.py** | CONFIG_EXAMPLE 常量加 masking 节（与 config.example.yaml 逐字一致） |
 | **config.example.yaml** | 同步加 masking 节 |
 

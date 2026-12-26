@@ -13,14 +13,20 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.config import (AppConfig, UpdateConfig, LLMConfig, ProjectConfig, ToolsConfig,
-                          load_config, resolve_tools)
+from orcsy.config import AppConfig, LLMConfig, ProjectConfig, ToolsConfig, UpdateConfig, load_config, resolve_tools
 from orcsy.executor import TaskExecutor
-from orcsy.prompts import _output_contract, _skills_section, build_system_prompt
-from orcsy.scheduler import Scheduler
-from orcsy.tools import (TOOLS, TOGGLEABLE_TOOLS, FinishSignal, ToolContext,
-                         dispatch_tool, tool_definitions_anthropic,
-                         tool_definitions_openai, validate_tools_map)
+from orcsy.runtime.prompts import _output_contract, _skills_section, build_system_prompt
+from orcsy.runtime.scheduler import Scheduler
+from orcsy.tools import (
+    TOGGLEABLE_TOOLS,
+    TOOLS,
+    FinishSignal,
+    ToolContext,
+    dispatch_tool,
+    tool_definitions_anthropic,
+    tool_definitions_openai,
+    validate_tools_map,
+)
 from orcsy.web import AppState
 
 
@@ -141,7 +147,7 @@ def check_executor_enabled_set() -> None:
 
         # 全量显式开启（含调试工具） → None（不过滤）；code_map 随 code_graph 开启
         from orcsy.config import CodeGraphConfig
-        all_on = {n: True for n in TOGGLEABLE_TOOLS}
+        all_on = dict.fromkeys(TOGGLEABLE_TOOLS, True)
         assert TaskExecutor(proj, llm, tools=all_on,
                             code_graph=CodeGraphConfig(enabled=True))._enabled_tools() is None
         with_graph = TaskExecutor(proj, llm,

@@ -116,7 +116,7 @@ class SecretStore:
 
 已落地行为（2026-12-06）：
 
-- `orcsy/secret_store.py`：`keyring` → `ORCSY_SECRET_BACKEND=env` → 0600
+- `orcsy/security/secret_store.py`：`keyring` → `ORCSY_SECRET_BACKEND=env` → 0600
   `<data_dir>/secrets.json` 的降级链；keyring 失败会明确告警，不静默写回明文；
 - `llm`、`review.llm`、`projects[].llm` / `review_llm`、`agent_profiles.*.llm`、
   项目小组成员 `team.members[].llm` 都会在启动时迁移为 `api_key_ref`，
@@ -137,6 +137,49 @@ class SecretStore:
 
 `masking.py` 负责“发往模型前脱敏”，SecretStore 负责“凭据不落盘”。
 两者互补，不能互相替代。
+
+### 4.4 keyring 条目按数据目录隔离
+
+keyring 按 OS 用户全局存放，条目只由 `(service="orcsy", username)` 寻址。`username`
+原先就是 ref 去掉 `secret://` 的键——`orcsy/llm/default`、`orcsy/review/default`、
+预设/项目/成员/仓库 token/任务源/告警的 ref——都不含数据目录信息。于是同一 OS 用户下
+的任意两个数据目录（正式实例 + README 的 demo、测试副本）读写同一条目：demo 带着
+自己的明文 Key 启动，启动迁移把 `orcsy/llm/default` 改写成 demo 的 Key，正式实例的
+Key 被静默覆盖。
+
+已落地行为（2026-12-26）：
+
+- 条目名改为 `<ref 键>@<scope>`，`scope` 是数据目录的稳定短哈希（解析符号链接、
+  统一大小写后取 sha256 前 12 位）。写入只落作用域条目：另一个数据目录带着明文 Key
+  启动时，迁移写的是它自己的作用域；
+- 不带 `@scope` 的条目是旧版本写入的全局条目，**只在读取时认领，不再写入**：作用域
+  条目不存在时才探测它，探测到的数据目录把它搬进自己的作用域并删除旧条目。升级后
+  第一个启动的实例无缝接管；同一台机器上的其他实例读到「不存在」，需重新填写一次
+  Key——宁可明确报错，也不让一份可能早已轮换的旧 Key 被以后复制出来的配置反复捡到；
+- 显式删除 Key 时作用域条目与旧条目一起删：告警密码、仓库 token 这类引用到使用时才
+  解析，否则用户删掉的 Key 会被还没认领的旧条目“复活”；
+- 认领时写不进作用域：旧条目原样保留并返回已读到的值，下次读取重试；
+- `file` 后端的 `secrets.json` 本来就在各自数据目录里，`env` 后端只读，均不涉及；
+- 引用在凭据库里不存在时，报错带恢复方法。全局 `llm.api_key_ref` 解析不了时，
+  `load_config(require_api_key=False)` 的入口（看板、`backup-config`、`restore-config`、
+  `reset-password`）按“尚未配置 Key”启动且 ref 原样保留，在看板重新填写即可；
+  `orcsy run` / `orcsy validate` 仍严格报错。审查 / 项目 / 成员的引用不做这种降级：
+  把它们当成空 Key 会悄悄换掉实际执行的模型或关掉审查，宁可起不来并说清楚；
+
+取舍：作用域取自数据目录路径，而不是写进配置的实例 id——复制 `config.yaml` 是最常见
+的跨实例动作，id 会跟着被复制，路径不会。代价是数据目录换了路径（移动、恢复到别的
+位置）后要重新填写 Key。
+
+已知边界：新旧版本混用时，新版本实例读到旧条目就会接管并删除它，仍在运行的旧版本
+实例下次解析该引用会报「不存在」——同一台机器上的实例应一起升级。
+
+测试与一次性实例：数据目录位于系统临时目录下时（测试、e2e、`--dir /tmp/...` 的 demo），
+`auto` 不再探测 keyring，直接用随目录一起清理的 0600 文件；显式
+`ORCSY_SECRET_BACKEND=keyring` 仍然优先。此前开发机上 auto 会探测到 keyring，保存过 Key
+的测试会把假 Key 写进真实凭据库——旧实现下写的正是共用的 `orcsy/llm/default`，测试套件
+本身就是「覆盖者」之一；按作用域隔离后它们不再覆盖正式 Key，但会在凭据库里留下无人
+清理的孤儿条目，所以要从根上不写。`tests/run_all.py` 另外给测试进程固定
+`ORCSY_SECRET_BACKEND=file`。
 
 ## 5. Runner 设计
 
@@ -168,6 +211,36 @@ orcsy-runner  命令 + LSP 执行
 - 看板「高级执行」展示 Runner 健康（15s 缓存，不可用不阻塞轮询）；
 - Runner 内 LSP 查询串行化，30 分钟空闲自动关闭，避免 App 重启后的残留进程；
 - 仍需补：LSP 运行时安装/版本矩阵、Windows 本地沙箱。
+
+### 5.4 App 侧执行策略（fail closed）
+
+Runner 的边界是「项目代码只在 Runner 内执行」。尚未迁移到 Runner 的路径一旦在 App
+进程里启动项目命令，就等于绕过这层隔离（项目脚本可读取 `/data` 的配置与凭据）。
+策略（`orcsy/runtime/runner.py`，`app_side_exec_refusal` / `_disable_git_hooks`）：
+
+- **只在配置了 Runner 时生效**（`ORCSY_RUNNER_SOCKET`）；本地模式行为完全不变；
+- 下列路径拒绝执行并回报可操作的原因，绝不静默留在 App 侧：
+
+  | 路径 | 入口 | 拒绝后的表现 |
+  | --- | --- | --- |
+  | 后台开发服务 `dev_server_start` | `DevServerManager.start` | 工具返回错误 + RunLog `security_event` |
+  | 外部 Harness | `TaskExecutor._agent_loop_external` 预检 | 任务 `blocked`，CLI 不启动 |
+  | 项目 CI 门禁 | `ci_gate.run_ci_gate` | 门禁 `error`，一步都不跑 |
+  | 合入前重测 | `premerge.verify_candidate` | `premerge_test_failed`，不建候选 worktree |
+  | 评测验收 | `evaluation._run_acceptance` | 该条 `passed=false`，原因写入报告 |
+
+- **App 自身的 git 操作不执行仓库钩子**：App 与 Runner 挂同一份仓库，Runner 里的
+  `npm install` 会写入 `.git/hooks` 或 `core.hooksPath`（husky / pre-commit 框架），
+  App 随后的 commit / merge / worktree add 就会在 App 容器里跑起项目脚本。做法是给
+  本进程注入 `GIT_CONFIG_*`（等同 `-c`，优先级高于仓库级配置）把 `core.hooksPath`
+  指向空目录；
+- **显式放行**：部署方确认项目可信时设置 `ORCSY_RUNNER_ALLOW_APP_SIDE_EXEC=1`，
+  上述路径恢复旧行为（在 App 内执行、可读 `/data`）；看板「高级执行」卡片展示当前
+  策略（`runner_health.app_side_exec`：`allowed` / `denied`）。
+
+后续：把这些路径真正迁入 Runner（CI 门禁/重测需要放宽 Runner 的 600s 上限与输出
+上限、候选 worktree 需落在 Runner 根目录内；后台服务需要新的 Runner 动作与端口
+回流），迁移一条就从上表移除一条。
 
 ## 6. Windows 原生模式
 

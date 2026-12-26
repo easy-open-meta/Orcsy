@@ -6,32 +6,52 @@
 
 from __future__ import annotations
 
+import http.server
 import json
 import os
 import shutil
+import socketserver
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-import http.server
-import socketserver
 import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "."))
 
 from orcsy.config import load_config
-from orcsy.updater import (UpdateError, _clean_env, _copier_bat, _pick_update_asset,
-                           _watchdog_bat, _watchdog_bat_elevated, _WATCHDOG_FLAGS,
-                           append_install_log, check_update, clear_update_result,
-                           configure_update_result_path,
-                           detect_installer_version, download_installer,
-                           fetch_expected_sha256, install_log_path, is_writable,
-                           parse_sha256_file, parse_version, prune_stale_download_dirs,
-                           read_install_log, read_update_result, result_message,
-                           run_local_install, stage_package, update_result_path,
-                           validate_package, version_newer, write_update_result)
+from orcsy.updater import (
+    _WATCHDOG_FLAGS,
+    UpdateError,
+    _clean_env,
+    _copier_bat,
+    _pick_update_asset,
+    _watchdog_bat,
+    _watchdog_bat_elevated,
+    append_install_log,
+    check_update,
+    clear_update_result,
+    configure_update_result_path,
+    detect_installer_version,
+    download_installer,
+    fetch_expected_sha256,
+    install_log_path,
+    is_writable,
+    parse_sha256_file,
+    parse_version,
+    prune_stale_download_dirs,
+    read_install_log,
+    read_update_result,
+    result_message,
+    run_local_install,
+    stage_package,
+    update_result_path,
+    validate_package,
+    version_newer,
+    write_update_result,
+)
 
 AUTH: dict[str, str] = {}  # 假服务捕获的请求头（User-Agent / Authorization 断言用）
 
@@ -320,7 +340,7 @@ def check_install_log() -> None:
         mixed = tmp / "logs" / "mixed.log"
         mixed.write_bytes(
             "[2026/11/02 周一 3:31:07.39] elevated copy started\r\n".encode("gbk")
-            + "[2026-11-02 03:31:03] UTF-8 中文行\n".encode("utf-8"))
+            + "[2026-11-02 03:31:03] UTF-8 中文行\n".encode())
         append_install_log(mixed, "新行")
         legacy = tmp / "logs" / "mixed.log.legacy-gbk"
         assert legacy.is_file(), "混编码旧日志应改名归档"
@@ -368,24 +388,24 @@ def check_check_update() -> None:
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         base = f"http://127.0.0.1:{srv.server_address[1]}"
-        r = check_update({"repo": f"https://gitee.com/o/r", "api_base": base, "token": ""},
+        r = check_update({"repo": "https://gitee.com/o/r", "api_base": base, "token": ""},
                          current_version="0.13.0")
         assert r["has_update"] and r["latest"] == "V0.14.0", r
         assert AUTH["ua"].startswith("Orcsy/"), f"UA 应标识程序身份：{AUTH['ua']}"
         assert r["asset_name"] == "orcsy-update-0.14.0.zip"  # 只认 zip 更新包，不挑 exe
         assert r["download_url"].startswith("https://gitee.com/")
         # 已是最新
-        r = check_update({"repo": f"https://gitee.com/o/r", "api_base": base,},
+        r = check_update({"repo": "https://gitee.com/o/r", "api_base": base,},
                          current_version="0.14.0")
         assert not r["has_update"]
         # token 追加到下载地址（私有仓库）
-        r = check_update({"repo": f"https://gitee.com/o/r", "api_base": base, "token": "tk"}, "0.13.0")
+        r = check_update({"repo": "https://gitee.com/o/r", "api_base": base, "token": "tk"}, "0.13.0")
         assert "access_token=tk" in r["download_url"]
         # 只有 exe 附件 → 明确提示缺 zip，不静默回退 UAC 路径
         RELEASE["assets"] = [{"name": "orcsy-setup-0.14.0.exe",
                               "browser_download_url": "https://gitee.com/x.exe"}]
         try:
-            check_update({"repo": f"https://gitee.com/o/r", "api_base": base}, "0.13.0")
+            check_update({"repo": "https://gitee.com/o/r", "api_base": base}, "0.13.0")
             raise AssertionError("缺 zip 更新包应报错")
         except UpdateError as e:
             assert "zip" in str(e).lower()
@@ -402,7 +422,7 @@ def check_check_update() -> None:
         srv2 = _Srv(("127.0.0.1", 0), H404)
         threading.Thread(target=srv2.serve_forever, daemon=True).start()
         try:
-            check_update({"repo": f"https://gitee.com/o/r",
+            check_update({"repo": "https://gitee.com/o/r",
                           "api_base": f"http://127.0.0.1:{srv2.server_address[1]}"}, "0.13.0")
             raise AssertionError("404 应报错")
         except UpdateError as e:
@@ -634,12 +654,13 @@ def check_watchdog_elevated_script() -> None:
 
 def _mock_elevated_env(rc: int):
     """给 run_local_install 的提权分支搭 mock 环境；返回 (patch还原fn, 捕获dict)。"""
-    import orcsy.updater as U
     from types import SimpleNamespace
+
+    import orcsy.updater as U
 
     captured: dict = {"watchdog": [], "ps": []}
     orig = {k: getattr(U, k) for k in
-            ("can_apply", "is_writable", "start_watchdog", "subprocess")}
+            ("can_apply", "is_writable", "start_watchdog", "subprocess", "_auto_backup_config")}
 
     class FakeProc:
         def kill(self) -> None:
@@ -647,6 +668,9 @@ def _mock_elevated_env(rc: int):
 
     U.can_apply = lambda: True
     U.is_writable = lambda p: False  # 强制走提权分支
+    # 升级前备份会逐个探测 ORCSY_DATA_DIR / %APPDATA%\Orcsy / /data 的真实配置：开发机上
+    # 安装版就住在 %APPDATA%\Orcsy，不替换掉就会备份并加载正式实例的配置与凭据
+    U._auto_backup_config = lambda log: None
 
     def fake_start_watchdog(bat):
         captured["watchdog"].append(Path(bat))
@@ -894,6 +918,7 @@ def check_restart_watchdog() -> None:
     PermissionError，托盘回调被 pystray 静默吞掉，表现为「点了没反应」。
     """
     import tempfile
+
     import orcsy.updater as U
 
     # 源码运行（本测试即非 frozen）：拒绝并给指引
@@ -935,7 +960,7 @@ def check_update_apply_keeps_sha_state() -> None:
     被清空，Release 明明有 .sha256 附件却报「未提供 sha256 校验文件」。
     """
     from orcsy.config import AppConfig, LLMConfig, UpdateConfig, WebConfig
-    from orcsy.scheduler import Scheduler
+    from orcsy.runtime.scheduler import Scheduler
     from orcsy.web import AppState
 
     tmp = Path(tempfile.mkdtemp(prefix="upd-sha-"))
@@ -982,7 +1007,7 @@ def check_install_worker_unexpected_error() -> None:
     """
     import orcsy.updater as U
     from orcsy.config import AppConfig, LLMConfig, UpdateConfig, WebConfig
-    from orcsy.scheduler import Scheduler
+    from orcsy.runtime.scheduler import Scheduler
     from orcsy.web import AppState
 
     tmp = Path(tempfile.mkdtemp(prefix="upd-worker-"))
@@ -1028,7 +1053,7 @@ def check_isolated_result_marker() -> None:
     """结果标记只认配置目录 + 本次 install intent；不碰共享 %TEMP% 旧文件。"""
     import orcsy.updater as U
     from orcsy.config import AppConfig, LLMConfig, UpdateConfig, WebConfig
-    from orcsy.scheduler import Scheduler
+    from orcsy.runtime.scheduler import Scheduler
     from orcsy.web import AppState
 
     tmp = Path(tempfile.mkdtemp(prefix="upd-marker-"))

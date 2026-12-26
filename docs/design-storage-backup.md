@@ -26,9 +26,9 @@
 
 ```
 配置/归档调用方
-  ├─ orcsy/backup.py   → create_backup / restore_backup / push_backup_archive / download_backup
-  ├─ orcsy/archive.py  → archive_project / prune_archives / push_archive
-  └─ orcsy/storage.py  → StorageProvider 接口 + build_provider 工厂
+  ├─ orcsy/storage/backup.py   → create_backup / restore_backup / push_backup_archive / download_backup
+  ├─ orcsy/storage/archive.py  → archive_project / prune_archives / push_archive
+  └─ orcsy/storage/__init__.py  → StorageProvider 接口 + build_provider 工厂
                            ├─ LocalProvider   (文件系统)
                            ├─ WebDAVProvider  (httpx + Basic Auth)
                            └─ S3Provider      (httpx + stdlib SigV4)

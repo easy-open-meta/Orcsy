@@ -62,8 +62,8 @@ IP 走与登录限速相同的 `get_client_ip`：直连取对端 IP；只有对�
 
 | 位置 | 改动 |
 | --- | --- |
-| `orcsy/audit.py` | `AuditLog`（记录/轮转/尾部查询）、配置目录锚定、模块单例 |
-| `orcsy/web.py` | `_json` 记录状态码；`do_POST` finally 统一按路径映射审计；登录/退出显式记录；`GET /api/audit` 只读查询 |
+| `orcsy/runtime/audit.py` | `AuditLog`（记录/轮转/尾部查询）、配置目录锚定、模块单例 |
+| `orcsy/web/__init__.py` | `_json` 记录状态码；`do_POST` finally 统一按路径映射审计；登录/退出显式记录；`GET /api/audit` 只读查询 |
 | 前端 | 设置页「审计日志」：动作/操作者过滤、刷新、最近 300 条 |
 | `scheduler.py` / `AppState` | 启动时初始化审计路径 |
 

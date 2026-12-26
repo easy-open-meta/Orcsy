@@ -1,8 +1,8 @@
 # 代码图谱索引（CTX-01）设计（v1）
 
 > 状态：**v2 已实现（多语言符号 + 作用域 + 导入图 + 增量缓存 + 项目级覆盖）**｜2026-12-06
-> 关联：[`roadmap.md`](roadmap.md) §8（P1 上下文成本）、[`code_graph.py`](../orcsy/code_graph.py)、
-> [`tools_codegraph.py`](../orcsy/tools_codegraph.py)
+> 关联：[`roadmap.md`](roadmap.md) §8（P1 上下文成本）、[`code_graph.py`](../orcsy/code_graph/__init__.py)、
+> [`tools_codegraph.py`](../orcsy/tools/codegraph.py)
 
 ## 1. 定位
 

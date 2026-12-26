@@ -1,7 +1,7 @@
 # Orcsy 未来开发路线图（Development Roadmap）
 
 > 状态：**规划与演进蓝图**
-> 初始制定版本：**v0.21.0**　|　当前版本：**v0.44.1**
+> 初始制定版本：**v0.21.0**　|　当前版本：**v0.45.0**
 > 核心演进主线：**从「单兵执行」到「多角色项目小队协同」，再到「具备自愈、长期团队记忆与智能演进的工业级无人研发组织」**。
 >
 > **当前优先级（2026-11-28 重估）**：V1 R1~R6、Phase 1/2 的角色扩展、冲突自愈与 DAG，
@@ -46,7 +46,7 @@
 > 后于 2026-12-14 收尾并随 0.41.0 发布，LSP 运行时下载（P2）仍待实现。
 > **2026-12-09 新增需求（2026-12-10 定 P2）**：新增
 > [`design-task-sources.md`](design-task-sources.md)：批量添加（M1 已于 2026-12-12 实现）+
-> 禅道（REST API v1）/ Azure DevOps 任务源，**排 P2**，目标 0.44.1+；M1 批量添加
+> 禅道（REST API v1）/ Azure DevOps 任务源，**排 P2**，目标 0.45.0+；M1 批量添加
 > 已交付，M2~M6 合计 14~18 人日，不阻塞 1.0，详见 §8.7。0.38.0 已交付的
 > 外部告警、分层循环护栏、任务看门狗与配置热重载补登记到 §8.2。
 > **1.0 门槛剩余 S4 生产金丝雀与 S5 发布工程**，
@@ -89,7 +89,7 @@
      - **前后端开发**：在完成重大核心接口或数据表变更后，按轻量协议在黑板报追加新增的关键路由与文件导引（限制 200 字以内增量）；
   3. **只读低成本消费**：所有角色的任务启动时，系统自动抽取黑板报前 2000~4000 字符注入系统提示词作为全局参照，以极低 Token 成本维持小队成员对项目全貌的共识。
 
-> **实现状态（2026-11-17，Phase 1）**：已落地 `orcsy/prompts.py` 注入（前 3000 字符）、
+> **实现状态（2026-11-17，Phase 1）**：已落地 `orcsy/agent/prompts.py` 注入（前 3000 字符）、
 > `update_architecture` 专用工具（只写 `ARCHITECTURE.md`，PM replace / 开发 append，
 > **正文要求英文以节省 token**）、PM/开发角色维护协议与设置页「项目架构记忆」工具分类。设计见
 > [`docs/design-team-memory-phase1.md`](design-team-memory-phase1.md)。
@@ -102,7 +102,7 @@
   2. **工具扩展**：开发角色可调用 `session_share(key, value)` 暂存非代码运行态信息，QA 在联调测试时可调用 `session_read(key)` 直接读取测试凭证或端口，免去繁琐的日志正则捕获；
   3. **生命周期回收**：需求验收归档（或人工终止）时，临时剪贴板立即被物理销毁，敏感凭据不在任务文件中长期留痕，兼顾效率与安全。
 
-> **实现状态（2026-11-17，Phase 1）**：已落地 `orcsy/session_bus.py` +
+> **实现状态（2026-11-17，Phase 1）**：已落地 `orcsy/runtime/session_bus.py` +
 > `session_share` / `session_read` 工具；批次沿 `parent_id` 追到根需求，状态存
 > `<配置目录>/state/session_bus/`，批次全部终态后物理删除，7 天 TTL 兜底。
 > 设计见 [`docs/design-team-memory-phase1.md`](design-team-memory-phase1.md)。
@@ -434,17 +434,17 @@ ECO-01/02 为 P1；CTX-03、VAL-02、ORC-02、OBS-02 为 P2。逐项分析见 §
 | P1 · 发布 ✅ 已实现 | latest/stable 更新通道（阶段④） | **已实现**（2026-12-05）：`update.channel`（默认 latest）——latest 取最高版本 Release，stable 取说明标注「发布通道：stable」的最新 Release，无标记明确报错；在线检查改拉 Release 列表，附件/架构/SHA256 流程不变；手动导入仍可升降级；设置页可切换；`build/release.py --channel stable / --promote` 只改说明不重构建。见 [`design-update-channel.md`](design-update-channel.md) |
 | P1 · 安全审查 ✅ 已实现 | 安全审查与完成证据、日志回放（阶段①②） | **已实现**：离线密钥扫描、CVE 显式状态、完成证据、独立确定性安全审查轮（默认开启）与按 Agent 消息级回放（`/api/runs/detail?agent=`）已落地。**2026-12-12 调优**：新增 `review.max_issues`（默认 100，严重度优先保留，任务正文/返工输入不再无限增长）与单次门禁 200 条证据上限（verdict 仍按完整问题集计算，summary 注明未列出条数）；新增 `review.security_fail_on`（默认 `major` = 密钥 + CVE 阻断，`blocker` = 仅密钥阻断、CVE 提示），独立于项目 `quality_gate.fail_on`；安全审查结论写入独立「## 安全审查结果」节并纳入指纹系统节（修复覆盖「## 审查结果」的 bug）；安全审查通过摘要作为机器证据进入 AI 审查提示词，避免重复报告。见 [`design-quality-gates.md`](design-quality-gates.md) §11 |
 | P1 · 审查可靠性 ✅ 已实现 | 审查证据契约、申诉复核与返工回归门禁 | **2026-12-12 实现**：blocker/major 必须附 `criterion`+`evidence`（或 `repro_command`），缺失自动降级（`review.require_evidence`）；执行 Agent 可通过 `finish.review_disputes` 申诉，审查模型复核，无 `rebuttal` 的重复申诉项降级；人工可在看板运行详情逐条接受/驳回（`POST /api/task/review/disposition`，写回 `review.json`、审计/事件/进度，全部驳回后一键重新入队）；返工轮强制成功 test/build/lint/typecheck 证据（`review.require_rework_verification`，`review_no_tests` 豁免），审查提供复现命令时系统复跑核验（`review.verify_repro`）。见 [`design-review-agent.md`](design-review-agent.md) §11 |
-| P1 · Harness ✅ M3 已通过 | 通用 Harness M0→M3 + Claude Code / Codex 双端验收 | **M0/M1 已实现（2026-12-05）**：`orcsy/harness.py` 提供绝对路径/argv、`shell=False`、最小环境、JSONL 单终结事件、超时/停止杀进程树、输出上限、脱敏与 fail-closed 预检；顶层 `harnesses` 注册表 + 项目/成员 `runner`/`harness`；`TaskExecutor` external 分支把 CLI 结果映射回既有审查/提交/落地链路，改动真值由 Orcsy 重算，claims 指纹含 Harness 摘要；假 CLI 端到端测试通过。**M2 已完成（2026-12-10）**：项目设置可选执行器/Harness、设置页可视化编辑 `harnesses` 注册表（可切换 JSON，含本机 CLI 一键检测预设，安装版同样支持）、中英文说明；项目小组成员可单独覆盖执行器/Harness（留空继承项目），生效摘要回显最终执行器；项目非 Git、含嵌套仓库、未启用每任务 worktree、未注册 Harness 或非代码角色时前端禁用 external 并说明原因。**M3 首验（2026-12-11）**：Windows 真机 Claude Code 2.1.341 与 Codex CLI 0.166.0 经 `orcsy/harness_adapters/` 协议桥完成真实编码任务，均可自行执行单测；Orcsy 重算 diff 后安全合入。**M3 收尾（2026-12-12）**：Ubuntu 24.04.5 真机 Claude Code 2.1.220 / Codex 0.166.0 通过完整 TaskExecutor 任务（146.7s / 25.4s），停止 8s 内 cancelled 且无残留进程，异常退出 0.8~7.3s error，未登录 2.7s/14.2s error，断网由 150s 超时兜底且无假完成；新增 `--claude-home` 隔离凭据目录、stderr 错误行回填摘要、`tests/test_harness_adapters.py` 与可复跑 `tools/harness/m3_acceptance.py`。**剩余**：Gemini/OpenCode 与远程 Harness/强隔离（P3 轨道），不阻塞 0.40.0 |
-| P2 · 进度状态外化 ✅ 已实现 | 进度状态外化（CTX-03） | **已实现（2026-12-17）**：新增 `orcsy/task_state.py`（`<tasks_dir>/.state/<id>.json`，version 1 + revision/updated_at + 原子写/进程锁 + checkpoint 上限 20）；每轮工具进度映射 phase（exploring/editing/testing/debugging/planning）并与任务 Markdown 解耦；执行启动/恢复/收尾与中断恢复自动写回；新增只读工具 `read_task_state` 与任务提示词中的紧凑 Externalized Progress State 摘要（断点续跑/上下文压缩后按需读取，不重放历史）；`tests/test_task_state.py` 覆盖并发写、版本、摘要边界与工具。 |
+| P1 · Harness ✅ M3 已通过 | 通用 Harness M0→M3 + Claude Code / Codex 双端验收 | **M0/M1 已实现（2026-12-05）**：`orcsy/integrations/harness.py` 提供绝对路径/argv、`shell=False`、最小环境、JSONL 单终结事件、超时/停止杀进程树、输出上限、脱敏与 fail-closed 预检；顶层 `harnesses` 注册表 + 项目/成员 `runner`/`harness`；`TaskExecutor` external 分支把 CLI 结果映射回既有审查/提交/落地链路，改动真值由 Orcsy 重算，claims 指纹含 Harness 摘要；假 CLI 端到端测试通过。**M2 已完成（2026-12-10）**：项目设置可选执行器/Harness、设置页可视化编辑 `harnesses` 注册表（可切换 JSON，含本机 CLI 一键检测预设，安装版同样支持）、中英文说明；项目小组成员可单独覆盖执行器/Harness（留空继承项目），生效摘要回显最终执行器；项目非 Git、含嵌套仓库、未启用每任务 worktree、未注册 Harness 或非代码角色时前端禁用 external 并说明原因。**M3 首验（2026-12-11）**：Windows 真机 Claude Code 2.1.341 与 Codex CLI 0.166.0 经 `orcsy/harness_adapters/` 协议桥完成真实编码任务，均可自行执行单测；Orcsy 重算 diff 后安全合入。**M3 收尾（2026-12-12）**：Ubuntu 24.04.5 真机 Claude Code 2.1.220 / Codex 0.166.0 通过完整 TaskExecutor 任务（146.7s / 25.4s），停止 8s 内 cancelled 且无残留进程，异常退出 0.8~7.3s error，未登录 2.7s/14.2s error，断网由 150s 超时兜底且无假完成；新增 `--claude-home` 隔离凭据目录、stderr 错误行回填摘要、`tests/test_harness_adapters.py` 与可复跑 `tools/harness/m3_acceptance.py`。**剩余**：Gemini/OpenCode 与远程 Harness/强隔离（P3 轨道），不阻塞 0.40.0 |
+| P2 · 进度状态外化 ✅ 已实现 | 进度状态外化（CTX-03） | **已实现（2026-12-17）**：新增 `orcsy/tasks/state.py`（`<tasks_dir>/.state/<id>.json`，version 1 + revision/updated_at + 原子写/进程锁 + checkpoint 上限 20）；每轮工具进度映射 phase（exploring/editing/testing/debugging/planning）并与任务 Markdown 解耦；执行启动/恢复/收尾与中断恢复自动写回；新增只读工具 `read_task_state` 与任务提示词中的紧凑 Externalized Progress State 摘要（断点续跑/上下文压缩后按需读取，不重放历史）；`tests/test_task_state.py` 覆盖并发写、版本、摘要边界与工具。 |
 
 | P2 · 审查发现验证 ✅ 已实现 | LLM 审查定位调整与审查发现验证（VAL-02） | **已实现（首版+统计）**（2026-12-06）：文件/行号核实、未核实展示、审查裁剪；OBS-01 `review_issues` 聚合采纳率/误报率（结构性代理）；结果随 `review.json` 留档 |
-| P2 · 智能并行、写入单线程 ✅ 已实现 | 智能并行、写入单线程（ORC-02） | **已实现（2026-12-17）**：新增 `orcsy/candidates.py`——WIP 提交登记为候选补丁（`<tasks_dir>/.candidates/<id>.json`：branch/base/head/files/role/parallel_group/run_id），`MergeCoordinator` 与 worktree setup 共用 ProjectAgent 的同一把合并锁串行执行共享分支写入；合入前校验候选 task_id/branch/head 来源，不一致拒绝并阻断；合并/冲突/阻断/异常决策写入候选及 `.candidates/decisions.jsonl`（递增 coordinator_step、target_head、原因）；发 RunLog `candidate_created` / `merge_decision` 事件；并行波次写入 `parallel_group`；`tests/test_orc02_coordinator.py` 覆盖并发单写、来源拒绝、冲突/异常账本与提交登记。 |
+| P2 · 智能并行、写入单线程 ✅ 已实现 | 智能并行、写入单线程（ORC-02） | **已实现（2026-12-17）**：新增 `orcsy/runtime/candidates.py`——WIP 提交登记为候选补丁（`<tasks_dir>/.candidates/<id>.json`：branch/base/head/files/role/parallel_group/run_id），`MergeCoordinator` 与 worktree setup 共用 ProjectAgent 的同一把合并锁串行执行共享分支写入；合入前校验候选 task_id/branch/head 来源，不一致拒绝并阻断；合并/冲突/阻断/异常决策写入候选及 `.candidates/decisions.jsonl`（递增 coordinator_step、target_head、原因）；发 RunLog `candidate_created` / `merge_decision` 事件；并行波次写入 `parallel_group`；`tests/test_orc02_coordinator.py` 覆盖并发单写、来源拒绝、冲突/异常账本与提交登记。 |
 
-| P2 · 模型路由能力检查 ✅ 已实现 | 模型路由能力检查（OBS-02） | **已实现（2026-12-17）**：新增 `orcsy/model_capabilities.py` 维护上下文窗口/最大输出/工具调用协议/输出稳定性标签；执行前按任务正文+指引估算上下文需求并检查工具与最小输出；不足则拒绝（`blocked + block_reason=capability_mismatch`），未知模型输出稳定性或 text 工具协议显式降级记录但不静默换模型；路由决策写入 `<tasks_dir>/.routes/decisions.jsonl` 与 RunLog `model_route`；跨模型重跑写 `model_switch` 事件（from/to model、原因、run_id 可区分）；`tests/test_obs02_model_routing.py` 覆盖标签、allow/degrade/reject、拒绝阻断与切换留痕。 |
-| P2 · 可观测性 ✅ 已实现 | Agent 行动轨迹外化（OBS-04，暂定） | **已实现（2026-12-18）**：新增 `orcsy/activity.py` 进程内 `ActivityRegistry` / `ActivityHandle`（最多 200 Agent、每 Agent 最近 20 步、完成后保留 5 秒 recent；目标/摘要脱敏截断，不展示思考正文与完整工具输出）；LLM 循环模型等待与工具开始/完成、执行器阶段（CI/质量门/安全审查/审查/提交/合入/落地/风险审批/审批等待）、审查 Agent 独立行、子代理独立活动与父子关联 + RunLog `subagent_started`/`subagent_finished`；新增 `GET /api/activity`（鉴权同 `/api/state`，纯内存无磁盘 I/O，支持 `project`/`include_recent`/`max_steps`）；Dashboard 顶部「Agent 行动轨迹」面板独立 2s 轮询（页面隐藏暂停/失败退避/本地计时/展开最近步骤/三语/移动端）；`tests/test_activity.py` 与 `tests/e2e_web.py` 覆盖。见 [`design-agent-activity.md`](design-agent-activity.md) §15 |
+| P2 · 模型路由能力检查 ✅ 已实现 | 模型路由能力检查（OBS-02） | **已实现（2026-12-17）**：新增 `orcsy/llm/model_capabilities.py` 维护上下文窗口/最大输出/工具调用协议/输出稳定性标签；执行前按任务正文+指引估算上下文需求并检查工具与最小输出；不足则拒绝（`blocked + block_reason=capability_mismatch`），未知模型输出稳定性或 text 工具协议显式降级记录但不静默换模型；路由决策写入 `<tasks_dir>/.routes/decisions.jsonl` 与 RunLog `model_route`；跨模型重跑写 `model_switch` 事件（from/to model、原因、run_id 可区分）；`tests/test_obs02_model_routing.py` 覆盖标签、allow/degrade/reject、拒绝阻断与切换留痕。 |
+| P2 · 可观测性 ✅ 已实现 | Agent 行动轨迹外化（OBS-04，暂定） | **已实现（2026-12-18）**：新增 `orcsy/activity/__init__.py` 进程内 `ActivityRegistry` / `ActivityHandle`（最多 200 Agent、每 Agent 最近 20 步、完成后保留 5 秒 recent；目标/摘要脱敏截断，不展示思考正文与完整工具输出）；LLM 循环模型等待与工具开始/完成、执行器阶段（CI/质量门/安全审查/审查/提交/合入/落地/风险审批/审批等待）、审查 Agent 独立行、子代理独立活动与父子关联 + RunLog `subagent_started`/`subagent_finished`；新增 `GET /api/activity`（鉴权同 `/api/state`，纯内存无磁盘 I/O，支持 `project`/`include_recent`/`max_steps`）；Dashboard 顶部「Agent 行动轨迹」面板独立 2s 轮询（页面隐藏暂停/失败退避/本地计时/展开最近步骤/三语/移动端）；`tests/test_activity.py` 与 `tests/e2e_web.py` 覆盖。见 [`design-agent-activity.md`](design-agent-activity.md) §15 |
 
 | P2 | 云下发 UI（HTML OTA，阶段④的可选通道） | 先定资产/确认应用/恢复内置界面的产品决策；只从用户配置的更新源、默认关闭，先实现运行时覆盖并核验兼容矩阵、SW、回滚和发布源信任边界；不承诺后端热修，不能绕过 latest/stable 发布政策 |
-| P1（2026-12-21 由 P2 提至）· 外部知识引用 ✅ 已实现 | QA 测试资产、外部知识引用、历史召回与运行异常转任务 | **外部知识引用（轻量引用注入）已实现（2026-12-21）**：新增项目级 `knowledge_refs`（本地文件/目录 + 公网 http(s) URL，最多 50 条，含路径/URL/ID 校验与 YAML 字节往返）、`orcsy/knowledge.py` 与只读工具 `read_knowledge(id)`（本地路径沙箱、目录有界列表、URL 复用 egress/SSRF 逐跳校验与 HTML 转文本，20k 截断）；任务与审查系统提示词仅注入轻量索引（`# External Knowledge References`，描述 200/整节 8000 截断，动态尾部不破坏缓存前缀，`PROMPT_CACHE_VERSION=2026-12-21.v6`）；工具纳入 `EXTERNAL_CONTENT_TOOLS`（不可信声明、注入扫描、taint）与只读策略；`GET /api/state` 暴露 `knowledge_refs`，`POST /api/project` 缺键保持/显式清空，URL 主机自动派生 egress 白名单；看板项目设置「外部知识引用」区块与三语 i18n；配置样本、`tests/test_knowledge_refs.py`、`docs/design-knowledge-references.md` 与双语用户指南 §10.37/官网指南同步。**其余子项未实现**：QA 测试资产沉淀、历史任务召回、运行异常转任务分别依赖可运行测试门禁、出网控制/格式冻结、部署监控；完整 RAG 与资产沉淀按子项分阶段推进；不自动进入 1.0 门槛。见 [`design-knowledge-references.md`](design-knowledge-references.md) |
+| P1（2026-12-21 由 P2 提至）· 外部知识引用 ✅ 已实现 | QA 测试资产、外部知识引用、历史召回与运行异常转任务 | **外部知识引用（轻量引用注入）已实现（2026-12-21）**：新增项目级 `knowledge_refs`（本地文件/目录 + 公网 http(s) URL，最多 50 条，含路径/URL/ID 校验与 YAML 字节往返）、`orcsy/agent/knowledge.py` 与只读工具 `read_knowledge(id)`（本地路径沙箱、目录有界列表、URL 复用 egress/SSRF 逐跳校验与 HTML 转文本，20k 截断）；任务与审查系统提示词仅注入轻量索引（`# External Knowledge References`，描述 200/整节 8000 截断，动态尾部不破坏缓存前缀，`PROMPT_CACHE_VERSION=2026-12-21.v6`）；工具纳入 `EXTERNAL_CONTENT_TOOLS`（不可信声明、注入扫描、taint）与只读策略；`GET /api/state` 暴露 `knowledge_refs`，`POST /api/project` 缺键保持/显式清空，URL 主机自动派生 egress 白名单；看板项目设置「外部知识引用」区块与三语 i18n；配置样本、`tests/test_knowledge_refs.py`、`docs/design-knowledge-references.md` 与双语用户指南 §10.37/官网指南同步。**其余子项未实现**：QA 测试资产沉淀、历史任务召回、运行异常转任务分别依赖可运行测试门禁、出网控制/格式冻结、部署监控；完整 RAG 与资产沉淀按子项分阶段推进；不自动进入 1.0 门槛。见 [`design-knowledge-references.md`](design-knowledge-references.md) |
 | P2 | 文本协议 think 区兜底解析、功能开关/一键版本回滚 | 先防排练性调用误执行；开关须兼容配置迁移，版本回滚须先验证包与配置可降级边界 |
 | P2 · 开发者体验 🚧 未实现 | LSP 运行时按需下载管理器 | Windows 原生模式优先检测系统 Node/Go/Rust/JDK/.NET；缺失时用户显式选择下载固定版本便携运行时，SHA256/签名校验、License 展示、离线导入/卸载/回滚；Docker 模式不下载 Windows 运行时 |
 | P2 · 任务源 ✅ M1–M6 已实现 | 批量添加 + 禅道 / Azure DevOps 任务源接入 | **M1 已实现（2026-12-12）**：`POST /api/task/batch-create` + `POST /api/task/import-markdown` + 项目卡片「批量添加」对话框；逐行标题 + 优先级下拉、「+ 添加一行」、MD 文档导入（frontmatter title/首个 H1 识别标题、其余写入正文）、单行 ≤200 字、单次 ≤200 行、标题归一化去重（现有/批内/可选归档）、`dry_run` 预览、部分成功不回滚；兼容纯文本列表/行首 `[P1]` 导入；审计只记行数/文档数与开关。**M2 内核已实现（2026-12-15）**：`orcsy/task_sources/`（Provider 协议 + 注册表 + 配置清洗 + 导入器 + 统一同步入口）、项目级 `task_sources` 配置节与字节级往返、凭据只存 SecretStore 引用（看板保存时入库，`/api/state` 零明文）、现有 repo 明文 token 启动自动迁入 SecretStore、出网白名单按来源 base_url 派生、任务源定时同步并入现有拉取循环（失败退避上限 1 小时）、`POST /api/project/task-sources/{test,scopes,sync}`；自检 `tests/test_task_sources.py` 9 组。**M4 Azure DevOps 适配器已实现（2026-12-15）**：`azure_devops.py`（PAT Basic 认证、项目列表 continuationToken 分页、WIQL 状态/类型白名单 + 引号加倍转义、workitemsbatch ≤200 分批、Priority 1~4→P1~P4 且标签 P0~P4 优先、关闭项过滤、api-version 7.1→6.0 自动回退、三种 base_url 形态）+ `html_md.py` 内置 HTML→Markdown（剥离 script/style、链接协议过滤、嵌套列表/表格/代码块）；`options.api_version`/`mapping.priority` 入内核清洗；契约测试 `tests/test_azure_devops.py` 8 组（离线 mock）+ 2026-12-16 真实实例验收通过（Azure DevOps 组织 eom-official / 项目 orcsy-test：测试连接/列项目/预览/导入/去重，标签优先级与验收标准映射正确）。**M5 前端来源管理已实现（2026-12-16）**：项目设置「任务来源（第三方面板）」区块（来源列表/类型/凭据留空保持/测试连接/列出项目选 scope/状态·类型·Area·Iteration·负责人过滤/拉取间隔与上限/API 版本/启用/需人工审批）、项目卡片「同步任务」下拉（拉取 Issues / 各来源 / 全部来源；看板与项目两视图同款）、同步预览弹窗（复选框/全选/导入选中/结果摘要与行级错误）、已存来源测试/选面板按 source.id 回查已存凭据不重输；三语 i18n 47 键 + 桌面/390px 移动端浏览器实测通过。**M6 已实现（2026-12-16）**：`docs/api.md` 补 task-sources 三端点与 `task_sources` 变更语义；双语用户指南新增 §10.36 第三方任务源（官网 guide/guide-en 同步拼接 + TOC 刷新）；`tests/config_samples/config-task-sources.yaml` 配置样本；安全复核（导入正文剥离保留 `<!-- orcsy:... -->` 系统节标记、`credential_ref` 仅系统生成拒手填、脱敏/注入/SSRF 复核记录入设计稿 §8）。**M3 禅道适配器已补做（2026-12-16）**：`orcsy/task_sources/zentao.py`（注册名 `zentao`、短键 `zt`）支持 REST API v1（18.x+），API Token 或 `账号:密码` 登录换 Token（内存缓存、401 自动重登，请求带 `Accept-Language` 兼容默认语言为空的实例）；`list_scopes` 按对象返回执行（task，parent=项目名）或产品（story/bug）；拉取任务/需求/Bug（需求逐条取详情映射 spec+verify→「验收标准」节，Bug steps HTML→MD），默认 task 只拉 wait/doing、story/bug 排除 closed，支持状态白名单与负责人（`@Me`）；单执行项目任务列表按 `execution` 校验回落 `/tasks?search=1`；离线契约测试 `tests/test_zentao.py` 7 组 + 临时 Docker 禅道 23.0 开源版真实实例验收通过（task 单执行/多执行、story、bug 全链路 + `tools/zentao_acceptance.py`）；M5 前端补禅道对象（task/story/bug）与执行/产品 scope 字段及三语 i18n。**M1–M6 已全部完成**。单向导入，不写回外部面板、不做附件/评论同步；外部内容按不可信输入处理，可选强制人工审批。见 [`design-task-sources.md`](design-task-sources.md) §11 |
@@ -504,7 +504,7 @@ Phase 3 的知识召回、测试资产与运行异常转任务已提至 P1（202
 
 ### 8.2 已交付参考
 
-0.33.0 已交付存储集群：`orcsy/storage.py` Local/WebDAV/S3 provider、
+0.33.0 已交付存储集群：`orcsy/storage/__init__.py` Local/WebDAV/S3 provider、
 `storage_targets` 注册表与 `archive` 分区（CONFIG_VERSION 1→2 迁移），
 `backup-config --target` / `restore-config --target` / `archive-project` CLI，
 以及看板备份/归档操作；OneDrive/SharePoint（Graph）后置。此前的提交身份、
@@ -516,7 +516,7 @@ Phase 3 的知识召回、测试资产与运行异常转任务已提至 P1（202
 
 0.38.0 已交付运维与稳定性增强：外部告警（SMTP 邮件与 Webhook，7 类事件、
 事件级开关、冷却/重复提醒、SecretStore 凭据与出网白名单，默认关闭）、分层循环护栏
-（`orcsy/loop_guard.py`，同参数/同结果/窗口内重复/轮询工具四维，只读与轮询豁免）、
+（`orcsy/runtime/loop_guard.py`，同参数/同结果/窗口内重复/轮询工具四维，只读与轮询豁免）、
 任务看门狗与执行状态保护、配置热重载（保存即生效；host/port 与手改 config.yaml 仍需
 重启）、跨平台命令引导，以及嵌套仓库提交说明、升级结果标记等修复。告警设计见
 [`design-alerts.md`](design-alerts.md)，护栏设计见 [`design-loop-guard.md`](design-loop-guard.md)。
@@ -718,7 +718,7 @@ Windows 无 Docker 是否正式支持；LSP 下载源与签名策略；是否引
 ### 8.7 新增需求（2026-12-09，P2）：批量添加与第三方 DevOps 任务源
 
 > 设计稿：[`design-task-sources.md`](design-task-sources.md)（状态：**待评审**，
-> 尚未开始编码，目标 0.44.1+）。本节只登记范围、优先级与边界；未决项取值以设计
+> 尚未开始编码，目标 0.45.0+）。本节只登记范围、优先级与边界；未决项取值以设计
 > 文档 §11 的确认结果为准。
 
 **背景与目标**：现有任务来源只有手写任务文件与单个仓库 Issues 导入。新增两类：

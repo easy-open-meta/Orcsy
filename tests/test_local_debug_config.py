@@ -11,10 +11,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "."))
 
-import yaml
-from orcsy.config import (LocalDebugConfig, ProjectConfig, load_config,
-                          resolve_debug_hosts, validate_allowed_hosts)
-from orcsy.hosts import check_host_allowed, is_ip_in_forbidden_ranges
+from orcsy.config import LocalDebugConfig, load_config, resolve_debug_hosts, validate_allowed_hosts
+from orcsy.security.hosts import check_host_allowed
 
 
 def check_validate_allowed_hosts() -> None:

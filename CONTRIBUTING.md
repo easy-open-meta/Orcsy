@@ -14,23 +14,45 @@ By participating, you agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Development setup
 
-Requirements: Python 3.11+, [uv](https://docs.astral.sh/uv/), Git, and Node.js 20+ for the dashboard.
+Requirements: Python 3.11+, [uv](https://docs.astral.sh/uv/), Git, and Node.js 22.18+ for the dashboard (the i18n check imports the TypeScript language packs directly).
 
 ```bash
 git clone https://github.com/easy-open-meta/Orcsy.git
 cd Orcsy
 uv sync
 
-# Fast feedback: unit and subsystem tests only
-uv run python tests/run_all.py --unit-only
+# Fast feedback: unit/subsystem tests in parallel, with JUnit/JSON reports
+uv run python tests/run_all.py --unit-only --jobs 4 \
+  --junit-xml reports/unit.xml --json-report reports/unit.json --log-dir reports/logs
 
 # Full suite (slower; some e2e tests need a browser/desktop)
 uv run python tests/run_all.py
 
+# List discovered tests / run one e2e tier / run a shard
+uv run python tests/run_all.py --list
+uv run python tests/run_all.py --e2e-only
+uv run python tests/run_all.py --unit-only --shard 1/2
+
 # Strict syntax gate: unbound/undefined variables and bad self/cls parameters
 # (uses pyrightconfig.json; type-inference noise is disabled intentionally)
 npx --yes pyright@1.1.390
+
+# Lint budget: the repo carries pre-existing ruff findings (tools/lint_baseline.json);
+# the check only fails on findings that are not in the baseline. Keep the ruff version in
+# sync with ci.yml and the baseline.
+uvx ruff@0.17.8 check . --output-format json --output-file ruff-report.json || true
+uv run python tools/lint_budget.py ruff-report.json
 ```
+
+After clearing findings, refresh the baseline with
+`uv run python tools/lint_budget.py ruff-report.json --update` and commit it.
+
+Tests never write to your real OS credential store. A data directory under the system temp directory
+gets the 0600 `secrets.json` directly instead of auto-detecting the keyring, and the runner pins
+`ORCSY_SECRET_BACKEND=file` as well. On a machine with a working credential store (any Windows
+desktop) a test that saved a key would otherwise write test keys into your real store — under the
+old fixed entry names, on top of the real instance's key. Keep tests on temp directories, and do
+not point them at the installed instance (`%APPDATA%\Orcsy`).
 
 The demo script creates a tiny project and a matching config without touching your real data:
 
@@ -46,11 +68,30 @@ The dashboard is Vue 3 + Vite and is embedded into `orcsy/dashboard_html.py` as 
 cd dashboard
 npm ci
 npm run build
+# Every UI string must have an entry in both language packs (exit code 1 otherwise).
+# Needs Node 22.18+ (the script imports the .ts packs directly).
+node ../tools/i18n_missing.mjs
 cd ..
 uv run python tools/gen_page.py
+# Fails when orcsy/dashboard_html.py no longer matches dashboard/src.
+uv run python tools/check_page_sync.py
 ```
 
 `orcsy/dashboard_html.py` is tracked: commit the regenerated file together with dashboard changes.
+UI text goes through `t()` / `it()` / `tFmt()` from `dashboard/src/lang.ts` — including dialog
+confirmations and toasts, not only templates. Keys are the Simplified Chinese source text with
+`{p0}`-style placeholders; add new keys to both `src/locales/en.ts` and `src/locales/zhTW.ts`.
+
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on every push and pull request: the static checks above
+(pyright, ruff budget, i18n keys, dashboard build + page sync) on Linux, and the unit/subsystem
+suite in parallel on Windows and Linux. Both unit jobs upload JUnit/JSON reports and per-test
+logs (`reports/`). The workflow is not yet a required status check — set it under
+Settings → Branches when you are ready to make it a merge gate.
+
+Test layout, isolation rules, tiers and runner flags are documented in
+[`tests/README.md`](tests/README.md).
 
 ## Code layout
 
@@ -61,7 +102,7 @@ uv run python tools/gen_page.py
 | `tests/` | Unit tests (`test_*.py`) and standalone e2e scripts (`e2e_*.py`) |
 | `docs/` | User guides (Chinese/English) and design documents |
 | `build/` | Packaging and release helpers |
-| `tools/` | Page generators, demo seed script |
+| `tools/` | Page generators, CI check scripts (ruff budget, page sync, i18n), demo seed script |
 
 ## Pull requests
 

@@ -14,7 +14,8 @@ from urllib.parse import urlparse
 
 import httpx
 
-from ..egress import EgressDenied, check as egress_check
+from orcsy.security.egress import EgressDenied
+from orcsy.security.egress import check as egress_check
 
 USER_AGENT = "orcsy-task-source/1"
 MAX_BODY_CHARS = 20000          # 外部正文截断上限（与 Issues 导入一致）

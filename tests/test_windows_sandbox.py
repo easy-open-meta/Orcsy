@@ -24,16 +24,21 @@ if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
 from orcsy.config import (
-    ExecSandboxConfig, WindowsSandboxConfig, load_config, save_config,
+    ExecSandboxConfig,
+    WindowsSandboxConfig,
+    load_config,
+    save_config,
     validate_exec_sandbox,
 )
-from orcsy.process_guard import isolation_level
-from orcsy.tools import ToolContext
-from orcsy.tools_cmd import tool_run_command, windows_sandbox_enabled
-from orcsy.windows_sandbox import (
-    SandboxResult, cleanup, configure_grants_dir, delete_profile,
+from orcsy.security.process_guard import isolation_level
+from orcsy.security.windows_sandbox import (
+    SandboxResult,
+    cleanup,
+    delete_profile,
     run_as_appcontainer,
 )
+from orcsy.tools import ToolContext
+from orcsy.tools.cmd import tool_run_command, windows_sandbox_enabled
 
 
 def _profile() -> str:
@@ -129,7 +134,7 @@ def check_fail_closed_branch() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         ctx = ToolContext(root=Path(tmp), allowed_commands=["cmd"], sandbox=_cfg("X"))
         fake = SandboxResult(error="模拟权限不足")
-        with mock.patch("orcsy.windows_sandbox.run_as_appcontainer", return_value=fake):
+        with mock.patch("orcsy.security.windows_sandbox.run_as_appcontainer", return_value=fake):
             out = tool_run_command(ctx, {"command": ["cmd.exe", "/c", "echo LOCAL"],
                                          "timeout_seconds": 5})
         assert "沙箱不可用" in out and "未执行" in out, out
@@ -187,7 +192,7 @@ def _integration() -> bool:
 
 def check_network_entries() -> None:
     """网络白名单条目解析/解析为网段规则；域名解析失败 fail closed。"""
-    from orcsy.windows_network import parse_allow_entry, resolve_entries
+    from orcsy.security.windows_network import parse_allow_entry, resolve_entries
 
     assert parse_allow_entry("pypi.org:443").kind == "domain"
     assert parse_allow_entry("pypi.org").port == 0
@@ -214,7 +219,7 @@ def check_network_entries() -> None:
     assert all(r.family in (4, 6) for r in rules)
 
     # 域名解析失败必须 fail closed，不能静默跳过白名单条目
-    with mock.patch("orcsy.windows_network.socket.getaddrinfo",
+    with mock.patch("orcsy.security.windows_network.socket.getaddrinfo",
                     side_effect=OSError("no dns")):
         try:
             resolve_entries([parse_allow_entry("example.invalid:443")])
@@ -227,10 +232,19 @@ def check_network_entries() -> None:
 
 def check_wfp_abi() -> None:
     """ctypes 结构体布局与官方头文件一致（无管理员权限时也能验证 ABI）。"""
+    if sys.platform != "win32":
+        # WFP 结构体按 Windows x64 ABI 推算；Linux 上 ctypes 对齐/指针宽度不同。
+        print("⑤ 跳过：非 Windows 不校验 WFP 结构体 ABI")
+        return
     import ctypes
-    from orcsy.windows_network import (
-        _FWPM_ACTION0, _FWPM_FILTER0, _FWPM_FILTER_CONDITION0, _FWPM_SESSION0,
-        _FWP_VALUE0, _GUID,
+
+    from orcsy.security.windows_network import (
+        _FWP_VALUE0,
+        _FWPM_ACTION0,
+        _FWPM_FILTER0,
+        _FWPM_FILTER_CONDITION0,
+        _FWPM_SESSION0,
+        _GUID,
     )
     # 期望值来自 mingw-w64 fwptypes.h/fwpmtypes.h 手工推算（x64）
     assert ctypes.sizeof(_GUID) == 16
@@ -256,9 +270,8 @@ def _integration_network_and_localuser() -> None:
     try:
         # ① WFP 会话：拿真实 AppContainer SID 下 3 条过滤器。
         #    CreateAppContainerProfile 只需管理员，不需要 SeAssignPrimaryTokenPrivilege
-        from orcsy.windows_network import (
-            NetworkFilterSession, parse_allow_entry, resolve_entries)
-        from orcsy.windows_sandbox import _ensure_profile
+        from orcsy.security.windows_network import NetworkFilterSession, parse_allow_entry, resolve_entries
+        from orcsy.security.windows_sandbox import _ensure_profile
         try:
             _sid, sid_str = _ensure_profile(profile)
         except Exception as e:  # noqa: BLE001

@@ -14,8 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.config import AppConfig, EnvConfig, LLMConfig, load_config, validate_env_vars
-from orcsy.executor import TaskExecutor
-from orcsy.scheduler import Scheduler
+from orcsy.runtime.scheduler import Scheduler
 from orcsy.tools import ToolContext, _augmented_env, dispatch_tool
 from orcsy.web import AppState
 

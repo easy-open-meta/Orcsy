@@ -29,16 +29,16 @@
 经源码审计，Orcsy 已具备多项关键的底层基建，极大降低了改造成本：
 
 1. **角色字段与过滤钩子已预留**：
-   - `Task.assignee`（`orcsy/task_model.py:58`）已存在于任务数据模型与 YAML frontmatter 中。
-   - `ProjectAgent.scan_and_work()`（`orcsy/agent.py:172-175`）已有按 `assignee` 过滤领取的逻辑与预留注释：`# assignee 非空时只有匹配的 Agent 能领取（支持一个项目里按角色分派）`。
+   - `Task.assignee`（`orcsy/tasks/model.py:58`）已存在于任务数据模型与 YAML frontmatter 中。
+   - `ProjectAgent.scan_and_work()`（`orcsy/agent/__init__.py:172-175`）已有按 `assignee` 过滤领取的逻辑与预留注释：`# assignee 非空时只有匹配的 Agent 能领取（支持一个项目里按角色分派）`。
 2. **任务拆分工具已具备原型**：
-   - `tool_create_tasks`（`orcsy/tools.py:1025-1097`）已支持校验并生成子任务 `.md` 文件、自动分配 `order` 及关闭父任务（`finish(action="split")`）。
+   - `tool_create_tasks`（`orcsy/tools/__init__.py:1025-1097`）已支持校验并生成子任务 `.md` 文件、自动分配 `order` 及关闭父任务（`finish(action="split")`）。
 3. **前后端联调引擎已完整上线**：
-   - `orcsy/tools_debug.py` 与 `orcsy/debug_session.py` 已内置 `dev_server_*`（动态 `{PORT}` 分配、健康探针、任务结束必清理）、`http_request`（会话 Cookie 保持、主机白名单）与 `browser_*`（10 个 Chromium CDP 自动化工具）。测试工程师可以直接开箱复用，无需另造测试运行时。
+   - `orcsy/tools/debug.py` 与 `orcsy/runtime/debug_session.py` 已内置 `dev_server_*`（动态 `{PORT}` 分配、健康探针、任务结束必清理）、`http_request`（会话 Cookie 保持、主机白名单）与 `browser_*`（10 个 Chromium CDP 自动化工具）。测试工程师可以直接开箱复用，无需另造测试运行时。
 4. **多模型隔离与独立门禁模式已验证**：
-   - `Review Agent`（`orcsy/review.py`）已验证「多角色各自绑定独立 LLM + 按角色裁剪只读/受限工具集 + 分角色用量记账 + 三态配置覆盖」在当前框架下运转良好。
+   - `Review Agent`（`orcsy/runtime/review.py`）已验证「多角色各自绑定独立 LLM + 按角色裁剪只读/受限工具集 + 分角色用量记账 + 三态配置覆盖」在当前框架下运转良好。
 5. **强停与审批基础设施已支持多任务键**：
-   - `TaskControls`（`orcsy/task_control.py:23`）以 `(project, task_id)` 为键，天然支持同一项目内多个任务各自受控停止；`DebugSession` 使用随机端口和临时 profile 目录，支持并发实例隔离。
+   - `TaskControls`（`orcsy/tasks/control.py:23`）以 `(project, task_id)` 为键，天然支持同一项目内多个任务各自受控停止；`DebugSession` 使用随机端口和临时 profile 目录，支持并发实例隔离。
 
 ### 1.3 核心技术缺口与高风险挑战（必须解决）
 
@@ -316,7 +316,7 @@ projects:
 
 ### 3.5 工具权限扩展设计
 
-#### 3.5.1 增强 `tool_create_tasks`（`orcsy/tools.py`）
+#### 3.5.1 增强 `tool_create_tasks`（`orcsy/tools/__init__.py`）
 
 为子任务对象扩展参数，并保持原有默认缺省向下兼容：
 
@@ -392,10 +392,10 @@ projects:
 
 #### 3.5.4 工具开关与审批联动
 
-- `report_bug` 与 `reassign_task` 注册入 `TOOLS` 并在 `orcsy/tools.py` 纳入 `TOOL_CATEGORIES`（`task_collab` 组）。
-- `report_bug` 归入 `MUTATING_TOOLS`（`orcsy/approvals.py`），受 `ask_on_change` 审批模式管辖，但在 `autonomous` / `full_access` 模式下可直接创建 Bug 无需阻塞人工确认（确保无人值守测试流畅运行）。
+- `report_bug` 与 `reassign_task` 注册入 `TOOLS` 并在 `orcsy/tools/__init__.py` 纳入 `TOOL_CATEGORIES`（`task_collab` 组）。
+- `report_bug` 归入 `MUTATING_TOOLS`（`orcsy/security/approvals.py`），受 `ask_on_change` 审批模式管辖，但在 `autonomous` / `full_access` 模式下可直接创建 Bug 无需阻塞人工确认（确保无人值守测试流畅运行）。
 
-### 3.6 角色提示词工程（`orcsy/prompts.py`）
+### 3.6 角色提示词工程（`orcsy/agent/prompts.py`）
 
 为不同角色构建差异化系统提示词注入函数 `build_role_system_prompt(role_cfg, team_members, ...)`：
 
@@ -457,18 +457,18 @@ projects:
 
 | 文件路径 | 核心改动内容 |
 |---|---|
-| `orcsy/task_model.py` | ① `Task` 扩充 `depends_on`、`parent_id`、`split_depth`、`qa_round`、`created_by` 字段；② `parse_task_file` 兼容解析；③ 新增 `evaluate_dependencies()` 与环检测 `detect_dependency_cycle()`、`append_task_dependencies()`；④ 新增读取已完成任务摘要工具函数 `read_done_summaries()` |
-| `orcsy/config.py` | ① 新增 `AgentProfileConfig`、`TeamMemberConfig`、`ProjectTeamConfig` dataclass（`chain_within_cycle` 默认 `True`、`max_chain_steps_per_cycle` 默认 `10`、`execution_mode` 默认 `"parallel_worktree"`）；② `AppConfig` 增加 `agent_profiles`；③ `ProjectConfig` 增加 `team`；④ 新增 `resolve_worktree_isolation()`（`team.enabled=True` 时强制返回 `True`）与 `resolve_commit_and_merge()`（默认仍保持 `False`，由人把关最终提交）；⑤ 新增 `resolve_team_member_llm()`、`resolve_team_member_tools()`（含 QA `allow_test_scripts` 裁剪控制）及小组配置合法性校验 |
-| `orcsy/tools.py` | ① `tool_create_tasks` 支持 `assignee`、`depends_on`、`depends_on_refs`、`parent_id`、`labels`，强制校验小组模式下的目标角色合法性与 `split_depth` 限制；② 新增 `tool_report_bug`（QA 专用，写 Bug 文件并在 `ToolContext.created_bugs` 登记）；③ 新增 `tool_reassign_task`（PM 单任务免拆分直派）；④ `ToolContext` 增加 `created_bugs: list[str]` 与 `team_roles: dict` 元数据 |
-| `orcsy/approvals.py` | 将 `report_bug`、`reassign_task` 纳入 `MUTATING_TOOLS` 权限矩阵分类 |
-| `orcsy/llm.py` | `finish` 协议 `action` 枚举扩展支持 `"wait_retest"`（QA 等待回归）；`AgentResponse` 兼容透传 |
-| `orcsy/prompts.py` | ① 新增 `build_pm_prompt()`、`build_dev_prompt(role)`、`build_qa_prompt()`（动态注入项目小组有效角色清单及各角色职责边界）；② `TaskExecutor._build_task_prompt` 增加 `## 上游前置任务交付摘要` 段落 |
-| `orcsy/git_ops.py` | 新增集成分支管理与增量无提交落地工具函数（`sync_stage_branch()`、`apply_delta_to_worktree()`、`has_uncommitted_changes()`），支持 `orcsy/stage/<project>` 与主分支安全增量合入 |
-| `orcsy/executor.py` | ① 支持 `work_root` 按任务目录 `.worktree-arranger/<task_id>` 从 `orcsy/stage/<project>` 隔离创建；② 合并路径拆分：**隔离合入 `stage`（加 Merge 锁）** + **当 `commit_and_merge=False` 时仅将增量安全合入主分支工作区，绝不执行主分支 `git commit` 与 `git push`**；③ 只读角色（`produces_code=false`）在 `action="completed"` 时跳过空提交 `blocked` 拦截与 Review 门；④ 增加 `team_role`、`produces_code` 上下文传递 |
-| `orcsy/agent.py` | ① 将单兵 `ProjectAgent` 升级支持 `team` 调度协调器（或内部委托多个角色执行单元）：筛选依赖就绪任务、按 `assignee` 匹配成员模型与工具集、处理 `wait_retest` 绑定 Bug 依赖与 `qa_round` 熔断；② 支持 `chain_within_cycle` 同周期链式流转与同项目写锁 |
-| `orcsy/scheduler.py` | 适配 `ProjectAgent` 传入 `agent_profiles` 与项目级并发/Merge 互斥锁协调 |
-| `orcsy/usage.py` | `record()` 增加可选字段 `role`、`agent_name`；`summary()` 增加按角色维度的用量聚合块（完全向下兼容历史 JSONL 记录） |
-| `orcsy/web.py` | ① `GET /api/state` 导出 `agent_profiles`、角色内置元数据 `built_in_roles`、各项目 `team` 配置及成员状态、主分支待人工提交变更统计 (`pending_git_changes`)、任务的依赖状态 `dep_state` / `blocking_deps`；② `POST /api/config` 支持保存 `agent_profiles`（含 H2 密钥掩码三态处理）；③ `_project_payload` 与 `_save_config` 完整解析、脱敏并序列化 `project.team`（防静默丢失）；④ 任务保存接口支持 `assignee`、`depends_on` 校验；⑤ 新增可选 `POST /api/project/commit` 人工确认提交端点（由用户主动触发填 commit message 提交推送） |
+| `orcsy/tasks/model.py` | ① `Task` 扩充 `depends_on`、`parent_id`、`split_depth`、`qa_round`、`created_by` 字段；② `parse_task_file` 兼容解析；③ 新增 `evaluate_dependencies()` 与环检测 `detect_dependency_cycle()`、`append_task_dependencies()`；④ 新增读取已完成任务摘要工具函数 `read_done_summaries()` |
+| `orcsy/config/__init__.py` | ① 新增 `AgentProfileConfig`、`TeamMemberConfig`、`ProjectTeamConfig` dataclass（`chain_within_cycle` 默认 `True`、`max_chain_steps_per_cycle` 默认 `10`、`execution_mode` 默认 `"parallel_worktree"`）；② `AppConfig` 增加 `agent_profiles`；③ `ProjectConfig` 增加 `team`；④ 新增 `resolve_worktree_isolation()`（`team.enabled=True` 时强制返回 `True`）与 `resolve_commit_and_merge()`（默认仍保持 `False`，由人把关最终提交）；⑤ 新增 `resolve_team_member_llm()`、`resolve_team_member_tools()`（含 QA `allow_test_scripts` 裁剪控制）及小组配置合法性校验 |
+| `orcsy/tools/__init__.py` | ① `tool_create_tasks` 支持 `assignee`、`depends_on`、`depends_on_refs`、`parent_id`、`labels`，强制校验小组模式下的目标角色合法性与 `split_depth` 限制；② 新增 `tool_report_bug`（QA 专用，写 Bug 文件并在 `ToolContext.created_bugs` 登记）；③ 新增 `tool_reassign_task`（PM 单任务免拆分直派）；④ `ToolContext` 增加 `created_bugs: list[str]` 与 `team_roles: dict` 元数据 |
+| `orcsy/security/approvals.py` | 将 `report_bug`、`reassign_task` 纳入 `MUTATING_TOOLS` 权限矩阵分类 |
+| `orcsy/llm/__init__.py` | `finish` 协议 `action` 枚举扩展支持 `"wait_retest"`（QA 等待回归）；`AgentResponse` 兼容透传 |
+| `orcsy/agent/prompts.py` | ① 新增 `build_pm_prompt()`、`build_dev_prompt(role)`、`build_qa_prompt()`（动态注入项目小组有效角色清单及各角色职责边界）；② `TaskExecutor._build_task_prompt` 增加 `## 上游前置任务交付摘要` 段落 |
+| `orcsy/git/ops.py` | 新增集成分支管理与增量无提交落地工具函数（`sync_stage_branch()`、`apply_delta_to_worktree()`、`has_uncommitted_changes()`），支持 `orcsy/stage/<project>` 与主分支安全增量合入 |
+| `orcsy/executor/__init__.py` | ① 支持 `work_root` 按任务目录 `.worktree-arranger/<task_id>` 从 `orcsy/stage/<project>` 隔离创建；② 合并路径拆分：**隔离合入 `stage`（加 Merge 锁）** + **当 `commit_and_merge=False` 时仅将增量安全合入主分支工作区，绝不执行主分支 `git commit` 与 `git push`**；③ 只读角色（`produces_code=false`）在 `action="completed"` 时跳过空提交 `blocked` 拦截与 Review 门；④ 增加 `team_role`、`produces_code` 上下文传递 |
+| `orcsy/agent/__init__.py` | ① 将单兵 `ProjectAgent` 升级支持 `team` 调度协调器（或内部委托多个角色执行单元）：筛选依赖就绪任务、按 `assignee` 匹配成员模型与工具集、处理 `wait_retest` 绑定 Bug 依赖与 `qa_round` 熔断；② 支持 `chain_within_cycle` 同周期链式流转与同项目写锁 |
+| `orcsy/runtime/scheduler.py` | 适配 `ProjectAgent` 传入 `agent_profiles` 与项目级并发/Merge 互斥锁协调 |
+| `orcsy/runtime/usage.py` | `record()` 增加可选字段 `role`、`agent_name`；`summary()` 增加按角色维度的用量聚合块（完全向下兼容历史 JSONL 记录） |
+| `orcsy/web/__init__.py` | ① `GET /api/state` 导出 `agent_profiles`、角色内置元数据 `built_in_roles`、各项目 `team` 配置及成员状态、主分支待人工提交变更统计 (`pending_git_changes`)、任务的依赖状态 `dep_state` / `blocking_deps`；② `POST /api/config` 支持保存 `agent_profiles`（含 H2 密钥掩码三态处理）；③ `_project_payload` 与 `_save_config` 完整解析、脱敏并序列化 `project.team`（防静默丢失）；④ 任务保存接口支持 `assignee`、`depends_on` 校验；⑤ 新增可选 `POST /api/project/commit` 人工确认提交端点（由用户主动触发填 commit message 提交推送） |
 | `config.example.yaml` & `__main__.py` | 同步补充 `agent_profiles` 与项目 `team` 配置注释示例（保持两处字节级一致） |
 
 ### 5.2 前端看板（`dashboard/src/`）

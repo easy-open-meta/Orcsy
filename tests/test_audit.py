@@ -14,10 +14,9 @@ from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import orcsy.audit as A
-from orcsy.config import (AppConfig, LLMConfig, ProjectConfig, RunLogConfig,
-                          UpdateConfig, WebConfig)
-from orcsy.scheduler import Scheduler
+import orcsy.runtime.audit as A
+from orcsy.config import AppConfig, LLMConfig, ProjectConfig, RunLogConfig, UpdateConfig, WebConfig
+from orcsy.runtime.scheduler import Scheduler
 from orcsy.web import AppState, make_server
 
 PWD = "audit-password"
@@ -147,15 +146,31 @@ def check_web_audit() -> None:
                                      "status": "open"})
             assert code == 200, code
 
-            entries = A.get_audit_log().tail(limit=100)
-            actions = [(e["action"], e["actor"], e["result"]) for e in entries]
+            # HTTP 响应先于 finally 中的审计落盘返回，Linux/快速客户端下立刻
+            # 读审计会与请求线程竞争；短暂轮询等待所有预期记录出现。
+            deadline = time.monotonic() + 2
+            while True:
+                entries = A.get_audit_log().tail(limit=100)
+                actions = [(e["action"], e["actor"], e["result"]) for e in entries]
+                api_entries = [e for e in entries
+                               if e["action"] == "task.status"
+                               and e["actor"].startswith("api_key:")]
+                ready = (
+                    any(a == "auth.login" and r == "fail" for a, _, r in actions)
+                    and any(a == "auth.login" and r == "ok" for a, _, r in actions)
+                    and any(a == "task.save" and ac == "user" for a, ac, _ in actions)
+                    and any(a == "task.status" for a, _, _ in actions)
+                    and any(a == "settings.save" for a, _, _ in actions)
+                    and bool(api_entries)
+                )
+                if ready or time.monotonic() >= deadline:
+                    break
+                time.sleep(0.02)
             assert any(a == "auth.login" and r == "fail" for a, _, r in actions), actions
             assert any(a == "auth.login" and r == "ok" for a, _, r in actions), actions
             assert any(a == "task.save" and ac == "user" for a, ac, _ in actions), actions
             assert any(a == "task.status" for a, _, _ in actions), actions
             assert any(a == "settings.save" for a, _, _ in actions), actions
-            api_entries = [e for e in entries
-                           if e["action"] == "task.status" and e["actor"].startswith("api_key:")]
             assert api_entries, actions
             assert api_key not in json.dumps(entries, ensure_ascii=False)
 

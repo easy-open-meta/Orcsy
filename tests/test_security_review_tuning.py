@@ -25,16 +25,19 @@ if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
 from orcsy.agent import ProjectAgent
-from orcsy.claims import ProjectClaims
-from orcsy.config import (LLMConfig, ProjectConfig, ProjectQualityConfig,
-                          ReviewConfig, load_config)
-from orcsy.git_ops import Git
-from orcsy.prompts import build_review_prompt
-from orcsy.quality_gate import (MAX_FINDINGS_RETAINED, _retain_findings,
-                                run_security_audit)
-from orcsy.review import (MAX_ISSUE_MESSAGE_CHARS, MAX_ISSUES_RAW_CHARS,
-                          ReviewIssue, ReviewResult, cap_review_issues)
-from orcsy.task_model import parse_task_file
+from orcsy.config import LLMConfig, ProjectConfig, ProjectQualityConfig, ReviewConfig, load_config
+from orcsy.git.ops import Git
+from orcsy.quality_gate import MAX_FINDINGS_RETAINED, _retain_findings, run_security_audit
+from orcsy.runtime.claims import ProjectClaims
+from orcsy.runtime.prompts import build_review_prompt
+from orcsy.runtime.review import (
+    MAX_ISSUE_MESSAGE_CHARS,
+    MAX_ISSUES_RAW_CHARS,
+    ReviewIssue,
+    ReviewResult,
+    cap_review_issues,
+)
+from orcsy.tasks.model import parse_task_file
 
 
 def _git_repo(root: Path, files: dict[str, str]) -> tuple[Git, str]:

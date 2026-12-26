@@ -1,8 +1,8 @@
 # 运行台账目录迁移设计方案
 
-> 版本 V1.0 ｜ 拟制 2026-11-16 ｜ 关联：R1 运行台账（`orcsy/runlog.py`）
+> 版本 V1.0 ｜ 拟制 2026-11-16 ｜ 关联：R1 运行台账（`orcsy/runlog/__init__.py`）
 > 状态：已实施（S1–S6，分支 `feat/trusted-pipeline-r1`，待合并）
-> 实现：`orcsy/runlog.py`（registry / relocate / journal / last_root）、
+> 实现：`orcsy/runlog/__init__.py`（registry / relocate / journal / last_root）、
 > `settings_service` 校验与拒绝、`/api/runlog/migration`、看板进度与锁定；
 > 测试：`tests/test_runlog_migration.py`（8 组用例）。
 
@@ -57,7 +57,7 @@ RunStore.relocate(new_root, options)          ← 同步完成「切换 + 记日
 
 ## 3 模块改造
 
-### 3.1 `orcsy/runlog.py`
+### 3.1 `orcsy/runlog/__init__.py`
 
 新增：
 
@@ -85,11 +85,11 @@ RunStore.relocate(new_root, options)          ← 同步完成「切换 + 记日
 }
 ```
 
-### 3.2 `orcsy/executor.py`
+### 3.2 `orcsy/executor/__init__.py`
 
 无需改动：`RunRecorder` 内部完成目录重指向。仅确认 `run_task` 收尾仍调用 `finish()`（幂等、内部注销）。
 
-### 3.3 `orcsy/web.py` / `settings_service.py`
+### 3.3 `orcsy/web/__init__.py` / `settings_service.py`
 
 - `settings_service.save_settings`：
   - 迁移进行中且请求包含 `runlog` → `ValueError("运行台账正在迁移，请等待完成后再修改")`（400）；

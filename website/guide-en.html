@@ -202,7 +202,7 @@ footer{border-top:1px solid var(--line);padding:36px 0 44px;color:var(--faint);f
 <p>For first-time, non-technical users: install Orcsy, connect a
 project, create tasks, and understand every part of the dashboard —
 without needing to write code.</p>
-<p>Version: <strong>0.44.1</strong>　|　Default dashboard: <strong><a
+<p>Version: <strong>0.45.0</strong>　|　Default dashboard: <strong><a
 href="http://127.0.0.1:5116">http://127.0.0.1:5116</a></strong></p>
 <p><strong>In one line: let an AI dev team clear your backlog — you approve every commit.</strong></p>
 </blockquote>
@@ -467,8 +467,8 @@ required, but then you lose automatic commit/merge).</li>
 <h4 id="steps">Steps</h4>
 <ol type="1">
 <li>Download the installer for your architecture:
-<code>orcsy-setup-0.44.1-windows-amd64.exe</code>, or the native
-<code>orcsy-setup-0.44.1-windows-arm64.exe</code> on ARM64 machines (the
+<code>orcsy-setup-0.45.0-windows-amd64.exe</code>, or the native
+<code>orcsy-setup-0.45.0-windows-arm64.exe</code> on ARM64 machines (the
 amd64 build also installs and runs on ARM64 Windows 11 via emulation).
 <ul>
 <li>Gitee: <a
@@ -633,9 +633,7 @@ optional LSP queries). The Runner mounts <code>./projects</code> but
 <code>config.yaml</code> or API keys. You still deploy once; no manual
 second deployment. If the Runner is unavailable,
 <code>run_command</code> fails closed instead of silently falling back
-to local execution. <code>run_command</code> and LSP run in the Runner;
-<code>dev_server_start</code> (default off) and external harnesses still
-run in the App, so keep them disabled for untrusted projects. The only
+to local execution. <code>run_command</code> and LSP run in the Runner. The paths not migrated to the Runner yet — <code>dev_server_start</code> (default off), external harnesses, project CI gate steps, pre-merge re-tests and eval acceptance commands — <strong>fail closed whenever a Runner is configured</strong>: they refuse with an actionable message instead of executing inside the App, and the App's own git operations skip repository hooks. To keep using them for trusted projects, set <code>ORCSY_RUNNER_ALLOW_APP_SIDE_EXEC=1</code> on the App container (they then run in the App with access to <code>/data</code>); the dashboard's "Advanced execution" card shows the current policy. The only
 persistent data mounts remain <code>./orcsy-data</code> and
 <code>./projects</code>; the new <code>runner-sock</code> volume is
 transient IPC.</p>
@@ -936,7 +934,7 @@ change.</strong></li>
 <h3 id="55-save">5.5 Save</h3>
 <p>Click <strong>Save model settings</strong>. The top bar will show the
 current model, for example:</p>
-<pre><code>v0.44.1 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml</code></pre>
+<pre><code>v0.45.0 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml</code></pre>
 <p>If it says <strong>api_key not configured</strong>, the key was not
 saved. Go back and check.</p>
 <hr />
@@ -3884,6 +3882,16 @@ Keychain / Linux Secret Service); <code>config.yaml</code> keeps only
 <code>api_key_ref</code>. Headless/Docker environments without a
 credential store fall back to a 0600 <code>secrets.json</code> —
 <strong>never upload it to a public repository or share it.</strong></p>
+<p>Credential-store entries belong to the data directory that wrote
+them. A second instance on the same machine — the demo from the source
+checkout, a test copy — stores its own key and cannot overwrite this
+instance's. A copied or moved <code>config.yaml</code> therefore has to
+re-enter its key: the dashboard starts with the key shown as not
+configured, while <code>orcsy run</code> / <code>orcsy validate</code>
+stop and report the unresolved <code>api_key_ref</code>. When upgrading
+from a version without this isolation, the first instance started takes
+over the previously shared entry; any other instance on the same machine
+re-enters its key once.</p>
 <p>Built-in config backup (1.0 stabilization S2). Backs up
 <code>config.yaml</code> + <code>sessions.json</code> (login sessions);
 archives are <code>chmod 600</code>.</p>

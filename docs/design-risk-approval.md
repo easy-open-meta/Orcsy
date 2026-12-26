@@ -26,12 +26,12 @@ Phase 1 的 UI 与文档都标注「单机单审批人」；多人审批属于 P
 
 ## 2. 风险评估
 
-`orcsy/risk.py` 不调用模型，规则确定、可解释：
+`orcsy/security/risk.py` 不调用模型，规则确定、可解释：
 
 | 等级 | 规则示例 |
 | --- | --- |
-| high | `orcsy/updater.py`、`auth.py`、`masking.py`、`egress.py`、`tools_net.py`、`budget.py`、`usage.py`、`storage.py`、`approvals.py`、`risk*.py`；`build/**`、`installer.iss`、`.github/workflows/**`、`deploy/**`、`Dockerfile`、`docker-compose.yml`、`orcsy.spec`；依赖锁文件 |
-| high（内容信号） | `orcsy/config.py` diff 含 `CONFIG_VERSION` / `_CONFIG_MIGRATIONS` / `_migrate_`；`orcsy/web.py` diff 含 `auth_password` / `api_keys` / `AUTH_COOKIE` / `token_valid` / `_handle_login` |
+| high | `orcsy/updater/__init__.py`、`auth.py`、`masking.py`、`egress.py`、`tools_net.py`、`budget.py`、`usage.py`、`storage.py`、`approvals.py`、`risk*.py`；`build/**`、`installer.iss`、`.github/workflows/**`、`deploy/**`、`Dockerfile`、`docker-compose.yml`、`orcsy.spec`；依赖锁文件 |
+| high（内容信号） | `orcsy/config/__init__.py` diff 含 `CONFIG_VERSION` / `_CONFIG_MIGRATIONS` / `_migrate_`；`orcsy/web/__init__.py` diff 含 `auth_password` / `api_keys` / `AUTH_COOKIE` / `token_valid` / `_handle_login` |
 | medium | 其余 `orcsy/**/*.py`、`dashboard/src/**`、`config.example.yaml`、未知路径 |
 | low | `docs/**`、`README*`、`CHANGELOG.md`、`tests/**`、`tasks/**`、`website/**`、`promo/**` |
 

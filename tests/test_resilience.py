@@ -15,13 +15,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import orcsy.resilience as R
+import orcsy.runtime.resilience as R
 from orcsy.agent import ProjectAgent
-from orcsy.config import (AppConfig, LLMConfig, ProjectConfig,
-                          ResilienceConfig, RunLogConfig, UpdateConfig)
-from orcsy.scheduler import Scheduler
-from orcsy.settings_service import save_settings
+from orcsy.config import AppConfig, LLMConfig, ProjectConfig, ResilienceConfig, RunLogConfig, UpdateConfig
+from orcsy.runtime.scheduler import Scheduler
 from orcsy.web import AppState
+from orcsy.web.settings_service import save_settings
 
 
 def _cfg(**kw) -> ResilienceConfig:

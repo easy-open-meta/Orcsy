@@ -27,10 +27,10 @@ from orcsy.config import (
     validate_transactional_sandbox,
 )
 from orcsy.executor import TaskExecutor
-from orcsy.git_ops import Git
-from orcsy.task_model import parse_task_file
+from orcsy.git.ops import Git
+from orcsy.tasks.model import parse_task_file
+from orcsy.tasks.transaction import TaskTransaction
 from orcsy.tools import TaskStopped, dispatch_tool
-from orcsy.transaction import TaskTransaction
 
 
 def _repo(root: Path) -> Git:

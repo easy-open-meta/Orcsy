@@ -29,7 +29,7 @@
 
 | 需求点 | 现有能力 | 缺口 |
 | --- | --- | --- |
-| `@Frontend` → 只有它可接取 | `Task.assignee`（`orcsy/task_model.py:68`）+ `ProjectAgent._select_member_for_task`（`orcsy/agent.py:316-349`）按 assignee 过滤；`POST /api/task` 已支持 `assignee` 并校验成员（`orcsy/task_service.py:274-280`） | 无 |
+| `@Frontend` → 只有它可接取 | `Task.assignee`（`orcsy/tasks/model.py:68`）+ `ProjectAgent._select_member_for_task`（`orcsy/agent/__init__.py:316-349`）按 assignee 过滤；`POST /api/task` 已支持 `assignee` 并校验成员（`orcsy/tasks/service.py:274-280`） | 无 |
 | 不 @ → PM 拆单 | 未指派 `split_depth==0` 自动路由 PM（`agent.py:332-335`） | 无 |
 | 项目群聊入口 | 无项目级聊天（`task_comments.py` 仅任务级） | 新增项目级聊天存储 + 入口 |
 | 消息 → 建任务 + 指派 | 无 | 标题抽取 + 复用 `task_service.create_or_update_task` + 写 assignee |
@@ -52,7 +52,7 @@ append-only JSONL，路径 `<tasks_dir>/.chat/project.jsonl`（与 `.comments/` 
  "kind":"message|task_created|progress|system","task_id":"P1-edit-height","created_at":"2026-11-30T10:00:00+08:00"}
 ```
 
-- `mentions` 复用 `task_comments.parse_mentions`（`orcsy/task_comments.py:224-254`）、
+- `mentions` 复用 `task_comments.parse_mentions`（`orcsy/tasks/comments/__init__.py:224-254`）、
   `mention_candidates`（`:205-221`）、`_MENTION_RE`（`:52-53`），**不重复实现**；前后端正则同步的
   红线沿用 [`design-task-comments-approval.md`](design-task-comments-approval.md) §5。
   `mentions` 支持 0/1/多个：0 = 无指派；1 = 指定执行者；≥2 = 逐成员征求只读建议（语义见 §4）。
@@ -121,8 +121,8 @@ append-only JSONL，路径 `<tasks_dir>/.chat/project.jsonl`（与 `.comments/` 
 
 ## 7. 改动清单
 
-**后端**：`orcsy/project_chat.py`（新）；`orcsy/web.py`（路由 + 审计 + full_state 导出可选）；
-`orcsy/task_comments.py`（仅把 mention 解析暴露为共享工具）；`task_service.py`/`task_model.py`/
+**后端**：`orcsy/tasks/chat.py`（新）；`orcsy/web/__init__.py`（路由 + 审计 + full_state 导出可选）；
+`orcsy/tasks/comments/__init__.py`（仅把 mention 解析暴露为共享工具）；`task_service.py`/`task_model.py`/
 `agent.py` **不改**。
 
 **前端**：`views/GroupView.vue`、`components/ProjectChat.vue`（新）；`router/index.ts`；

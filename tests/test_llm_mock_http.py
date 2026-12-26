@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from mock_llm_server import start_server
+
 from orcsy.config import LLMConfig
 from orcsy.llm import LLMClient
 from orcsy.tools import FinishSignal, ToolContext
@@ -19,8 +20,8 @@ from orcsy.tools import FinishSignal, ToolContext
 
 def main() -> None:
     root = Path(tempfile.mkdtemp(prefix="orcsy-mock-llm-"))
-    (root / "orcsy").mkdir()
-    target = root / "orcsy" / "updater.py"
+    (root / "orcsy" / "updater").mkdir(parents=True)
+    target = root / "orcsy" / "updater" / "__init__.py"
     target.write_text("version = 1\n", encoding="utf-8")
 
     server, base = start_server()
@@ -35,7 +36,7 @@ def main() -> None:
         client.reset("你是测试助手。")
         try:
             client.run_task_loop(
-                "把 orcsy/updater.py 的 version 改为 2。",
+                "把 orcsy/updater/__init__.py 的 version 改为 2。",
                 ToolContext(root=root), max_turns=6)
             raise AssertionError("应通过 finish 结束任务")
         except FinishSignal as sig:

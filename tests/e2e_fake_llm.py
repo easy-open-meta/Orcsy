@@ -16,9 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "."))
 
 from orcsy.config import AppConfig, LLMConfig, ProjectConfig
 from orcsy.executor import TaskExecutor
-from orcsy.git_ops import Git
+from orcsy.git.ops import Git
 from orcsy.runlog import init_run_store
-from orcsy.task_model import parse_task_file
+from orcsy.tasks.model import parse_task_file
 
 
 class FakeLLMClient:

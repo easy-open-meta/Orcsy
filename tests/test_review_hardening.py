@@ -16,7 +16,7 @@ if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
 from orcsy.llm import finish_response
-from orcsy.review import (
+from orcsy.runtime.review import (
     VERDICT_FAIL,
     VERDICT_PASS,
     ReviewIssue,
@@ -29,9 +29,9 @@ from orcsy.review import (
     issue_id_for,
     verify_repro_issues,
 )
-from orcsy.task_model import parse_task_file, remove_task_section, upsert_task_section
+from orcsy.tasks.model import parse_task_file, remove_task_section, upsert_task_section
 from orcsy.tools import ToolContext
-from orcsy.tools_task import FinishSignal, tool_finish
+from orcsy.tools.task import FinishSignal, tool_finish
 
 
 def check_issue_ids() -> None:

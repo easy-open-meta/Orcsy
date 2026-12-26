@@ -18,10 +18,8 @@ _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
 if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
-from orcsy.task_batch import (
-    MAX_IMPORT_FILES, batch_create, import_markdown, parse_markdown_files,
-)
-from orcsy.task_model import parse_task_file
+from orcsy.tasks.batch import MAX_IMPORT_FILES, batch_create, import_markdown, parse_markdown_files
+from orcsy.tasks.model import parse_task_file
 
 
 class FakeAgent:

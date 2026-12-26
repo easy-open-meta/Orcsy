@@ -384,10 +384,10 @@ echo "错误: 未找到可用的 python3 或 uv 运行环境，请先安装 Pyth
 exit 1
 """
 
-    install_sh = f"""#!/usr/bin/env bash
+    install_sh = """#!/usr/bin/env bash
 # Orcsy 原生 Linux 一键安装器 (系统级 systemd 服务 或 当前用户级 CLI)
 set -euo pipefail
-DIR="$(cd "$(dirname "${{BASH_SOURCE[0]}}")" && pwd)"
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 IS_USER=0
 for arg in "$@"; do
@@ -838,7 +838,7 @@ def main() -> int:
         artifacts_done.append(f"Linux 桌面包 (amd64 .deb) build/Setup/orcsy_{v_str}_amd64.deb")
         artifacts_done.append(f"Linux 桌面包 (arm64 .deb) build/Setup/orcsy_{v_str}_arm64.deb")
 
-    print(f"\n==================== 构建完成 ====================")
+    print("\n==================== 构建完成 ====================")
     for art in artifacts_done:
         print(f"  {art}")
     print("\n发布命令（多平台产物与 sha256 一并发布）：uv run python build/release.py")

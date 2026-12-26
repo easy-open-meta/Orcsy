@@ -14,9 +14,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "."))
 
-from orcsy.config import (AppConfig, LLMConfig, LoggingConfig, ProjectConfig,
-                          SchedulerConfig, WebConfig, load_config)
-from orcsy.issues import normalize_repo
+from orcsy.config import AppConfig, LLMConfig, LoggingConfig, ProjectConfig, SchedulerConfig, WebConfig, load_config
+from orcsy.integrations.issues import normalize_repo
 
 
 def check_normalize_interval() -> None:
@@ -78,8 +77,8 @@ def _mini_config(tmp: Path, *, interval: int | None, name: str = "auto") -> AppC
 
 def check_pull_loop() -> None:
     """issue-pull 循环：到期判定、按间隔重拉、失败隔离、关闭项目跳过。"""
-    from orcsy import scheduler as sched_mod
-    from orcsy.scheduler import Scheduler
+    import orcsy.runtime.scheduler as sched_mod
+    from orcsy.runtime.scheduler import Scheduler
 
     tmp = Path(tempfile.mkdtemp(prefix="orcsy-autopull-loop-"))
     calls: list[tuple[str, int]] = []

@@ -2,7 +2,7 @@
 
 > 状态：**已实现（通道配置 + Release 选择 + 设置页 + 发布脚本 stable 标记）；晋级流程以说明标记为准**｜2026-12-05
 > 关联：[`roadmap.md`](roadmap.md) §8（P1 发布）、[`design-release-quality-gaps.md`](design-release-quality-gaps.md)、
-> [`updater.py`](../orcsy/updater.py)、[`release.py`](../build/release.py)
+> [`updater.py`](../orcsy/updater/__init__.py)、[`release.py`](../build/release.py)
 
 ## 1. 定位
 
@@ -24,7 +24,7 @@ stable 无标记时明确报错提示，**不回退**到未标记版本，避免
 发布通道：stable
 ```
 
-- 发布 latest：正常发布 `V0.44.1`，不加标记；
+- 发布 latest：正常发布 `V0.45.0`，不加标记；
 - 晋级 stable：观察通过后编辑同一个 Release，追加这一行（附件/SHA256 不变）；
 - 撤销 stable：删除该行；
 - 晋级到新版本时，给新 Release 加标记，并移除旧版本的标记。

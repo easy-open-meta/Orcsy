@@ -15,10 +15,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from orcsy.agent import ProjectAgent
 from orcsy.config import LLMConfig, ProjectConfig, RiskApprovalConfig
 from orcsy.executor import TaskExecutor, TaskResult
-from orcsy.risk import RiskAssessment
-from orcsy.risk_approval import (RiskApprovalManager, RiskApprovalOutcome,
-                                 RiskApprovalRequest)
-from orcsy.task_model import parse_task_file
+from orcsy.security.risk import RiskAssessment
+from orcsy.security.risk_approval import RiskApprovalManager, RiskApprovalOutcome, RiskApprovalRequest
+from orcsy.tasks.model import parse_task_file
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -29,8 +28,9 @@ def _git(repo: Path, *args: str) -> None:
 def make_repo(root: Path) -> Path:
     repo = root / "repo"
     (repo / "orcsy").mkdir(parents=True)
+    (repo / "orcsy" / "updater").mkdir(parents=True, exist_ok=True)
     (repo / "orcsy" / "executor.py").write_text("x = 1\n", encoding="utf-8")
-    (repo / "orcsy" / "updater.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "orcsy" / "updater" / "__init__.py").write_text("x = 1\n", encoding="utf-8")
     _git(repo, "init")
     _git(repo, "config", "user.email", "risk@example.com")
     _git(repo, "config", "user.name", "Risk Test")
@@ -38,7 +38,7 @@ def make_repo(root: Path) -> Path:
     _git(repo, "commit", "-m", "base")
     _git(repo, "branch", "-M", "main")
     _git(repo, "checkout", "-b", "task")
-    (repo / "orcsy" / "updater.py").write_text("x = 2\n", encoding="utf-8")
+    (repo / "orcsy" / "updater" / "__init__.py").write_text("x = 2\n", encoding="utf-8")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-m", "high risk change")
     _git(repo, "checkout", "main")
@@ -160,7 +160,7 @@ def check_executor_approve_and_reject() -> None:
 
         mgr = RiskApprovalManager()
         result = TaskResult(task_id=task.id, outcome="blocked")
-        with mock.patch("orcsy.risk_approval.get_manager", return_value=mgr):
+        with mock.patch("orcsy.security.risk_approval.get_manager", return_value=mgr):
             box: dict = {}
             t = threading.Thread(target=lambda: box.setdefault(
                 "ok", ex._approve_risk_merge(task, result, "task", repo)))
@@ -182,7 +182,7 @@ def check_executor_approve_and_reject() -> None:
 
         mgr = RiskApprovalManager()
         result2 = TaskResult(task_id=task.id, outcome="blocked")
-        with mock.patch("orcsy.risk_approval.get_manager", return_value=mgr):
+        with mock.patch("orcsy.security.risk_approval.get_manager", return_value=mgr):
             box.clear()
             t = threading.Thread(target=lambda: box.setdefault(
                 "ok", ex._approve_risk_merge(task, result2, "task", repo)))
@@ -211,7 +211,7 @@ def check_timeout_and_stale() -> None:
         stub = mock.Mock()
         stub.request.return_value = RiskApprovalOutcome(False, True, req)
         result = TaskResult(task_id=task.id, outcome="blocked")
-        with mock.patch("orcsy.risk_approval.get_manager", return_value=stub):
+        with mock.patch("orcsy.security.risk_approval.get_manager", return_value=stub):
             assert ex._approve_risk_merge(task, result, "task", repo) is False
         assert result.block_reason == "risk_approval_timeout"
         assert "风险审批超时" in result.notes
@@ -225,7 +225,7 @@ def check_timeout_and_stale() -> None:
         second = RiskAssessment(level="high", reasons=["r"], files=["a.py"],
                                 digest="digest-b", branch_sha="abc")
         result2 = TaskResult(task_id=task.id, outcome="blocked")
-        with mock.patch("orcsy.risk_approval.get_manager", return_value=stub), \
+        with mock.patch("orcsy.security.risk_approval.get_manager", return_value=stub), \
                 mock.patch.object(ex, "_assess_merge_risk",
                                   side_effect=[first, second]):
             assert ex._approve_risk_merge(task, result2, "task", repo) is False
@@ -241,7 +241,7 @@ def check_full_merge_after_approval() -> None:
         task = parse_task_file(repo / "tasks" / "P1-risk.md")
         result = TaskResult(task_id=task.id, outcome="blocked")
         mgr = RiskApprovalManager()
-        with mock.patch("orcsy.risk_approval.get_manager", return_value=mgr):
+        with mock.patch("orcsy.security.risk_approval.get_manager", return_value=mgr):
             box: dict = {}
             t = threading.Thread(target=lambda: box.setdefault(
                 "merged", ex._merge_with_premerge(task, result, "task", repo)))
@@ -254,7 +254,7 @@ def check_full_merge_after_approval() -> None:
             t.join(15)
             assert not t.is_alive()
             assert box["merged"] is True, box
-        assert (repo / "orcsy" / "updater.py").read_text(
+        assert (repo / "orcsy" / "updater" / "__init__.py").read_text(
             encoding="utf-8") == "x = 2\n", "批准后未合入 task 分支内容"
 
 
@@ -280,8 +280,8 @@ def check_writeback_section() -> None:
                              state_dir=repo / "state")
         task_file = repo / "tasks" / "P1-risk.md"
         task = parse_task_file(task_file)
-        risk = RiskAssessment(level="high", reasons=["自更新逻辑：orcsy/updater.py"],
-                              files=["orcsy/updater.py"], additions=1,
+        risk = RiskAssessment(level="high", reasons=["自更新逻辑：orcsy/updater/__init__.py"],
+                              files=["orcsy/updater/__init__.py"], additions=1,
                               deletions=1, digest="abcdef0123456789")
         result = TaskResult(
             task_id=task.id, outcome="blocked",

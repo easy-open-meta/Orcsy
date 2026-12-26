@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+
 _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)  # GBK 控制台打不出 ✅ 等字符
 if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
@@ -26,11 +27,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import httpx
 
-from orcsy import concurrency
-from orcsy.concurrency import (ConcurrencyBudget, configure_limiter,
-                               get_budget, reset_pools)
+import orcsy.runtime.concurrency as concurrency
 from orcsy.config import LLMConfig, load_config
 from orcsy.llm import LLMClient, _parse_server_delay
+from orcsy.runtime.concurrency import ConcurrencyBudget, configure_limiter, get_budget, reset_pools
 
 
 class _Resp:
@@ -292,7 +292,7 @@ projects:
 def check_web_save_roundtrip() -> None:
     """看板保存 → config.yaml 落盘 → 重新加载：字段不丢、运行时池即时同步。"""
     from orcsy.config import AppConfig, ProjectConfig
-    from orcsy.scheduler import Scheduler
+    from orcsy.runtime.scheduler import Scheduler
     from orcsy.web import AppState
 
     reset_pools()

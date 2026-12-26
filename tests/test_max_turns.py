@@ -10,16 +10,15 @@ import json
 import shutil
 import sys
 import tempfile
-import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.config import LLMConfig, ProjectConfig, load_config
 from orcsy.executor import TaskExecutor
-from orcsy.task_model import parse_task_file
+from orcsy.runtime.scheduler import Scheduler
+from orcsy.tasks.model import parse_task_file
 from orcsy.web import AppState
-from orcsy.scheduler import Scheduler
 
 
 def make_project(root: Path, name: str) -> ProjectConfig:

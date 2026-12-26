@@ -13,8 +13,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "."))
 
 from orcsy.config import load_config
-from orcsy.issues import (IssueError, build_task_file, detect_repo, fetch_issues,
-                          existing_task_stems, normalize_repo, sync_issues)
+from orcsy.integrations.issues import (
+    IssueError,
+    build_task_file,
+    detect_repo,
+    existing_task_stems,
+    fetch_issues,
+    normalize_repo,
+    sync_issues,
+)
 
 AUTH: dict[str, str] = {}
 
@@ -79,10 +86,10 @@ def check_task_file() -> None:
 
 def check_sync_dedup() -> None:
     """同步去重全链路（离线）：本地假 GitHub API，fetch → 导入 → 去重 → 归档不重导。"""
-    import json
-    import threading
     import http.server
+    import json
     import socketserver
+    import threading
 
     ISSUES_PAGE1 = [
         {"number": 1, "title": "one", "body": "b1", "labels": [],

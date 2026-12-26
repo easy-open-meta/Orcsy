@@ -1,8 +1,8 @@
 # 稳定前缀与 KV Cache 友好提示词（CTX-02）设计（v1）
 
 > 状态：**已实现（提示词顺序 + 跨项目共享前缀 + 缓存计量 + 看板命中率 + 固定基准）**｜2026-12-06
-> 关联：[`roadmap.md`](roadmap.md) §8（P1 上下文成本）、[`prompts.py`](../orcsy/prompts.py)、
-> [`llm.py`](../orcsy/llm.py)、[`usage.py`](../orcsy/usage.py)
+> 关联：[`roadmap.md`](roadmap.md) §8（P1 上下文成本）、[`prompts.py`](../orcsy/agent/prompts.py)、
+> [`llm.py`](../orcsy/llm/__init__.py)、[`usage.py`](../orcsy/runtime/usage.py)
 
 ## 1. 定位
 

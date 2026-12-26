@@ -24,13 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.config import LLMConfig
 from orcsy.llm import LLMClient, finish_response
-from orcsy.loop_guard import (
-    LoopGuard,
-    LoopGuardLimits,
-    canonical_args,
-    normalize_result,
-    result_digest,
-)
+from orcsy.runtime.loop_guard import LoopGuard, LoopGuardLimits, canonical_args, normalize_result, result_digest
 from orcsy.tools import TOOLS, FinishSignal, ToolContext
 
 

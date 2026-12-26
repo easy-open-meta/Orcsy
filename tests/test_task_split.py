@@ -17,8 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.config import LLMConfig, ProjectConfig
-from orcsy.executor import TaskExecutor
-from orcsy.task_model import parse_task_file
+from orcsy.tasks.model import parse_task_file
 from orcsy.tools import ToolContext, dispatch_tool
 
 
@@ -110,7 +109,7 @@ def check_split_end_to_end() -> None:
         proj_dir = tmp / "proj"
         proj_dir.mkdir()
         (proj_dir / "AGENT.md").write_text("# 指引\n", encoding="utf-8")
-        from orcsy.task_model import parse_task_file as _p
+        from orcsy.tasks.model import parse_task_file as _p
         tf = proj_dir / "tasks"
         tf.mkdir()
         f = tf / "P1-按设计文档完成整个后端.md"
@@ -228,7 +227,7 @@ def check_edit_hint() -> None:
 
 
 def check_prompts() -> None:
-    from orcsy.prompts import build_system_prompt
+    from orcsy.runtime.prompts import build_system_prompt
     proj = ProjectConfig(name="p", path=Path("."))
     prompt = build_system_prompt(proj, "# 指引", False)
     assert "create_tasks" in prompt and "split" in prompt, prompt[:200]

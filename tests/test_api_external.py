@@ -18,10 +18,17 @@ os.environ.setdefault("NO_PROXY", "127.0.0.1,localhost")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.config import (AppConfig, LLMConfig, ReviewConfig, UpdateConfig,
-                          WebConfig, load_config, save_config, validate_web_security)
-from orcsy.logging_setup import setup_logging
-from orcsy.scheduler import Scheduler
+from orcsy.config import (
+    AppConfig,
+    LLMConfig,
+    ReviewConfig,
+    UpdateConfig,
+    WebConfig,
+    load_config,
+    save_config,
+    validate_web_security,
+)
+from orcsy.runtime.scheduler import Scheduler
 from orcsy.web import AppState, make_server
 
 TEST_KEY_1 = "sk-orcsy-test-key-alpha-12345"

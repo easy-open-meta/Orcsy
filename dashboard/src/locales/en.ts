@@ -2137,4 +2137,19 @@ export default {
   "知识引用 {p0}：路径必须是项目内相对路径（不能是绝对路径或包含 ..）": "Knowledge reference {p0}: path must be project-relative (no absolute paths or ..)",
   "读取外部知识": "Reading external knowledge",
   "查阅专业技能库文档、抓取公网页面正文、读取项目外部知识引用与镜像源延迟测速": "Read skill docs, fetch public pages, read project external knowledge references, and benchmark mirrors",
+
+  // ---- 高影响操作确认框：此前未接入翻译的系统文案（i18n 审校 E03） ----
+  "当前最新状态：": "Latest state: ",
+  "未跟踪文件将被物理删除（不可恢复）；已跟踪文件将还原到 HEAD（撤销本次改动，文件本身保留）。": "Untracked files are deleted permanently (irreversible); tracked files are restored to HEAD (this change is undone, the file itself is kept).",
+  "确定立即停止正在执行的任务 {p0}？\n\n当前工具调用（含正在跑的命令）会被中止，worktree 里未提交的改动将被丢弃，任务标记为「已取消」——之后可点「重新入队」再跑。": "Stop the running task {p0} now?\n\nThe current tool call (including any running command) is aborted, uncommitted changes in the worktree are discarded, and the task is marked \"Cancelled\" — you can click \"Re-queue\" to run it again later.",
+  "将删除选中的 {p0} 个技能？外部导入的技能可重新扫描找回。": "Delete the {p0} selected skills? Imported ones can be re-scanned.",
+
+  // ---- 「高级执行」卡片：Runner 模式下的 App 侧执行策略 ----
+  "App 侧执行：{p0}": "App-side execution: {p0}",
+  "已放行（项目命令可在 App 进程内运行，绕过 Runner 隔离）": "allowed (project commands may run inside the App process, bypassing Runner isolation)",
+  "已拒绝（后台开发服务、外部 Harness、CI 门禁等尚未迁移到 Runner 的路径不会在 App 内执行）": "denied (background dev servers, external harnesses, CI gates and other paths not yet migrated to the Runner never run inside the App)",
+
+  // ---- 角色说明 / 沙箱模式名：历史缺译 ----
+  "拆解多阶段子任务、发表任务评论并在任务完成或受阻时给出结构化答复": "Split work into staged subtasks, comment on tasks, and reply in a structured form when a task completes or is blocked",
+  "AppContainer": "AppContainer",
 } as Record<string, string>

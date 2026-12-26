@@ -15,7 +15,7 @@ _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
 if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
-from orcsy.task_model import (
+from orcsy.tasks.model import (
     parse_task_file,
     set_task_file_block_notes,
     set_task_file_block_reason,

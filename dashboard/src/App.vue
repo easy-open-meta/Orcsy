@@ -162,7 +162,7 @@ const restartingNow = shallowRef(false)
 function askRestart(): void {
   window.$dialog?.warning({
     title: t('重启程序？'),
-    content: '重启后配置与代码变更即时生效。若正在执行任务会被中断（任务保留为进行中，'
+    content: t('重启后配置与代码变更即时生效。若正在执行任务会被中断（任务保留为进行中，')
       + t('重启完成后重新入队执行）。'),
     positiveText: t('立即重启'),
     negativeText: t('取消'),
@@ -425,6 +425,7 @@ onUnmounted(() => { window.clearInterval(timer); pendingWatch?.() })
           <div class="login-sub">{{ t('看板已开启访问鉴权，请输入登录密码') }}</div>
           <NInput v-model:value="loginPwd" type="password" show-password-on="click"
                   :placeholder="t('登录密码')" :disabled="loginBusy"
+                  :input-props="{ id: 'login-password', name: 'password', autocomplete: 'current-password' }"
                   @keyup.enter="submitLogin" />
           <!-- 一键开放手机访问生成的新密码：重启后唯一一次回显，复制登录即清除 -->
           <div v-if="mobilePwdHint" class="login-pwd-hint">

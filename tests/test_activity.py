@@ -23,13 +23,16 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.activity import (
-    MAX_STEPS, build_model_metrics, describe_activity, get_activity_registry,
+    MAX_STEPS,
+    build_model_metrics,
+    describe_activity,
+    get_activity_registry,
     reset_activity_registry,
 )
 from orcsy.config import LLMConfig, ProjectConfig
 from orcsy.executor import TaskExecutor, TaskResult
 from orcsy.llm import AgentResponse, LLMClient
-from orcsy.subagent import SubagentTask, _run_single_subagent
+from orcsy.runtime.subagent import SubagentTask, _run_single_subagent
 from orcsy.tools import FinishSignal, ToolContext
 
 
@@ -260,7 +263,9 @@ def check_llm_activity_lifecycle() -> None:
             cur = snap["agents"][0]["current"]
             seen.append(("model", cur["action"] if cur else ""))
             step_no[0] += 1
-            time.sleep(0.01)
+            _t0 = time.monotonic()
+            while time.monotonic() - _t0 < 0.01:  # 本机 sleep 偶发立即返回，确保计时 >0
+                pass
             client.usage["turns"] += 1
             client.usage["prompt_tokens"] += 100 * step_no[0]
             client.usage["completion_tokens"] += 20 * step_no[0]
@@ -278,7 +283,7 @@ def check_llm_activity_lifecycle() -> None:
 
         client._step_openai = fake_step  # type: ignore[method-assign]
 
-        import orcsy.llm as llm_mod
+        import orcsy.llm.client as llm_mod
         orig_dispatch = llm_mod.dispatch_tool
 
         def fake_dispatch(c, name, args):
@@ -381,9 +386,9 @@ class _FakeReviewClient:
 
 
 def check_review_activity() -> None:
-    import orcsy.review as review_mod
-    from orcsy.review import review_task
-    from orcsy.task_model import Task
+    import orcsy.runtime.review as review_mod
+    from orcsy.runtime.review import review_task
+    from orcsy.tasks.model import Task
     reg = reset_activity_registry()
     parent = reg.begin_agent(project="p", task_id="T-R", task_title="review task",
                              run_id="r-rev", role="backend", agent_name="后端开发")
@@ -440,7 +445,7 @@ class _FakeSubClient:
 
 
 def check_subagent_activity() -> None:
-    import orcsy.subagent as sub_mod
+    import orcsy.runtime.subagent as sub_mod
     reg = reset_activity_registry()
     parent = reg.begin_agent(project="p", task_id="T-SUB", task_title="sub task",
                              run_id="r-sub", role="pm", agent_name="PM")

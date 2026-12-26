@@ -19,7 +19,8 @@ _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
 if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
-from orcsy.process_guard import (
+from orcsy.runtime.runner import RunnerClient, set_runner_for_tests
+from orcsy.security.process_guard import (
     cleanup_records,
     isolation_level,
     kill_records,
@@ -28,7 +29,6 @@ from orcsy.process_guard import (
     port_closed,
     record_alive,
 )
-from orcsy.runner import RunnerClient, set_runner_for_tests
 
 
 def _free_port() -> int:

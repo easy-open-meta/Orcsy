@@ -75,7 +75,8 @@ def check_resolve_override() -> None:
 def check_save_roundtrip() -> None:
     """存盘往返：save_config 漏写 extra_body 会让看板任意保存静默重置（实测踩坑）。"""
     import tempfile
-    from orcsy.config import AppConfig, load_config, save_config
+
+    from orcsy.config import load_config, save_config
 
     with tempfile.TemporaryDirectory() as td:
         p = Path(td) / "config.yaml"

@@ -13,8 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.config import LLMConfig, ProjectConfig, ReviewConfig
 from orcsy.executor import TaskExecutor
-from orcsy.prompts import build_review_system_prompt, build_system_prompt
-from orcsy.task_model import parse_task_file
+from orcsy.runtime.prompts import build_review_system_prompt, build_system_prompt
+from orcsy.tasks.model import parse_task_file
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -131,8 +131,8 @@ def test_pending_review_root_and_env_guard() -> None:
         assert "WinError 267" in prompt and "nested repo" in prompt
 
         # 根不存在：快速失败为 error（保持待补审），不启动模型循环
-        import orcsy.review as review_mod
-        from orcsy.review import review_task
+        import orcsy.runtime.review as review_mod
+        from orcsy.runtime.review import review_task
         old_cls = review_mod.LLMClient
         review_mod.LLMClient = _BoomReviewLLM
         try:

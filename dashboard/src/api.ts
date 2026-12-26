@@ -823,6 +823,8 @@ export interface AppStateT {
   /** 凭据后端：keyring=OS 凭据库；file=0600 headless 降级；env=只读注入 */
   secret_store?: {
     backend: string
+    /** keyring 条目的数据目录作用域（数据目录短哈希）；凭据库未初始化时没有这个字段 */
+    scope?: string
     file: string
     file_secret: boolean
     file_mode: string
@@ -840,6 +842,8 @@ export interface AppStateT {
     latency_ms: number
     error: string
     checked_at: number
+    /** Runner 模式下项目代码能否留在 App 进程内执行：allowed / denied；本地模式为空串 */
+    app_side_exec: string
   }
   /** 程序自更新状态机（与 ProjectT.update 同构；看板轮询取这里） */
   update?: ProjectT['update']

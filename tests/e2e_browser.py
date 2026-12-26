@@ -8,7 +8,6 @@ from __future__ import annotations
 import sys
 import tempfile
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -16,12 +15,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "."))
 
 from orcsy.browser.discover import find_browser
 from orcsy.config import LocalDebugConfig
-from orcsy.debug_session import DebugSession
+from orcsy.runtime.debug_session import DebugSession
 from orcsy.tools import ToolContext
-from orcsy.tools_debug import (tool_browser_click, tool_browser_close,
-                               tool_browser_console, tool_browser_navigate,
-                               tool_browser_screenshot, tool_browser_snapshot,
-                               tool_browser_type, tool_browser_wait)
+from orcsy.tools.debug import (
+    tool_browser_click,
+    tool_browser_close,
+    tool_browser_console,
+    tool_browser_navigate,
+    tool_browser_screenshot,
+    tool_browser_snapshot,
+    tool_browser_type,
+    tool_browser_wait,
+)
 
 TEST_HTML = """<!DOCTYPE html>
 <html>

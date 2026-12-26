@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 import sys
 import tempfile
-import yaml
+from pathlib import Path
 
-from orcsy.auth import hash_password, is_password_hashed, verify_password, update_config_auth_password
-from orcsy.config import load_config
 from orcsy.__main__ import cmd_reset_password
+from orcsy.config import load_config
+from orcsy.security.auth import hash_password, is_password_hashed, update_config_auth_password, verify_password
 
 
 def test_hash_and_verify():
@@ -48,7 +47,7 @@ llm:
         new_pwd = "MyNewPassword#888"
         hashed = update_config_auth_password(cfg_file, new_pwd)
         assert is_password_hashed(hashed)
-        
+
         # 验证文件内容已变成密文，且明文绝未残留
         content = cfg_file.read_text(encoding="utf-8")
         assert f'auth_password: "{hashed}"' in content

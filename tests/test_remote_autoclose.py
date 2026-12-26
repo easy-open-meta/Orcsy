@@ -18,9 +18,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.config import AppConfig, LLMConfig, WebConfig
-from orcsy.scheduler import Scheduler
+from orcsy.runtime.scheduler import Scheduler
 from orcsy.web import AppState
-from orcsy.settings_service import save_settings
+from orcsy.web.settings_service import save_settings
 
 
 def make_state(tmp: Path, name: str, host: str,

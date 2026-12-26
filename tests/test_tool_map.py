@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.config import load_config
-from orcsy.prompts import build_system_prompt
+from orcsy.runtime.prompts import build_system_prompt
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -106,7 +106,7 @@ def check_web_roundtrip() -> None:
     tmp = Path(tempfile.mkdtemp(prefix="tool-map-web-"))
     try:
         from orcsy.config import AppConfig, LLMConfig
-        from orcsy.scheduler import Scheduler
+        from orcsy.runtime.scheduler import Scheduler
         from orcsy.web import AppState
         cfg_file = tmp / "config.yaml"
         cfg_file.write_text("llm: {}\n", encoding="utf-8")

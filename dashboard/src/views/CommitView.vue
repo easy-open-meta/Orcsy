@@ -143,10 +143,10 @@ async function discardFiles(targets: string[]): Promise<void> {
 function confirmDiscard(targets: string[], batch = false): void {
   if (!targets.length) return
   const preview = targets.slice(0, 8).map(f => `  · ${f}`).join('\n')
-  const more = targets.length > 8 ? `\n  … 等共 ${targets.length} 项` : ''
+  const more = targets.length > 8 ? tFmt('\n  … 等共 {p0} 项', { p0: targets.length }) : ''
   window.$dialog?.warning({
     title: batch ? tFmt('删除 {p0} 个临时/测试产物？', { p0: targets.length }) : t('丢弃该文件的改动？'),
-    content: '未跟踪文件将被物理删除（不可恢复）；已跟踪文件将还原到 HEAD（撤销本次改动，文件本身保留）。'
+    content: t('未跟踪文件将被物理删除（不可恢复）；已跟踪文件将还原到 HEAD（撤销本次改动，文件本身保留）。')
       + `\n\n${preview}${more}`,
     positiveText: t('确认丢弃'),
     negativeText: t('取消'),

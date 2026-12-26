@@ -12,13 +12,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.candidates import (
-    MergeCoordinator, load_candidate, record_decision, register_candidate,
-)
 from orcsy.config import LLMConfig, ProjectConfig
 from orcsy.executor import TaskExecutor, TaskResult
-from orcsy.git_ops import Git
-from orcsy.task_model import Task
+from orcsy.git.ops import Git
+from orcsy.runtime.candidates import MergeCoordinator, load_candidate, record_decision, register_candidate
+from orcsy.tasks.model import Task
 
 
 def _git(repo: Path, *args: str) -> str:

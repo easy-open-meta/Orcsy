@@ -11,10 +11,15 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.providers import (DingTalkProvider, FeishuProvider,
-                             GitHubProvider, GitLabProvider, ProviderError,
-                             build_provider)
 from orcsy.config import ApprovalProviderConfig
+from orcsy.providers import (
+    DingTalkProvider,
+    FeishuProvider,
+    GitHubProvider,
+    GitLabProvider,
+    ProviderError,
+    build_provider,
+)
 
 MANIFEST = {
     "request_id": "req-1", "project": "p", "task_id": "t", "title": "风险任务",
@@ -262,7 +267,7 @@ def check_build_provider() -> None:
         assert built.type == ptype, built.type
 
     # 旧路径 shim 必须继续 re-export 同一个工厂（兼容外部导入）
-    import orcsy.approval_providers as legacy
+    import orcsy.security.approval_providers as legacy
     assert legacy.build_provider is build_provider
 
 
@@ -299,7 +304,7 @@ def check_loopback_proxy_bypass() -> None:
             return FakeResponse()
 
     with mock.patch("orcsy.providers.base.httpx.Client", FakeClient), \
-            mock.patch("orcsy.egress.check"):
+            mock.patch("orcsy.security.egress.check"):
         _http_json("GET", "http://127.0.0.1:9/x", headers={})
         assert seen["trust_env"] is False
         _http_json("GET", "https://gitlab.example/x", headers={})

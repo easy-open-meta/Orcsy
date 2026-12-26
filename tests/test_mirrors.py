@@ -18,12 +18,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy.approvals import requires_approval
 from orcsy.config import AppConfig, LLMConfig, load_config
-from orcsy.mirrors import (BUILTIN_MIRRORS, MirrorRuntime, decorate_skill_body,
-                           speedtest_many, speedtest_one, validate_mirrors)
-from orcsy.scheduler import Scheduler
-from orcsy.tools import TOOLS, TOGGLEABLE_TOOLS, ToolContext, dispatch_tool
+from orcsy.integrations.mirrors import (
+    BUILTIN_MIRRORS,
+    MirrorRuntime,
+    decorate_skill_body,
+    speedtest_many,
+    speedtest_one,
+    validate_mirrors,
+)
+from orcsy.runtime.scheduler import Scheduler
+from orcsy.security.approvals import requires_approval
+from orcsy.tools import TOGGLEABLE_TOOLS, TOOLS, ToolContext, dispatch_tool
 from orcsy.web import AppState
 
 

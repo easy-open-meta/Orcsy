@@ -21,7 +21,7 @@ if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
 from orcsy.config import ProjectConfig
-from orcsy.prompts import build_system_prompt, prompt_cache_info
+from orcsy.runtime.prompts import build_system_prompt, prompt_cache_info
 
 
 def _guide(lines: int = 500) -> str:

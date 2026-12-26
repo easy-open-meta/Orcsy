@@ -17,16 +17,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy import masking
-from orcsy.config import (LLMConfig, MaskingConfig, ProjectConfig, load_config,
-                          validate_masking_patterns)
+import orcsy.security.masking as masking
+from orcsy.config import LLMConfig, MaskingConfig, ProjectConfig, load_config, validate_masking_patterns
 from orcsy.executor import TaskExecutor
 from orcsy.llm import LLMClient
-from orcsy.masking import MaskingSession
-from orcsy.task_model import parse_task_file
+from orcsy.runtime.scheduler import Scheduler
+from orcsy.security.masking import MaskingSession
+from orcsy.tasks.model import parse_task_file
 from orcsy.web import AppState
-from orcsy.scheduler import Scheduler
-
 
 # ---- 测试用假令牌（专为本测试生成，不指向任何真实服务） ----
 SECRET = "sk-test1234567890abcdefghijklmnop"

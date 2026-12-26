@@ -8,11 +8,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orcsy import claims
+import orcsy.runtime.claims as claims
 from orcsy.config import ProjectConfig, ReviewConfig
 from orcsy.executor import TaskExecutor
-from orcsy.prompts import build_review_prompt, build_review_system_prompt
-from orcsy.task_model import parse_task_file
+from orcsy.runtime.prompts import build_review_prompt, build_review_system_prompt
+from orcsy.tasks.model import parse_task_file
 
 
 def make_task(no_tests: bool = True):

@@ -9,10 +9,10 @@ _assert_public_url，本测试用假 client 驱动循环，不起外网。
 
 from __future__ import annotations
 
+import http.server
 import sys
 import threading
 import time
-import http.server
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import httpx
 
 from orcsy import tools
-from orcsy.tools import (_WebFetchReject, _fetch_with_guard, MAX_WEB_FETCH_BYTES)
+from orcsy.tools import MAX_WEB_FETCH_BYTES, _fetch_with_guard, _WebFetchReject
 
 # 公网 IP 字面量：真实 SSRF 守卫无需 DNS 即可放行（离线可跑）
 PUBLIC = "https://93.184.216.34"
@@ -166,7 +166,7 @@ class _RedirectHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        body = "<p>final body</p>".encode()
+        body = b"<p>final body</p>"
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))

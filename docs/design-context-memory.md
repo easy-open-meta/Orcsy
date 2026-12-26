@@ -2,7 +2,7 @@
 
 > 落地：2026-11-25　|　分支：`main`（本地改动，未提交）
 > 前置：Phase 1 团队记忆（`docs/design-team-memory-phase1.md`）已合入
-> 关联：`orcsy/llm.py` `_trim_context`、`orcsy/tools_memory.py`、`orcsy/prompts.py`
+> 关联：`orcsy/llm/__init__.py` `_trim_context`、`orcsy/tools/memory.py`、`orcsy/agent/prompts.py`
 
 ## 1. 背景与问题
 

@@ -9,12 +9,16 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from orcsy.config import (AppConfig, GitConfig, LLMConfig, LoggingConfig,
-                          ProjectConfig, WebConfig, load_config, resolve_commit_and_merge)
+from orcsy.config import (
+    GitConfig,
+    LLMConfig,
+    ProjectConfig,
+    load_config,
+    resolve_commit_and_merge,
+)
 from orcsy.executor import TaskExecutor
-from orcsy.git_ops import Git
-from orcsy.scheduler import Scheduler
-from orcsy.task_model import Task
+from orcsy.git.ops import Git
+from orcsy.runtime.scheduler import Scheduler
 from orcsy.web import AppState
 
 

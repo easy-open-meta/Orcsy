@@ -187,7 +187,7 @@ projects:
 
 ### 3.4 审查 Agent 执行器
 
-新增 `orcsy/review.py`（约 320 行），核心 API：
+新增 `orcsy/runtime/review.py`（约 320 行），核心 API：
 
 ```python
 @dataclass

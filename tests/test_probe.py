@@ -17,8 +17,8 @@ _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
 if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
-from orcsy.probe import probe_project
-from orcsy.templates import default_guide
+from orcsy.runtime.probe import probe_project
+from orcsy.runtime.templates import default_guide
 
 
 def _node_project(path: Path, *, vue: bool = False, dev: bool = True,

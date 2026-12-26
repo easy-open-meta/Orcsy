@@ -6,7 +6,7 @@ logs
 run
 dist
 
-# 看板源码:运行时页面已编译进 orcsy/dashboard_html.py,仅改前端时本机构建用
+# 看板源码:运行时页面已编译进 orcsy/web/dashboard_html.py,仅改前端时本机构建用
 dashboard
 
 # Windows 打包与开发辅助

@@ -18,7 +18,7 @@ if callable(_stdout_reconfigure):
 
 from orcsy.config import ExecSandboxConfig, load_config, save_config, validate_exec_sandbox
 from orcsy.tools import ToolContext
-from orcsy.tools_cmd import _augmented_env, _scrub_sensitive_env, apply_command_sandbox, tool_run_command
+from orcsy.tools.cmd import _augmented_env, _scrub_sensitive_env, apply_command_sandbox, tool_run_command
 
 
 def check_config() -> None:

@@ -10,7 +10,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from ..logging_setup import get_logger
+from orcsy.runtime.logging_setup import get_logger
+
 from ..tools import _NO_WINDOW, _kill_process_tree, _windows_startupinfo, register_child_proc, unregister_child_proc
 
 log = get_logger("browser.discover")

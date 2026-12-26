@@ -26,7 +26,7 @@ os.environ.setdefault('NO_PROXY', '127.0.0.1,localhost')  # 本机回环不走�
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.config import AppConfig, LLMConfig, ProjectConfig, SchedulerConfig, UpdateConfig, WebConfig
-from orcsy.scheduler import Scheduler
+from orcsy.runtime.scheduler import Scheduler
 from orcsy.web import (
     AppState,
     _is_ip_trusted,
@@ -476,7 +476,7 @@ def check_qr_svg() -> None:
 def check_lan_ranking() -> None:
     """网卡排序：真实局域网网段（192.168.x）优先于 VPN/代理虚拟网卡——
     默认路由指向 tun 假 IP（198.18.0.0/15）的机器上，二维码不能指到手机够不到的地址。"""
-    import orcsy.web as webmod
+    import orcsy.web.common as webmod  # lan_ipv4_addresses 实现在这里（P1 拆分后）  # lan_ipv4_addresses 实现在这里（P1 拆分后）
 
     class FakeSock:
         def __init__(self, *a, **k):  # noqa: ANN002, ANN003 — socket 接口替身
