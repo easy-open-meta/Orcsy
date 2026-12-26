@@ -19,6 +19,8 @@ dimensions (Added/Fixed/Changed); for engineering details see the `docs/` design
   **中文**：**GBK 输出自愈解码测试在英文 CI 上失败**：`test_proc_decode.py` 的 GBK 回退依赖系统 ANSI 代码页（`mbcs`），目标环境为简中 Windows（cp936），而 CI `windows-latest` 为英文系统（cp1252），断言随区域设置漂移；改为把回退代码页钉成 `gbk` 确定性验证「utf-8 乱码 → ANSI 回退」逻辑，不随机器代码页变化。
 - **代码扫描（CodeQL）7 项告警修复**：`deploy/demo/mock_llm.py` 解析任务 ID/标题的正则由 `(.+?)\s*$` 改为锚定行尾、值以非空白开头的 `[ \t]*(\S.*)$`，消除长空格/制表符串下的 ReDoS 回溯；`tools/check_page_sync.py` 的 script/style 块正则补 `re.IGNORECASE`，匹配大写 `<SCRIPT>` 标签；`orcsy/security/secret_store.py` 日志不再输出凭据条目名（仅记异常与作用域）；`orcsy/runtime/audit.py` 审计落盘的 `target`/`detail` 强制启用增强脱敏规则（`redact_text(..., enhanced=True)`），密码/令牌键值不再随看板关闭增强规则而明文落盘。
   **中文**：**代码扫描（CodeQL）7 项告警修复**：`deploy/demo/mock_llm.py` 解析任务 ID/标题的正则由 `(.+?)\s*$` 改为锚定行尾、值以非空白开头的 `[ \t]*(\S.*)$`，消除长空格/制表符串下的 ReDoS 回溯；`tools/check_page_sync.py` 的 script/style 块正则补 `re.IGNORECASE`，匹配大写 `<SCRIPT>` 标签；`orcsy/security/secret_store.py` 日志不再输出凭据条目名（仅记异常与作用域）；`orcsy/runtime/audit.py` 审计落盘的 `target`/`detail` 强制启用增强脱敏规则（`redact_text(..., enhanced=True)`），密码/令牌键值不再随看板关闭增强规则而明文落盘。
+- **CodeQL 解析告警（`tools/i18n_patch_backfill.mjs`）**：该工具第 240 行正则字面量 `/\/g` 缺少闭合 `/`，导致语法错误（Node 亦报 `Invalid regular expression flags`），CodeQL 无法解析该文件并提示「Expecting Unicode escape sequence \uXXXX」；补全为 `/\/g/`，文件恢复可解析。
+  **中文**：**CodeQL 解析告警（`tools/i18n_patch_backfill.mjs`）**：该工具第 240 行正则字面量 `/\/g` 缺少闭合 `/`，导致语法错误（Node 亦报 `Invalid regular expression flags`），CodeQL 无法解析该文件并提示「Expecting Unicode escape sequence \uXXXX」；补全为 `/\/g/`，文件恢复可解析。
 
 ## [0.45.0] — 2026-12-27
 
