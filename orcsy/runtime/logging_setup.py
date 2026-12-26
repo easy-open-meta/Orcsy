@@ -128,9 +128,15 @@ def rotate_and_cleanup(log_file: str | Path, retention_days: int,
             age_days = (now - _created_ts(log_path)) / 86400
             if age_days >= retention_days:
                 logger = logging.getLogger("orcsy")
+                # 匹配当前指向活动日志的文件句柄：两边都用 abspath+normcase 比较，
+                # 避免 Windows 上 8.3 短路径（RUNNER~1）经 resolve 解析成长名后与
+                # baseFilename（abspath 保留短名）不一致，导致句柄未被摘除、
+                # 归档 move 触发 WinError 32（文件被占用）。
                 swapped = [h for h in logger.handlers
                            if isinstance(h, logging.FileHandler)
-                           and Path(getattr(h, "baseFilename", "")) == log_path.resolve()]
+                           and os.path.normcase(os.path.abspath(
+                               getattr(h, "baseFilename", "")))
+                           == os.path.normcase(os.path.abspath(str(log_path)))]
                 for h in swapped:
                     logger.removeHandler(h)
                     h.close()

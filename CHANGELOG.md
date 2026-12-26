@@ -13,6 +13,10 @@ dimensions (Added/Fixed/Changed); for engineering details see the `docs/` design
 ### Fixed / 修复
 - **CI 单元门禁偶发连接重置**：并行测试固定端口（5311/5312）在 Windows CI 上偶发连接重置；`tests/run_all.py` 新增 `--retries N`（对失败用例整轮重跑），Windows/Linux CI 单元命令均启用 `--retries 1`，降低偶发失败造成的假红。
   **中文**：**CI 单元门禁偶发连接重置**：并行测试固定端口（5311/5312）在 Windows CI 上偶发连接重置；`tests/run_all.py` 新增 `--retries N`（对失败用例整轮重跑），Windows/Linux CI 单元命令均启用 `--retries 1`，降低偶发失败造成的假红。
+- **日志归档在 Windows 短路径下失败（WinError 32）**：`rotate_and_cleanup` 匹配活动日志文件句柄时用 `baseFilename`（abspath，保留 8.3 短名）与 `log_path.resolve()`（解析成长名）比较，短路径（如 CI 的 `RUNNER~1`）下两者不相等，导致句柄未摘除、归档 move 报「文件被占用」；改为两边统一 `abspath + normcase` 比较，短名/长名/大小写/相对路径均能正确匹配。
+  **中文**：**日志归档在 Windows 短路径下失败（WinError 32）**：`rotate_and_cleanup` 匹配活动日志文件句柄时用 `baseFilename`（abspath，保留 8.3 短名）与 `log_path.resolve()`（解析成长名）比较，短路径（如 CI 的 `RUNNER~1`）下两者不相等，导致句柄未摘除、归档 move 报「文件被占用」；改为两边统一 `abspath + normcase` 比较，短名/长名/大小写/相对路径均能正确匹配。
+- **GBK 输出自愈解码测试在英文 CI 上失败**：`test_proc_decode.py` 的 GBK 回退依赖系统 ANSI 代码页（`mbcs`），目标环境为简中 Windows（cp936），而 CI `windows-latest` 为英文系统（cp1252），断言随区域设置漂移；改为把回退代码页钉成 `gbk` 确定性验证「utf-8 乱码 → ANSI 回退」逻辑，不随机器代码页变化。
+  **中文**：**GBK 输出自愈解码测试在英文 CI 上失败**：`test_proc_decode.py` 的 GBK 回退依赖系统 ANSI 代码页（`mbcs`），目标环境为简中 Windows（cp936），而 CI `windows-latest` 为英文系统（cp1252），断言随区域设置漂移；改为把回退代码页钉成 `gbk` 确定性验证「utf-8 乱码 → ANSI 回退」逻辑，不随机器代码页变化。
 
 ## [0.45.0] — 2026-12-27
 

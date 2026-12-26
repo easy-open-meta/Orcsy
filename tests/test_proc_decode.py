@@ -8,6 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orcsy.tools import ToolContext, _decode_proc_output, dispatch_tool
+from orcsy.tools.cmd import proc as _proc_mod
 
 
 def test_decode_utf8_native() -> None:
@@ -74,9 +75,18 @@ def main() -> int:
         print("跳过：断言 GBK 代码页控制台输出解码，仅 Windows 运行")
         return 0
     test_decode_utf8_native()
-    test_decode_gbk_fallback()
-    test_decode_gbk_high_ratio()
-    test_decode_gbk_long_output()
+    # GBK 回退依赖系统 ANSI 代码页（mbcs）。目标环境是简中 Windows（cp936），
+    # 但 CI 的 windows-latest 是英文系统（mbcs=cp1252），直接断言会因代码页
+    # 不同而失败。这里把回退代码页钉成 gbk，确定性验证「utf-8 乱码 → ANSI 回退」
+    # 逻辑本身，不随机器区域设置漂移。
+    _ansi_cp = _proc_mod._ANSI_CP
+    _proc_mod._ANSI_CP = "gbk"
+    try:
+        test_decode_gbk_fallback()
+        test_decode_gbk_high_ratio()
+        test_decode_gbk_long_output()
+    finally:
+        _proc_mod._ANSI_CP = _ansi_cp
     test_decode_utf8_single_bad_byte()
     test_run_command_chinese_output()
     print("\n子进程输出编码自愈全部测试通过 ✅")
