@@ -347,7 +347,9 @@ Orcsy does not include an AI model. It needs an external LLM service. You provid
 
 ### 5.1 Open Settings
 
-Click **Projects & Settings** in the top bar, then find the first card: **🤖 LLM Access**.
+Click **Projects & Settings** in the top bar. The very top of the Settings page is the **Config profiles** banner (see 9.4); the first settings card below it is **🤖 LLM Access**.
+
+> 💡 Low-frequency expert fields are collapsed by default: click **Show advanced / expert settings** on the LLM access page to see and edit the context window, request timeout, provider retry, model thinking, reasoning tier, tool-call protocol and extra_body.
 
 ### 5.2 Fill in the fields
 
@@ -780,7 +782,11 @@ A two-level menu on the left (click a category to expand; the right side shows o
 4. **🛠 Tools & network**: Agent tools & permissions (approval mode, tool switches, command whitelist, environment variables, PATH auto-fix), plus operation-level risk, exec sandbox, code graph, replanning, transaction sandbox and the external harness registry under Permissions & environment; mirror management & speed test, egress allowlist;
 5. **🔔 Notifications & app**: notifications, app (autostart, auto-update check, update source, manual package import).
 
-> 🔎 A full-width search box at the top of Settings searches sections, switches and fields (e.g. API Key, budget, logs, sandbox, 429). Selecting a result jumps to the matching section, switches to the right Tools tab when needed, and highlights the target control for about 2.6 seconds.
+> 🎛 **Config profiles**: the top of the Settings page keeps three read-only preset cards — **Personal fast**, **Intranet trusted (recommended)** and **Strict team**. Clicking **Apply preset** shows an enable/disable summary first; applying preserves your existing API keys / credential refs and projects list, hot-reloads the scheduler and writes an audit entry. When the current configuration matches none of the three presets, the fourth **Custom** card is highlighted as **Current** and lists your current switch combination, so you never mistake the recommended preset for the active one.
+>
+> 🧩 **Show advanced / expert settings**: low-frequency expert options in each section are collapsed by default (review turns/security thresholds/evidence checks, comment concurrency limits, scheduler logs, task-approval timeout, budget exchange rate and price table, circuit-breaker thresholds, risk-approval quorum/callback, Git author identity, masking rules, run-log retention/directory, egress extra hosts, alert rules, etc.); the top toggle is shown only when the active section actually has expert content (Tools expert items live in the **Permissions & environment** tab).
+>
+> 🔎 A full-width search box at the top of Settings searches sections, switches and fields (e.g. API Key, budget, logs, sandbox, 429, transaction sandbox, approval gate, exchange rate, SMTP). Selecting a result jumps to the matching section, switches to the right Tools tab when needed, automatically expands a collapsed expert zone, and highlights the target control for about 2.6 seconds.
 
 ### 9.5 Skills tab
 
@@ -2078,6 +2084,9 @@ docker compose down
 systemctl status orcsy
 sudo systemctl restart orcsy
 journalctl -u orcsy -f
+
+# Initialize with a config profile (personal_fast | intranet_trusted | strict_team)
+uv run orcsy init --dir run --profile intranet_trusted
 ```
 
 ### 14.3 Minimal configuration

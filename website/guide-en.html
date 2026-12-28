@@ -761,8 +761,10 @@ LLM</h2>
 <p>Orcsy does not include an AI model. It needs an external LLM service.
 You provide the endpoint, model name, and key.</p>
 <h3 id="51-open-settings">5.1 Open Settings</h3>
-<p>Click <strong>Projects &amp; Settings</strong> in the top bar, then
-find the first card: <strong>🤖 LLM Access</strong>.</p>
+<p>Click <strong>Projects &amp; Settings</strong> in the top bar. The very top of the Settings page is the <strong>Config profiles</strong> banner (see 9.4); the first settings card below it is <strong>🤖 LLM Access</strong>.</p>
+<blockquote>
+<p>💡 Low-frequency expert fields are collapsed by default: click <strong>Show advanced / expert settings</strong> on the LLM access page to see and edit the context window, request timeout, provider retry, model thinking, reasoning tier, tool-call protocol and extra_body.</p>
+</blockquote>
 <h3 id="52-fill-in-the-fields">5.2 Fill in the fields</h3>
 <table>
 <thead>
@@ -1771,11 +1773,9 @@ harness registry under Permissions &amp; environment; mirror management
 import).</li>
 </ol>
 <blockquote>
-<p>🔎 A full-width search box at the top of Settings searches sections,
-switches and fields (e.g. API Key, budget, logs, sandbox, 429).
-Selecting a result jumps to the matching section, switches to the right
-Tools tab when needed, and highlights the target control for about 2.6
-seconds.</p>
+<p>🎛 <strong>Config profiles</strong>: the top of the Settings page keeps three read-only preset cards — <strong>Personal fast</strong>, <strong>Intranet trusted (recommended)</strong> and <strong>Strict team</strong>. Clicking <strong>Apply preset</strong> shows an enable/disable summary first; applying preserves your existing API keys / credential refs and projects list, hot-reloads the scheduler and writes an audit entry. When the current configuration matches none of the three presets, the fourth <strong>Custom</strong> card is highlighted as <strong>Current</strong> and lists your current switch combination, so you never mistake the recommended preset for the active one.</p>
+<p>🧩 <strong>Show advanced / expert settings</strong>: low-frequency expert options in each section are collapsed by default (review turns/security thresholds/evidence checks, comment concurrency limits, scheduler logs, task-approval timeout, budget exchange rate and price table, circuit-breaker thresholds, risk-approval quorum/callback, Git author identity, masking rules, run-log retention/directory, egress extra hosts, alert rules, etc.); the top toggle is shown only when the active section actually has expert content (Tools expert items live in the <strong>Permissions &amp; environment</strong> tab).</p>
+<p>🔎 A full-width search box at the top of Settings searches sections, switches and fields (e.g. API Key, budget, logs, sandbox, 429, transaction sandbox, approval gate, exchange rate, SMTP). Selecting a result jumps to the matching section, switches to the right Tools tab when needed, automatically expands a collapsed expert zone, and highlights the target control for about 2.6 seconds.</p>
 </blockquote>
 <h3 id="95-skills-tab">9.5 Skills tab</h3>
 <ul>
@@ -4357,7 +4357,10 @@ class="sourceCode bash"><code class="sourceCode bash"><span id="cb24-1"><a href=
 <span id="cb24-30"><a href="#cb24-30" aria-hidden="true" tabindex="-1"></a><span class="co"># Linux systemd</span></span>
 <span id="cb24-31"><a href="#cb24-31" aria-hidden="true" tabindex="-1"></a><span class="ex">systemctl</span> status orcsy</span>
 <span id="cb24-32"><a href="#cb24-32" aria-hidden="true" tabindex="-1"></a><span class="fu">sudo</span> systemctl restart orcsy</span>
-<span id="cb24-33"><a href="#cb24-33" aria-hidden="true" tabindex="-1"></a><span class="ex">journalctl</span> <span class="at">-u</span> orcsy <span class="at">-f</span></span></code></pre></div>
+<span id="cb24-33"><a href="#cb24-33" aria-hidden="true" tabindex="-1"></a><span class="ex">journalctl</span> <span class="at">-u</span> orcsy <span class="at">-f</span></span>
+<span id="cb24-34"><a href="#cb24-34" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-35"><a href="#cb24-35" aria-hidden="true" tabindex="-1"></a><span class="co"># Initialize with a config profile (personal_fast | intranet_trusted | strict_team)</span></span>
+<span id="cb24-36"><a href="#cb24-36" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy init <span class="at">--dir</span> run <span class="at">--profile</span> intranet_trusted</span></code></pre></div>
 <h3 id="143-minimal-configuration">14.3 Minimal configuration</h3>
 <div class="sourceCode" id="cb25"><pre
 class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb25-1"><a href="#cb25-1" aria-hidden="true" tabindex="-1"></a><span class="fu">llm</span><span class="kw">:</span></span>

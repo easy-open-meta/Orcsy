@@ -691,7 +691,10 @@ type="checkbox" />任务完成后能收到提示音/系统通知（如果开启�
 <p>Orcsy 本身不包含 AI
 能力，它需要一个「大模型服务」来干活。你需要把服务地址、模型名、密钥告诉它。</p>
 <h3 id="51-打开设置页">5.1 打开设置页</h3>
-<p>点顶部导航的「项目与设置」，找到第一张卡片「🤖 大模型接入」。</p>
+<p>点顶部导航的「项目与设置」。设置页最上方是「配置场景预设」横幅（见 9.4），往下第一张设置卡片是「🤖 大模型接入」。</p>
+<blockquote>
+<p>💡 低频专家参数默认折叠：在大模型接入页点「展开高级 / 专家设置」，即可看到并编辑上下文窗口、请求超时、厂商故障重试、模型思考、推理档位、工具调用协议与扩展请求体等字段。</p>
+</blockquote>
 <h3 id="52-逐项填写">5.2 逐项填写</h3>
 <table>
 <thead>
@@ -1457,10 +1460,9 @@ Harness 注册表；镜像源管理与测速选源、出网白名单；</li>
 Webhook）、应用（开机自启、自动检查更新、更新源、手动导入安装包）。</li>
 </ol>
 <blockquote>
-<p>🔎 设置页顶部有铺满整行的功能搜索框：输入 API
-Key、预算、日志、沙箱、429
-等关键词，选中结果会自动跳到对应分区；工具类选项会自动切到对应
-Tab，并高亮目标开关/字段约 2.6 秒。</p>
+<p>🎛 <strong>配置场景预设</strong>：设置页顶部常驻三档只读预设卡片——「个人快速」「内网可信（推荐）」「严格团队」；点「应用此预设」会先弹出开启/关闭项摘要确认，应用会保留已有 API Key / 凭据引用与项目列表，并写入审计日志。三档都不匹配当前配置时，第四张「自定义」卡片默认高亮为「当前」并列出你当前的开关组合，避免误以为推荐档正在生效。</p>
+<p>🧩 <strong>展开高级 / 专家设置</strong>：各分区的低频专家参数默认折叠（审查轮数/安全审查阈值/证据校验、评论并发上限、调度日志、任务审批超时、预算汇率与单价表、熔断阈值、风险审批 quorum/回调、Git 提交作者、脱敏规则、运行台账保留与目录、出网额外主机、告警规则等）；只有当前分区确有专家内容时才显示顶部开关（工具的专家项在「权限模式与环境」Tab 内）。</p>
+<p>🔎 设置页顶部有铺满整行的功能搜索框：输入 API Key、预算、日志、沙箱、429、事务沙盒、审批门、汇率、SMTP 等关键词，选中结果会自动跳到对应分区；工具类选项会自动切到对应 Tab，折叠在「高级 / 专家设置」里的字段会自动展开，并高亮目标开关/字段约 2.6 秒。</p>
 </blockquote>
 <h3 id="95-技能页">9.5 技能页</h3>
 <ul>
@@ -3501,7 +3503,10 @@ class="sourceCode bash"><code class="sourceCode bash"><span id="cb24-1"><a href=
 <span id="cb24-30"><a href="#cb24-30" aria-hidden="true" tabindex="-1"></a><span class="co"># Linux systemd</span></span>
 <span id="cb24-31"><a href="#cb24-31" aria-hidden="true" tabindex="-1"></a><span class="ex">systemctl</span> status orcsy</span>
 <span id="cb24-32"><a href="#cb24-32" aria-hidden="true" tabindex="-1"></a><span class="fu">sudo</span> systemctl restart orcsy</span>
-<span id="cb24-33"><a href="#cb24-33" aria-hidden="true" tabindex="-1"></a><span class="ex">journalctl</span> <span class="at">-u</span> orcsy <span class="at">-f</span></span></code></pre></div>
+<span id="cb24-33"><a href="#cb24-33" aria-hidden="true" tabindex="-1"></a><span class="ex">journalctl</span> <span class="at">-u</span> orcsy <span class="at">-f</span></span>
+<span id="cb24-34"><a href="#cb24-34" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-35"><a href="#cb24-35" aria-hidden="true" tabindex="-1"></a><span class="co"># 按场景预设初始化（personal_fast | intranet_trusted | strict_team）</span></span>
+<span id="cb24-36"><a href="#cb24-36" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> run orcsy init <span class="at">--dir</span> run <span class="at">--profile</span> intranet_trusted</span></code></pre></div>
 <h3 id="143-最小配置示例">14.3 最小配置示例</h3>
 <div class="sourceCode" id="cb25"><pre
 class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb25-1"><a href="#cb25-1" aria-hidden="true" tabindex="-1"></a><span class="fu">llm</span><span class="kw">:</span></span>
