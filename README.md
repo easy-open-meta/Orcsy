@@ -8,7 +8,7 @@ English | [简体中文](README.zh-CN.md)
 
 Orcsy is a self-hosted multi-agent task orchestrator. It turns Markdown tasks — or open Issues from GitHub / Gitee / GitLab / Gitea — into isolated git-worktree changes, then runs independent review, real tests and deterministic quality gates before the final human-approved commit.
 
-![version](https://img.shields.io/badge/version-0.46.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
+![version](https://img.shields.io/badge/version-0.46.1-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
 
 [Live Demo](https://orcsy-demo.oscode.top) (password: `demo`) · [Download](https://github.com/easy-open-meta/Orcsy/releases/latest) · [User Guide](docs/user-guide.md) · [Docker Compose](docker-compose.yml) · [Architecture](docs/architecture.md)
 

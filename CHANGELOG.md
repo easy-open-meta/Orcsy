@@ -10,6 +10,8 @@ dimensions (Added/Fixed/Changed); for engineering details see the `docs/` design
 
 ## [Unreleased]
 
+## [0.46.1] — 2026-12-28
+
 ### Fixed / 修复
 - **Self-update falsely reported `old-process-lingering` and skipped restarting the new tray**: the generated watchdog scripts checked `Get-Process`, then called `Wait-Process -Timeout 60`; if the old process exited between the two calls, `Wait-Process` threw process-not-found, the catch branch treated it as a 60s timeout (`old-process-lingering`), and the elevated watchdog never relaunched the new tray even though the elevated copy had already completed successfully. All four generated scripts (zero-UAC watchdog, elevated watchdog, elevated copier, restart watchdog) now re-check `Get-Process` inside the catch block and only fail if the process is still alive; the elevated watchdog also initializes the `NOW` timestamp used in its log lines (previously printed as `[]`).
   **中文**：**自更新误报 `old-process-lingering` 且未拉起新托盘**：生成的看护/复制脚本先 `Get-Process` 再 `Wait-Process -Timeout 60`；若旧进程恰好在两次调用之间退出，`Wait-Process` 会抛「找不到进程」，catch 分支误当作 60 秒超时（`old-process-lingering`），使提权看护在管理员复制已成功完成后仍不拉起新托盘。现四个生成脚本（零 UAC 看护、提权看护、提权复制、手动重启看护）均在 catch 中再次 `Get-Process`，确认进程仍存活才判超时；提权看护还补上日志时间戳 `NOW` 初始化（此前日志行显示为 `[]`）。
