@@ -2,6 +2,7 @@
   "extends": "./pyrightconfig.json",
   "include": ["orcsy/config", "orcsy/tasks", "orcsy/executor", "orcsy/security"],
   "typeCheckingMode": "basic",
+  "pythonPlatform": "Windows",
   "reportAttributeAccessIssue": "error",
   "reportReturnType": "error",
   "reportOptionalMemberAccess": "error",
