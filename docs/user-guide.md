@@ -4,7 +4,7 @@ English | [简体中文](用户指南.md)
 
 > For first-time, non-technical users: install Orcsy, connect a project, create tasks, and understand every part of the dashboard — without needing to write code.
 >
-> Version: **0.45.0**　|　Default dashboard: **http://127.0.0.1:5116**
+> Version: **0.46.0**　|　Default dashboard: **http://127.0.0.1:5116**
 >
 > **In one line: let an AI dev team clear your backlog — you approve every commit.**
 >
@@ -158,7 +158,7 @@ When it works, it:
 
 #### Steps
 
-1. Download the installer for your architecture: `orcsy-setup-0.45.0-windows-amd64.exe`, or the native `orcsy-setup-0.45.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
+1. Download the installer for your architecture: `orcsy-setup-0.46.0-windows-amd64.exe`, or the native `orcsy-setup-0.46.0-windows-arm64.exe` on ARM64 machines (the amd64 build also installs and runs on ARM64 Windows 11 via emulation).
    - Gitee: <https://gitee.com/java-and-net/Orcsy/releases>
    - GitHub: <https://github.com/easy-open-meta/Orcsy/releases>
 2. Double-click it. If Windows SmartScreen appears, click **More info** → **Run anyway**.
@@ -250,7 +250,7 @@ Volume mapping:
 | `./orcsy-data` | `/data` | config, skills, logs, usage ledger (App only) |
 | `./projects` | `/projects` | managed projects (one subfolder per project) |
 
-> **Runner note:** `docker compose up -d` starts two containers from the same image: `orcsy` (dashboard/scheduler/LLM/`/data`) and `orcsy-runner` (executes `run_command` and optional LSP queries). The Runner mounts `./projects` but **not `/data`**, so Agent commands cannot read `config.yaml` or API keys. You still deploy once; no manual second deployment. If the Runner is unavailable, `run_command` fails closed instead of silently falling back to local execution. `run_command` and LSP run in the Runner. The paths not migrated to the Runner yet — `dev_server_start` (default off), external harnesses, project CI gate steps, pre-merge re-tests and eval acceptance commands — **fail closed whenever a Runner is configured**: they refuse with an actionable message instead of executing inside the App, and the App's own git operations skip repository hooks. To keep using them for trusted projects, set `ORCSY_RUNNER_ALLOW_APP_SIDE_EXEC=1` on the App container (they then run in the App with access to `/data`); the dashboard's "Advanced execution" card shows the current policy. The only persistent data mounts remain `./orcsy-data` and `./projects`; the new `runner-sock` volume is transient IPC.
+> **Runner note:** `docker compose up -d` starts two containers from the same image: `orcsy` (dashboard/scheduler/LLM/`/data`) and `orcsy-runner` (executes `run_command` and optional LSP queries). The Runner mounts `./projects` but **not `/data`**, so Agent commands cannot read `config.yaml` or API keys. You still deploy once; no manual second deployment. If the Runner is unavailable, `run_command` fails closed instead of silently falling back to local execution. `run_command`, LSP, project CI gate steps, pre-merge re-tests and eval acceptance commands run in the Runner (CI gate / pre-merge re-tests / eval acceptance execute within the Runner's `/projects` boundary and **fail closed** if the Runner is unavailable). Paths not migrated to the Runner yet — `dev_server_start` (default off), external harnesses — **fail closed whenever a Runner is configured**: they refuse with an actionable message instead of executing inside the App, and the App's own git operations skip repository hooks. To keep using them for trusted projects, set `ORCSY_RUNNER_ALLOW_APP_SIDE_EXEC=1` on the App container (they then run in the App with access to `/data`); the dashboard's "Advanced execution" card shows the current policy. The only persistent data mounts remain `./orcsy-data` and `./projects`; the new `runner-sock` volume is transient IPC.
 
 Important rules:
 
@@ -394,7 +394,7 @@ A task that is executing cannot change status from the task dialog (keeping the 
 Click **Save model settings**. The top bar will show the current model, for example:
 
 ```
-v0.45.0 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml
+v0.46.0 · model deepseek-chat (openai) · config C:\Users\you\AppData\Roaming\Orcsy\config.yaml
 ```
 
 If it says **api_key not configured**, the key was not saved. Go back and check.

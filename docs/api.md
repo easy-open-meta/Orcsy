@@ -36,6 +36,8 @@
 | `/api/replan` | GET | ORC-01 计划快照/重规划历史：`?project=&limit=100`；返回任务数、失败数、重规划次数、history 与计划任务清单 |
 | `/api/runs/detail` | GET | 单 run 回放：`?project=&run_id=&offset=&limit=&agent=`；`agent` 按 actor/agent_name/role 过滤消息级事件；响应新增 `review_issues`（含 issue_id/criterion/evidence/repro_command/verified/disposition 等）与 `review_summary`/`review_verdict` |
 | `/api/config` | POST | 分块保存设置（`{llm?, scheduler?, web?, ...}`；键缺失=保持现值）。`web.auth_password` 清空且无 `api_keys` 时，非回环 host 自动收回 `127.0.0.1`（关闭手机远程连接，消息中说明） |
+| `/api/settings/profiles` | GET | 配置场景预设（T-04）：返回 `recommended` 与 3 档只读预设 `personal_fast` / `intranet_trusted` / `strict_team` 的元信息、`toggles` / `enabled` / `disabled`、`budget_defaults` 与 `project_defaults` |
+| `/api/settings/apply-profile` | POST | `{profile}` 应用指定配置预设：保留已有 LLM 凭据/引用与 projects 列表，热重载调度器并写审计日志 `settings.apply_profile`；非法预设名返回 400 |
 
 ### 调度与任务
 

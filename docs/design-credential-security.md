@@ -219,15 +219,21 @@ Runner 的边界是「项目代码只在 Runner 内执行」。尚未迁移到 R
 策略（`orcsy/runtime/runner.py`，`app_side_exec_refusal` / `_disable_git_hooks`）：
 
 - **只在配置了 Runner 时生效**（`ORCSY_RUNNER_SOCKET`）；本地模式行为完全不变；
-- 下列路径拒绝执行并回报可操作的原因，绝不静默留在 App 侧：
+- 已迁入 Runner 的路径经 Runner socket 在 `/projects` 边界内执行，Runner 不可用时
+  fail closed（`RunnerUnavailable`），绝不静默回退 App 侧：
+
+  | 路径 | 入口 | Runner 内执行方式 |
+  | --- | --- | --- |
+  | 项目 CI 门禁 | `ci_gate.run_ci_gate` | `run_via_runner` 逐步骤执行（输出截断、stop_event 取消转发），保持「受版本控制文件被修改即失败」完整性校验 |
+  | 合入前重测 | `premerge.verify_candidate` | 候选 worktree 创建在项目 `.worktree-arranger/` 内（Runner 根目录可见），经 `run_via_runner` 重测 |
+  | 评测验收 | `evaluation._run_acceptance` | 经 `run_via_runner` 执行验收命令并脱敏写报告 |
+
+- 下列尚未迁移的路径拒绝执行并回报可操作的原因，绝不静默留在 App 侧：
 
   | 路径 | 入口 | 拒绝后的表现 |
   | --- | --- | --- |
   | 后台开发服务 `dev_server_start` | `DevServerManager.start` | 工具返回错误 + RunLog `security_event` |
   | 外部 Harness | `TaskExecutor._agent_loop_external` 预检 | 任务 `blocked`，CLI 不启动 |
-  | 项目 CI 门禁 | `ci_gate.run_ci_gate` | 门禁 `error`，一步都不跑 |
-  | 合入前重测 | `premerge.verify_candidate` | `premerge_test_failed`，不建候选 worktree |
-  | 评测验收 | `evaluation._run_acceptance` | 该条 `passed=false`，原因写入报告 |
 
 - **App 自身的 git 操作不执行仓库钩子**：App 与 Runner 挂同一份仓库，Runner 里的
   `npm install` 会写入 `.git/hooks` 或 `core.hooksPath`（husky / pre-commit 框架），
@@ -238,9 +244,10 @@ Runner 的边界是「项目代码只在 Runner 内执行」。尚未迁移到 R
   上述路径恢复旧行为（在 App 内执行、可读 `/data`）；看板「高级执行」卡片展示当前
   策略（`runner_health.app_side_exec`：`allowed` / `denied`）。
 
-后续：把这些路径真正迁入 Runner（CI 门禁/重测需要放宽 Runner 的 600s 上限与输出
-上限、候选 worktree 需落在 Runner 根目录内；后台服务需要新的 Runner 动作与端口
-回流），迁移一条就从上表移除一条。
+后续：剩余路径继续迁入 Runner（后台服务需要新的 Runner 动作与端口回流；
+外部 Harness 需要 Runner 内的启动协议），迁移一条就从上表移除一条。CI 门禁/重测/
+评测验收已迁入（候选 worktree 落在项目 `.worktree-arranger/` 内，处于 Runner 根目录
+边界内）。
 
 ## 6. Windows 原生模式
 

@@ -7,8 +7,9 @@ import tempfile
 from pathlib import (
     Path,
 )
+from typing import Any
 
-from orcsy.executor.types import READONLY_VERIFY_ROLES, TaskResult
+from orcsy.executor.types import READONLY_VERIFY_ROLES, TaskResult, _ExecutorBase
 from orcsy.git.ops import Git, GitError
 from orcsy.llm import AgentResponse
 from orcsy.runtime.skills import skill_bodies
@@ -16,7 +17,7 @@ from orcsy.tasks.control import get_task_controls
 from orcsy.tasks.model import Task, append_progress
 
 
-class ExecutorReviewMixin:
+class ExecutorReviewMixin(_ExecutorBase):
     """TaskExecutor 的 review 领域方法集；由 executor.TaskExecutor 继承组合。"""
 
     def _run_review(self, task: Task, review_pending_path: Path | None,
@@ -25,13 +26,16 @@ class ExecutorReviewMixin:
                     work_branch: str | None = None,
                     ci_summary: str = "", quality_summary: str = "",
                     security_summary: str = "",
-                    disputes: list[dict] | None = None) -> object:
+                    disputes: list[dict] | None = None) -> Any:
         """构建审查上下文并执行审查 agent（见 review.review_task）。"""
         from orcsy.runtime.review import (
             review_task,  # 局部导入避免 executor→review 循环依赖  # 局部导入避免 executor→review 循环依赖
         )
 
         target_wt = wt_path or self.review_work_root(task)
+        review_llm = self.review_llm
+        if review_llm is None:
+            raise RuntimeError("审查模型未配置，无法执行审查")
         skills = self._load_skills_for_review()
         gate = self._make_approval_gate(task)
         prior = self._prior_review_issues(task)
@@ -41,7 +45,7 @@ class ExecutorReviewMixin:
                 "", "",
                 self._review_diff(task, wt_path=target_wt,
                                   base_branch=base_branch, work_branch=work_branch),
-                self.review_llm,
+                review_llm,
                 guide_content=self._load_guide(), skill_bodies=skills,
                 knowledge_refs=self.project.knowledge_refs or [],
                 allowed_commands=self.allowed_commands,
@@ -462,11 +466,14 @@ class ExecutorReviewMixin:
                             disputes: list[dict] | None = None):
         """工作区模式（未开启提交合并或非 git 项目）的审查执行：根为项目目录。"""
         from orcsy.runtime.review import review_task
+        review_llm = self.review_llm
+        if review_llm is None:
+            raise RuntimeError("审查模型未配置，无法执行审查")
         skills = self._load_skills_for_review()
         diff = self._workspace_diff() if self.is_git_repo else ""
         return review_task(
             self.project, task, self.project.path,
-            "", "", diff, self.review_llm,
+            "", "", diff, review_llm,
             guide_content=self._load_guide(), skill_bodies=skills,
             knowledge_refs=self.project.knowledge_refs or [],
             allowed_commands=self.allowed_commands,

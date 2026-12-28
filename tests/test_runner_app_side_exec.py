@@ -1,8 +1,10 @@
-"""App 侧执行策略自检：配置了 Runner 时，尚未迁移到 Runner 的项目命令路径必须 fail closed。
+"""App 侧执行策略自检：已迁入 Runner 的路径走 Runner，未迁移路径必须 fail closed。
 
 覆盖 dev_server_start、外部 Harness 预检、CI 门禁、合入前重测、评测验收，以及 App 自身
-git 操作不执行仓库钩子；ORCSY_RUNNER_ALLOW_APP_SIDE_EXEC=1 显式放行后恢复旧行为；未配置
-Runner 的本地模式完全不受影响。
+git 操作不执行仓库钩子；CI 门禁 / 合入前重测 / 评测验收在 Runner 模式下经 mock Runner
+完成（App 侧不启动项目子进程），Runner 不可用时 fail closed（RunnerUnavailable）；
+ORCSY_RUNNER_ALLOW_APP_SIDE_EXEC=1 显式放行后恢复旧行为；未配置 Runner 的本地模式完全
+不受影响。
 
 运行：uv run python tests/test_runner_app_side_exec.py
 """
@@ -15,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -34,6 +37,7 @@ from orcsy.runtime.evaluation import _run_acceptance  # noqa: E402
 from orcsy.runtime.runner import (  # noqa: E402
     AppSideExecRefused,
     RunnerClient,
+    RunnerUnavailable,
     app_side_exec_allowed,
     app_side_exec_refusal,
     runner_health,
@@ -175,15 +179,18 @@ def check_dev_server_allowed_by_opt_in() -> None:
 # ---- CI 门禁 / 合入前重测 / 评测验收 ----
 
 def check_gates_refused() -> None:
+    """Runner 不可用（已配置但连不上）：三条已迁移路径均 fail closed 且不在 App 执行。"""
     with scratch_dir("orcsy-appside-gates-") as root, runner_mode():
         marker = root / "ci-ran"
         res = run_ci_gate(_ci(marker), work_root=root, allowed_commands=["python"])
-        assert res.verdict == "error" and OPT_IN in res.error, (res.verdict, res.error)
-        assert res.steps == [] and not marker.exists(), "一步都不应执行"
+        assert res.verdict == "error", (res.verdict, res.error)
+        assert res.steps and "Runner 不可用" in res.steps[0].error, res.steps
+        assert "Runner 不可用" in (res.error or ""), res.error
+        assert not marker.exists(), "Runner 不可用时 CI 步骤不得在 App 侧执行"
 
         acc = _run_acceptance([sys.executable, "-c", "print('ok')"], root, ["python*"])
         assert acc["passed"] is False and acc["exit_code"] is None, acc
-        assert OPT_IN in acc["output"], acc
+        assert "Runner 不可用" in acc["output"], acc
 
         _git(root, "init", "-b", "main")
         _git(root, "config", "user.name", "Test")
@@ -201,11 +208,108 @@ def check_gates_refused() -> None:
                              [sys.executable, "-c", "print('ran')"], ["python*"])
             raise AssertionError("合入前重测不应在 App 内执行")
         except PremergeError as exc:
-            assert OPT_IN in str(exc) and "premerge_test_enabled" in str(exc), exc
+            assert "Runner 不可用" in str(exc), exc
         worktrees = [ln for ln in _git(root, "worktree", "list", "--porcelain").splitlines()
                      if ln.startswith("worktree ")]
-        assert len(worktrees) == 1, "应在创建候选 worktree 之前就拒绝"
-    print("ok: CI 门禁 / 合入前重测 / 评测验收在 Runner 模式下均不执行")
+        assert len(worktrees) == 1, "Runner 不可用时应清理候选 worktree，不遗留"
+    print("ok: Runner 不可用时 CI 门禁 / 合入前重测 / 评测验收均 fail closed 且不在 App 执行")
+
+
+class _CountingClient(RunnerClient):
+    """记录经 RunnerClient.run 发出的请求，验证各门禁确实走了 Runner。"""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.jobs: list[tuple[list[str], dict]] = []
+
+    def run(self, command, **kwargs):  # noqa: ANN001, ANN003
+        # 回环偶发 RST：失败不计数，成功后只记录一次
+        last: Exception | None = None
+        for attempt in range(10):
+            try:
+                result = super().run(command, **kwargs)
+                self.jobs.append((list(command), kwargs))
+                return result
+            except RunnerUnavailable as exc:
+                last = exc
+                if attempt == 9:
+                    raise
+                time.sleep(0.25 * (attempt + 1))
+        raise last  # type: ignore[misc]
+
+
+def check_gates_via_mock_runner() -> None:
+    """未设置 OPT_IN 时，CI 门禁 / 合入前重测 / 评测验收经 Runner 完成。"""
+    from orcsy.runtime import evaluation as eval_mod
+    from orcsy.runtime.runner import RunnerServer
+    from orcsy.security import ci_gate, premerge
+
+    with scratch_dir("orcsy-appside-mockrunner-") as root:
+        server = RunnerServer(root=root, tcp=("127.0.0.1", 0))
+        server.start_background()
+        client = _CountingClient(tcp=server.address)  # type: ignore[arg-type]
+        saved_env = {key: os.environ.get(key) for key in (OPT_IN, *_GIT_ENV)}
+        orig_local = (ci_gate._run_step_local, premerge._run_candidate_local,
+                      eval_mod._run_acceptance_local)
+
+        def _local_boom(*args, **kwargs):  # noqa: ANN002, ANN003
+            raise AssertionError("Runner 模式下不得在 App 侧启动项目子进程")
+
+        try:
+            os.environ.pop(OPT_IN, None)
+            set_runner_for_tests(client)
+            ci_gate._run_step_local = _local_boom
+            premerge._run_candidate_local = _local_boom
+            eval_mod._run_acceptance_local = _local_boom
+
+            # 1) CI 门禁：步骤命令在 Runner 内执行并写出 marker
+            marker = root / "ci-ran"
+            res = run_ci_gate(_ci(marker), work_root=root, allowed_commands=["python"])
+            assert res.verdict == "pass" and marker.exists(), (res.verdict, res.error)
+            assert len(client.jobs) == 1 and client.jobs[0][1]["cwd"] == root, client.jobs
+
+            # 2) 评测验收：经 Runner 执行并回传输出
+            acc = _run_acceptance(
+                [sys.executable, "-c", "print('EVAL_OK')"], root, ["python*"])
+            assert acc["passed"] is True and acc["exit_code"] == 0, acc
+            assert "EVAL_OK" in acc["output"], acc
+            assert len(client.jobs) == 2 and client.jobs[1][1]["cwd"] == root, client.jobs
+
+            # 3) 合入前重测：候选 worktree 落在 Runner 根目录内并在 Runner 内执行
+            repo = root / "repo"
+            repo.mkdir()
+            _git(repo, "init", "-b", "main")
+            _git(repo, "config", "user.name", "Test")
+            _git(repo, "config", "user.email", "test@example.org")
+            (repo / "base.txt").write_text("base", encoding="utf-8")
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "base")
+            _git(repo, "checkout", "-b", "task")
+            (repo / "feature.txt").write_text("feature", encoding="utf-8")
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "feature")
+            _git(repo, "checkout", "-q", "main")
+            tested_sha, output = verify_candidate(
+                Git(repo), "main", "task",
+                [sys.executable, "-c", "print('PREMRGE_OK')"], ["python*"])
+            assert tested_sha == _git(repo, "rev-parse", "main")
+            assert "PREMRGE_OK" in output, output
+            assert len(client.jobs) == 3, client.jobs
+            cand_cwd = Path(client.jobs[2][1]["cwd"])
+            assert repo.resolve() in cand_cwd.resolve().parents, cand_cwd
+            assert _git(repo, "status", "--porcelain") == "", "候选清理后主工作区应干净"
+            assert len([ln for ln in _git(repo, "worktree", "list", "--porcelain").splitlines()
+                        if ln.startswith("worktree ")]) == 1
+        finally:
+            ci_gate._run_step_local, premerge._run_candidate_local,                 eval_mod._run_acceptance_local = orig_local
+            set_runner_for_tests(None)
+            server.shutdown()
+            for key, value in saved_env.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+    print("ok: CI 门禁 / 合入前重测 / 评测验收在 Runner 模式下经 Runner 完成（App 侧不执行）")
 
 
 def check_gates_allowed_by_opt_in() -> None:
@@ -315,6 +419,7 @@ def main() -> int:
     check_dev_server_refused()
     check_dev_server_allowed_by_opt_in()
     check_gates_refused()
+    check_gates_via_mock_runner()
     check_gates_allowed_by_opt_in()
     check_external_harness_refused()
     check_git_hooks_disabled()

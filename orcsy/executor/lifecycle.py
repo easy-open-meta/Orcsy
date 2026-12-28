@@ -8,7 +8,7 @@ from pathlib import (
     Path,
 )
 
-from orcsy.executor.types import BLOCKING_BUG_SEVERITIES, TaskResult, _bug_gate, _RouteRejected
+from orcsy.executor.types import BLOCKING_BUG_SEVERITIES, TaskResult, _bug_gate, _ExecutorBase, _RouteRejected
 from orcsy.executor.types import READONLY_VERIFY_ROLES as READONLY_VERIFY_ROLES
 from orcsy.git.worktree import WORKTREE_DIR as WORKTREE_DIR
 from orcsy.llm import LLMError
@@ -21,7 +21,7 @@ from orcsy.tools import (
 )
 
 
-class ExecutorLifecycleMixin:
+class ExecutorLifecycleMixin(_ExecutorBase):
     """TaskExecutor 的 run_task 生命周期主流程 mixin。"""
 
     def run_task(self, task: Task, guide_content: str,

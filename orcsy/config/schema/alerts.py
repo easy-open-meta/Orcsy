@@ -17,7 +17,7 @@ ALERT_SMTP_SECURITY = ("ssl", "starttls", "none")
 
 # 规则默认值：配置缺省即按此生效；同名键覆盖。任务完成/受阻/审查/待审批
 # 默认开；可自动恢复的（补审异常、预算软停）默认关，避免刷屏。
-ALERT_RULE_DEFAULTS: dict[str, dict[str, object]] = {
+ALERT_RULE_DEFAULTS: dict[str, dict[str, Any]] = {
     "task_done": {
         "enabled": True, "channels": ["email", "webhook"], "cooldown_seconds": 0,
     },

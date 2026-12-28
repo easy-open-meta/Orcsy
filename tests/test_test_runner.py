@@ -1,4 +1,4 @@
-"""并行测试运行器自身自检：发现/分片/端口识别/报告/CLI。"""
+"""并行测试运行器自身自检：发现/分片/串行标记/报告/CLI。"""
 
 from __future__ import annotations
 
@@ -18,9 +18,9 @@ import run_all  # noqa: E402
 def check_discovery_and_sharding() -> None:
     tmp = Path(tempfile.mkdtemp(prefix="runner-discover-"))
     try:
-        (tmp / "test_a.py").write_text("port=5218\n", encoding="utf-8")
+        (tmp / "test_a.py").write_text("port = 0\n", encoding="utf-8")
         (tmp / "test_b.py").write_text(
-            "url = 'http://127.0.0.1:5218/api'\n", encoding="utf-8")
+            "url = 'http://127.0.0.1:0/api'\n", encoding="utf-8")
         (tmp / "test_c.py").write_text("# orcsy-test: serial\n", encoding="utf-8")
         (tmp / "e2e_one.py").write_text("", encoding="utf-8")
         (tmp / "helper.py").write_text("x = 1\n", encoding="utf-8")
@@ -28,14 +28,13 @@ def check_discovery_and_sharding() -> None:
 
         unit = run_all.discover_tests(tmp, tier="unit")
         assert [i.name for i in unit] == ["test_a.py", "test_b.py", "test_c.py"]
-        assert unit[0].ports == frozenset({5218})
-        assert unit[1].ports == frozenset({5218})
+        assert unit[0].serial is False
         assert unit[2].serial is True
         assert run_all.discover_tests(tmp, tier="e2e")[0].name == "e2e_one.py"
         shard = run_all.discover_tests(tmp, tier="unit", shard_index=1, shard_count=2)
         assert [i.name for i in shard] == ["test_a.py", "test_c.py"], shard
         assert run_all.discover_tests(tmp, tier="unit", name_filter="b")[0].name == "test_b.py"
-        print("ok: 发现/层级过滤/端口识别/分片 ✅")
+        print("ok: 发现/层级过滤/串行标记/分片 ✅")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

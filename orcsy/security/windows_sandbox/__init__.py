@@ -366,12 +366,44 @@ def run_as_appcontainer(
                 api.k32.CloseHandle(wintypes.HANDLE(job))
             except Exception:  # noqa: BLE001
                 pass
+def _privilege_remediation(message: str) -> dict[str, Any] | None:
+    """缺少 SeAssignPrimaryTokenPrivilege（非管理员）时给出结构化可执行替代方案。"""
+    text = str(message or "")
+    if ("SeAssignPrimaryTokenPrivilege" not in text
+            and "未授予该特权" not in text and "管理员" not in text):
+        return None
+    return {
+        "code": "missing_se_assign_primary_token_privilege",
+        "message": "当前账户缺少 SeAssignPrimaryTokenPrivilege（AppContainer 模式通常需要以管理员权限运行）。",
+        "options": [
+            {
+                "id": "run_as_admin",
+                "title": "以管理员权限运行",
+                "detail": "以管理员身份启动 Orcsy（或通过本地策略「替换进程级令牌」"
+                          "授予该特权）后重试 AppContainer 模式。",
+            },
+            {
+                "id": "docker_runner",
+                "title": "改用 Docker Runner",
+                "detail": "配置 ORCSY_RUNNER_SOCKET 使用 Orcsy Runner 容器执行命令，"
+                          "不依赖 Windows 原生沙箱特权。",
+            },
+            {
+                "id": "exec_sandbox_scrub",
+                "title": "启用 exec_sandbox 环境变量清洗与命令白名单",
+                "detail": "设置 exec_sandbox.enabled=true（scrub_env=true）并收紧项目 "
+                          "allowed_commands，在无原生沙箱时降低命令执行风险。",
+            },
+        ],
+    }
+
+
 def status(profile: str = "OrcsySandbox", *,
            localuser_name: str = "OrcsySandboxUser") -> dict:
     """只读状态探测（设置页/诊断用）；不会启动进程、不会创建账户。"""
     if os.name != "nt":
         return {"supported": False, "available": False,
-                "message": "当前平台不是 Windows"}
+                "message": "当前平台不是 Windows", "remediation": None}
     try:
         _enable_privileges()
         _sid, sid = _ensure_profile(profile)
@@ -379,13 +411,18 @@ def status(profile: str = "OrcsySandbox", *,
                 "profile": profile, "sid": sid,
                 "localuser_name": localuser_name,
                 "localuser_exists": _localuser_sid(localuser_name) is not None,
-                "network_modes": ["off", "full", "allowlist"]}
+                "network_modes": ["off", "full", "allowlist"],
+                "remediation": None}
     except SandboxUnavailable as e:
+        message = str(e)
         return {"supported": True, "available": False,
-                "profile": profile, "message": str(e)}
+                "profile": profile, "message": message,
+                "remediation": _privilege_remediation(message)}
     except SandboxError as e:
+        message = str(e)
         return {"supported": True, "available": False,
-                "profile": profile, "message": str(e)}
+                "profile": profile, "message": message,
+                "remediation": _privilege_remediation(message)}
 def delete_profile(profile: str = "OrcsySandbox") -> bool:
     """删除 AppContainer profile（测试/卸载清理用）；失败返回 False。"""
     if os.name != "nt":

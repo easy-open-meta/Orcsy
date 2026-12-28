@@ -6,16 +6,10 @@
 from __future__ import annotations
 
 import shutil
-import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-_stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
-if callable(_stdout_reconfigure):
-    _stdout_reconfigure(encoding="utf-8", errors="replace")
-
+import _bootstrap  # noqa: F401
 import yaml
 
 from orcsy.config import BUILT_IN_ROLES, VALID_AGENT_ROLES, ProjectConfig, load_config, resolve_team_member, save_config

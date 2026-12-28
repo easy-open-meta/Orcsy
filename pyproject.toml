@@ -1,6 +1,6 @@
 [project]
 name = "orcsy"
-version = "0.45.0"
+version = "0.46.0"
 description = "项目任务编排系统：定时扫描各项目任务列表（手写 Markdown 或远程 Issues 导入），由接入大模型的 Agent 按优先级完成功能开发与 bug 修复"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -67,6 +67,9 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # 内嵌 JS 载荷：空行缩进属字符串内容，strip 会改动随包分发的 JS 字节
 "orcsy/browser/page_script.py" = ["W293"]
+# 独立的真机验收脚本：按纯脚本方式拷进容器运行，必须先把仓库根目录放进
+# sys.path 才能导入 orcsy，无法把这段引导挪到 import 之后或封装成包内模块。
+"tools/harness/m3_acceptance.py" = ["E402"]
 
 [tool.ruff.format]
 quote-style = "double"

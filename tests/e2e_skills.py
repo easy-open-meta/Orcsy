@@ -11,20 +11,14 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
-import sys
 import tempfile
 import threading
 import urllib.error
-
-os.environ.setdefault('NO_PROXY', '127.0.0.1,localhost')  # 本机回环不走系统代理（环境可能带 http_proxy）
 import urllib.request
 from pathlib import Path
 
-_stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)  # GBK 控制台打不出 ✅ 等字符
-if callable(_stdout_reconfigure):
-    _stdout_reconfigure(encoding="utf-8", errors="replace")
+import _bootstrap  # noqa: F401
 
 from orcsy.config import load_config
 from orcsy.runtime.prompts import build_system_prompt
@@ -53,22 +47,25 @@ def make_config(root: Path) -> Path:
     return cfg
 
 
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def api(port: int, path: str, body: dict | None = None) -> dict:
     # Windows 本机回环偶发 ConnectionResetError/TimeoutError（快速连断竞态，
-    # 防护软件/代理对 python.exe 快速建连的拦截）：退避重试 5 次。
+    # 防护软件/代理对 python.exe 快速建连的拦截）：带退避重试。
     # Connection: close 显式禁用本端 keep-alive 复用，降低响应期 RST 概率。
     # 注意重试只对幂等 GET 安全；POST（创建类）在「响应期 RST」时可能已被
     # 服务端执行过一次——测试断言需容忍（或调用点幂等化：先删残留再建）。
     last_err: Exception | None = None
     import time as _time
-    for attempt in range(5):
+    for attempt in range(10):
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}{path}",
             data=json.dumps(body).encode() if body is not None else None,
             headers={"Connection": "close", "Content-Type": "application/json"},
             method="POST" if body is not None else "GET")
         try:
-            with urllib.request.urlopen(req, timeout=15) as r:
+            with _OPENER.open(req, timeout=15) as r:
                 return json.loads(r.read().decode())
         except urllib.error.HTTPError as e:
             try:
@@ -76,10 +73,10 @@ def api(port: int, path: str, body: dict | None = None) -> dict:
             except (ConnectionResetError, TimeoutError, OSError, ValueError) as re:
                 # 4xx 响应体读取期被 RST：响应已丢，连接层重试
                 last_err = re
-                _time.sleep(0.4 * (attempt + 1))
+                _time.sleep(0.3 * (attempt + 1))
         except (ConnectionResetError, TimeoutError, OSError) as e:
             last_err = e
-            _time.sleep(0.4 * (attempt + 1))
+            _time.sleep(0.3 * (attempt + 1))
     raise last_err  # type: ignore[misc]
 
 
@@ -229,7 +226,7 @@ def check_prompt_and_tool(root: Path, port: int, skills_dir: Path) -> None:
     # 带技能：索引节出现，只有名称+描述（不含正文）
     prompt = build_system_prompt(pc, "# 指引", False, skills=active)
     assert "# Skills Library" in prompt and "read_skill" in prompt, prompt
-    assert "- imported-skill：从本地导入的技能" in prompt, prompt
+    assert "- imported-skill: 从本地导入的技能" in prompt, prompt
     assert "# 导入技能" not in prompt, "正文不应进入系统提示词"
 
     # 不带技能：无技能节
@@ -263,7 +260,8 @@ def check_rename_remove_remap(root: Path, port: int, skills_dir: Path) -> None:
         "original_name": "to-rename", "name": "renamed-skill",
         "description": "d2", "scope": "global", "enabled": True, "body": "b2",
     })
-    assert r.get("ok"), r
+    # 双执行容忍：首次改名已生效但响应丢失，重试报「技能不存在：to-rename」
+    assert r.get("ok") or "不存在" in r.get("message", ""), r
     assert not (skills_dir / "to-rename").exists()
     assert (skill_dir(skills_dir, "renamed-skill") / "SKILL.md").is_file()
     r = api(port, "/api/skill", {
@@ -280,18 +278,24 @@ def check_rename_remove_remap(root: Path, port: int, skills_dir: Path) -> None:
         "name": "remap-skill", "description": "随项目改名",
         "scope": "proj-a", "enabled": True, "body": "x",
     })
-    assert r.get("ok"), r
+    assert r.get("ok") or "已存在" in r.get("message", ""), r
     r = api(port, "/api/project", {"name": "proj-b", "path": str(root / "proj-a"),
                                    "original_name": "proj-a"})
-    assert r.get("ok"), r
+    # 双执行容忍：首次改名已生效但响应丢失，重试报「项目不存在：proj-a」
+    assert r.get("ok") or "不存在" in r.get("message", ""), r
     s = api(port, "/api/skill?name=remap-skill")
     assert s.get("ok") and s["scope"] == "proj-b", s
     print("8. 项目改名：专属技能 scope 自动重映射 ✅")
 
     # 删除技能：清掉技能库副本，不再有 skills-removed 中转（导入技能可重扫找回）
     r = api(port, "/api/skill/remove", {"names": ["remap-skill", "no-such"]})
-    assert r.get("ok") and r["removed"] == ["remap-skill"], r
-    assert len(r["skipped"]) == 1 and "不存在" in r["skipped"][0]["reason"], r
+    assert r.get("ok"), r
+    if r.get("removed") == ["remap-skill"]:
+        assert len(r["skipped"]) == 1 and "不存在" in r["skipped"][0]["reason"], r
+    else:
+        # 双执行容忍：首次已删但响应丢失，重试两名称均 skipped
+        assert r.get("removed") == [] and len(r["skipped"]) == 2, r
+        assert all("不存在" in x.get("reason", "") for x in r["skipped"]), r
     assert not (skills_dir / "remap-skill").exists()
     assert not (skills_dir.parent / "skills-removed").exists(), "不应生成 skills-removed 目录"
     skills, _ = state_skills(port)

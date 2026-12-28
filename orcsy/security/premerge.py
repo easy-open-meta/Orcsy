@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -44,6 +46,114 @@ def stage_matches_main_workspace(repo: Git, main_branch: str,
             repo.run("diff", "--binary", main_branch, stage_branch))
 
 
+def _candidate_dir(repo: Git, use_runner: bool) -> contextlib.AbstractContextManager[Path]:
+    """候选 worktree 路径：Runner 模式下必须落在 Runner 根目录（项目仓库）内。
+
+    Runner 只挂载 /projects（项目仓库所在目录），系统临时目录不在其可见范围。
+    候选放到项目内的 .worktree-arranger/（已加入 .git/info/exclude，不污染工作区）。
+    """
+    @contextlib.contextmanager
+    def _cm():
+        if not use_runner:
+            with tempfile.TemporaryDirectory(prefix="orcsy-premerge-") as td:
+                yield Path(td) / "candidate"
+            return
+        wt_parent = repo.repo / ".worktree-arranger"
+        wt_parent.mkdir(parents=True, exist_ok=True)
+        repo.ensure_local_exclude([f"{wt_parent.name}/"])
+        holder = Path(tempfile.mkdtemp(prefix="_premerge-", dir=str(wt_parent)))
+        try:
+            yield holder / "candidate"
+        finally:
+            shutil.rmtree(holder, ignore_errors=True)
+    return _cm()
+
+
+def _run_candidate_local(command: list[str], candidate: Path,
+                         stop_event: Event | None,
+                         extra_env: dict[str, str] | None,
+                         timeout_seconds: int = 600) -> tuple[int, str]:
+    """在 App 进程内运行候选验收命令（未配置 Runner 时的原有路径）。"""
+    env = _augmented_env()
+    env.update(extra_env or {})
+    command = _resolve_new_install(command)
+    with tempfile.TemporaryFile() as log_file:
+        try:
+            proc = subprocess.Popen(
+                command, cwd=candidate, env=env, shell=False,
+                stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT,
+                startupinfo=_windows_startupinfo(),
+                creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                | getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except OSError as exc:
+            raise PremergeError(f"重测命令无法启动：{exc}") from exc
+        register_child_proc(proc)
+        started = time.monotonic()
+        try:
+            while proc.poll() is None:
+                if stop_event is not None and stop_event.is_set():
+                    raise PremergeError("任务已停止，合入前重测取消")
+                if time.monotonic() - started >= timeout_seconds:
+                    raise PremergeError("合入前重测超时（600 秒）")
+                if os.fstat(log_file.fileno()).st_size > 16 * 1024 * 1024:
+                    raise PremergeError("合入前重测输出超过 16 MiB，已停止")
+                try:
+                    proc.wait(timeout=0.2)
+                except subprocess.TimeoutExpired:
+                    continue
+        finally:
+            try:
+                if proc.poll() is None:
+                    _kill_process_tree(proc)
+                    try:
+                        proc.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=3)
+            finally:
+                unregister_child_proc(proc)
+        log_file.seek(0, os.SEEK_END)
+        size = log_file.tell()
+        if size > 16 * 1024 * 1024:
+            raise PremergeError("合入前重测输出超过 16 MiB")
+        log_file.seek(max(0, size - 32_000))
+        text = _decode_proc_output(log_file.read())[-16_000:]
+    return int(proc.returncode if proc.returncode is not None else -1), text
+
+
+def _run_candidate_via_runner(command: list[str], candidate: Path,
+                              allowed: list[str] | None,
+                              stop_event: Event | None,
+                              extra_env: dict[str, str] | None,
+                              timeout_seconds: int = 600) -> tuple[int, str]:
+    """经 Runner 在候选 worktree 执行验收命令；不可用时 fail closed。"""
+    from orcsy.runtime.runner import RunnerError, RunnerUnavailable, run_via_runner
+
+    if stop_event is not None and stop_event.is_set():
+        raise PremergeError("任务已停止，合入前重测取消")
+    try:
+        result = run_via_runner(
+            command, cwd=candidate, timeout=timeout_seconds,
+            env=dict(extra_env or {}), allowed_commands=allowed,
+            stop_event=stop_event)
+    except RunnerUnavailable as exc:
+        raise PremergeError(
+            f"Runner 不可用：{exc}。已配置 Runner，合入前重测不会退回 App 进程执行。"
+        ) from exc
+    except RunnerError as exc:
+        raise PremergeError(f"合入前重测 Runner 执行失败：{exc}") from exc
+    text = result.stdout + (("\n[stderr]\n" + result.stderr) if result.stderr else "")
+    text = text[-16_000:]
+    if result.cancelled or (stop_event is not None and stop_event.is_set()):
+        raise PremergeError("任务已停止，合入前重测取消")
+    if result.error:
+        raise PremergeError(f"合入前重测执行失败：{result.error}")
+    if result.timed_out:
+        raise PremergeError("合入前重测超时（600 秒）")
+    return result.code, text
+
+
 def verify_candidate(repo: Git, base_branch: str, source_ref: str,
                      command: list[str], allowed: list[str] | None,
                      stop_event: Event | None = None,
@@ -53,12 +163,10 @@ def verify_candidate(repo: Git, base_branch: str, source_ref: str,
     ok, reason = check_command_allowed(command, allowed)
     if not ok:
         raise PremergeError(reason)
-    # The command would run inside the App process: with a Runner configured that
-    # bypasses its isolation boundary, so refuse before creating the candidate.
-    from orcsy.runtime.runner import app_side_exec_refusal
-    refusal = app_side_exec_refusal("合入前重测命令")
-    if refusal:
-        raise PremergeError(refusal + "请关闭合入前重测（premerge_test_enabled）或显式放行。")
+    from orcsy.runtime.runner import app_side_exec_allowed, get_runner
+    # 配置了 Runner 且未显式放行时，候选命令在 Runner 内执行（fail closed）；
+    # 显式放行/本地模式保持原有 App 内 subprocess 行为。
+    use_runner = get_runner() is not None and not app_side_exec_allowed()
     if stop_event is not None and stop_event.is_set():
         raise PremergeError("任务已停止，合入前重测取消")
     if not repo.has_commits():
@@ -80,8 +188,7 @@ def verify_candidate(repo: Git, base_branch: str, source_ref: str,
     if not main_sha or not source_sha:
         raise PremergeError("主分支或任务提交不存在")
 
-    with tempfile.TemporaryDirectory(prefix="orcsy-premerge-") as td:
-        candidate = Path(td) / "candidate"
+    with _candidate_dir(repo, use_runner) as candidate:
         repo.run("worktree", "add", "--detach", str(candidate), main_sha)
         try:
             wt = Git(candidate)
@@ -90,55 +197,16 @@ def verify_candidate(repo: Git, base_branch: str, source_ref: str,
             except GitError as exc:
                 raise PremergeConflict(f"候选代码与最新主分支冲突：{exc}") from exc
             candidate_tree = wt.run("write-tree")
-            env = _augmented_env()
-            env.update(extra_env or {})
-            command = _resolve_new_install(command)
-            with tempfile.TemporaryFile() as log_file:
-                try:
-                    proc = subprocess.Popen(
-                        command, cwd=candidate, env=env, shell=False,
-                        stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT,
-                        startupinfo=_windows_startupinfo(),
-                        creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-                        | getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                    )
-                except OSError as exc:
-                    raise PremergeError(f"重测命令无法启动：{exc}") from exc
-                register_child_proc(proc)
-                started = time.monotonic()
-                try:
-                    while proc.poll() is None:
-                        if stop_event is not None and stop_event.is_set():
-                            raise PremergeError("任务已停止，合入前重测取消")
-                        if time.monotonic() - started >= 600:
-                            raise PremergeError("合入前重测超时（600 秒）")
-                        if os.fstat(log_file.fileno()).st_size > 16 * 1024 * 1024:
-                            raise PremergeError("合入前重测输出超过 16 MiB，已停止")
-                        try:
-                            proc.wait(timeout=0.2)
-                        except subprocess.TimeoutExpired:
-                            continue
-                finally:
-                    try:
-                        if proc.poll() is None:
-                            _kill_process_tree(proc)
-                            try:
-                                proc.wait(timeout=3)
-                            except subprocess.TimeoutExpired:
-                                proc.kill()
-                                proc.wait(timeout=3)
-                    finally:
-                        unregister_child_proc(proc)
-                log_file.seek(0, os.SEEK_END)
-                size = log_file.tell()
-                if size > 16 * 1024 * 1024:
-                    raise PremergeError("合入前重测输出超过 16 MiB")
-                log_file.seek(max(0, size - 32_000))
-                text = _decode_proc_output(log_file.read())[-16_000:]
+            if use_runner:
+                returncode, text = _run_candidate_via_runner(
+                    command, candidate, allowed, stop_event, extra_env)
+            else:
+                returncode, text = _run_candidate_local(
+                    command, candidate, stop_event, extra_env)
             if stop_event is not None and stop_event.is_set():
                 raise PremergeError("任务已停止，合入前重测取消")
-            if proc.returncode != 0:
-                raise PremergeError(f"合入前重测失败（退出码 {proc.returncode}）：{text[-2000:]}")
+            if returncode != 0:
+                raise PremergeError(f"合入前重测失败（退出码 {returncode}）：{text[-2000:]}")
             if (wt.rev_parse("HEAD") != main_sha or wt.run("write-tree") != candidate_tree
                     or wt.run("diff")):
                 raise PremergeError("重测命令修改了候选代码或 Git 索引，拒绝合入未经验证的变更")

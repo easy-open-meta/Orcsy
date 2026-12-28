@@ -22,7 +22,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import orcsy.security.egress as egress
+import httpx  # noqa: E402
+
+import orcsy.security.egress as egress  # noqa: E402
 from orcsy import alerts
 from orcsy.config import AppConfig, MaskingConfig, alert_to_yaml, parse_alerts_config
 from orcsy.security.masking import configure as configure_masking
@@ -224,8 +226,22 @@ class _HookHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
 
+def _send_webhook_retry(cfg: AppConfig, payload: str, *, kind: str,
+                        event_id: str) -> None:
+    """回环偶发 RST：仅对传输层异常重试；HTTP 5xx/4xx 业务异常原样抛出。"""
+    last: Exception | None = None
+    for attempt in range(10):
+        try:
+            alerts.send_webhook(cfg, payload, kind=kind, event_id=event_id)
+            return
+        except httpx.TransportError as exc:
+            last = exc
+            time.sleep(0.25 * (attempt + 1))
+    raise last  # type: ignore[misc]
+
+
 def check_webhook_channel() -> None:
-    server = ThreadingHTTPServer(("127.0.0.1", 5311), _HookHandler)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _HookHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -235,7 +251,7 @@ def check_webhook_channel() -> None:
         cfg.alerts.webhook.secret = "hook-secret"
         _HookHandler.status = 200
         _HookHandler.records.clear()
-        alerts.send_webhook(cfg, '{"id":"e1"}', kind="test", event_id="e1")
+        _send_webhook_retry(cfg, '{"id":"e1"}', kind="test", event_id="e1")
         rec = _HookHandler.records[0]
         assert rec["body"] == b'{"id":"e1"}'
         assert rec["headers"].get("x-orcsy-event") == "test"
@@ -250,7 +266,7 @@ def check_webhook_channel() -> None:
 
         _HookHandler.status = 500
         try:
-            alerts.send_webhook(cfg, "{}", kind="test", event_id="e2")
+            _send_webhook_retry(cfg, "{}", kind="test", event_id="e2")
         except alerts._NonRetryableError as e:
             raise AssertionError("5xx 应可重试而不是 NonRetryable") from e
         except RuntimeError:
@@ -260,7 +276,7 @@ def check_webhook_channel() -> None:
 
         _HookHandler.status = 404
         try:
-            alerts.send_webhook(cfg, "{}", kind="test", event_id="e3")
+            _send_webhook_retry(cfg, "{}", kind="test", event_id="e3")
         except alerts._NonRetryableError:
             pass
         else:

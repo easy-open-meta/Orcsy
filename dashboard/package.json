@@ -1,12 +1,13 @@
 {
   "name": "task-arranger-dashboard",
   "private": true,
-  "version": "0.45.0",
+  "version": "0.46.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "typecheck": "vue-tsc --noEmit -p tsconfig.json",
-    "build": "npm run typecheck && vite build"
+    "build": "npm run typecheck && vite build",
+    "test": "vitest run"
   },
   "dependencies": {
     "naive-ui": "^2.45.3",
@@ -19,6 +20,7 @@
     "unplugin-vue-components": "^32.1.0",
     "vite": "^7.3.7",
     "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^5.1.2",
     "vue-tsc": "^3.4.1"
   }
 }

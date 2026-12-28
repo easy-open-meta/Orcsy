@@ -21,13 +21,13 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from _net_helpers import server_port  # noqa: E402
 
 from orcsy.config import AppConfig, LLMConfig, WebConfig
 from orcsy.runtime.scheduler import Scheduler
 from orcsy.web import AppState, make_server
-
-# 每个用例独立端口：Windows 上监听 socket 关闭后的复用有竞态，串端口最稳
-PORTS = (5199, 5201, 5203)
 
 
 def req(port: int, path: str, body: dict | None = None,
@@ -62,7 +62,7 @@ def make_state(tmp: Path, auth_password: str, log_file: Path | None) -> AppState
     cfg_file.write_text("llm: {}\n", encoding="utf-8")
     cfg = AppConfig(
         llm=LLMConfig(api_key="k", base_url="http://localhost:9", model="fake"),
-        web=WebConfig(host="127.0.0.1", port=PORTS[0], open_browser=False,
+        web=WebConfig(host="127.0.0.1", port=0, open_browser=False,
                       auth_password=auth_password),
         source_path=cfg_file,
     )
@@ -70,28 +70,31 @@ def make_state(tmp: Path, auth_password: str, log_file: Path | None) -> AppState
                     log_path=str(log_file) if log_file else None)
 
 
-def start(port: int, state: AppState) -> None:
-    server = make_server(state, "127.0.0.1", port)
+def start(state: AppState) -> int:
+    server = make_server(state, "127.0.0.1", 0)
+    port = server_port(server)
+    state.config.web.port = port
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    return port
 
 
 def check_unauth(tmp: Path, log_file: Path) -> None:
     log_file.write_text("第一行\n第二行 LOG-MARKER-42\n", encoding="utf-8")
-    start(PORTS[0], make_state(tmp, "", log_file))
-    code, _, body = req(PORTS[0], "/api/logs")
+    port = start(make_state(tmp, "", log_file))
+    code, _, body = req(port, "/api/logs")
     assert code == 200 and body.get("ok") is True, (code, body)
     assert "LOG-MARKER-42" in body.get("log_tail", ""), body.get("log_tail", "")[:120]
     print("ok: /api/logs 回日志尾部（含最新标记）")
 
 
 def check_auth(tmp: Path) -> None:
-    start(PORTS[1], make_state(tmp, "pw-logs", None))
-    code, headers, _ = req(PORTS[1], "/api/logs")
+    port = start(make_state(tmp, "pw-logs", None))
+    code, headers, _ = req(port, "/api/logs")
     assert code == 401, (code, headers)
-    code, h, body = req(PORTS[1], "/api/login", {"password": "pw-logs"})
+    code, h, body = req(port, "/api/login", {"password": "pw-logs"})
     assert code == 200 and body.get("ok") is True, (code, body)
     ck = (h.get("Set-Cookie") or "").split(";")[0]
-    code, _, body = req(PORTS[1], "/api/logs", cookie=ck)
+    code, _, body = req(port, "/api/logs", cookie=ck)
     assert code == 200 and body.get("ok") is True, (code, body)
     print("ok: 开鉴权时 /api/logs 未登录 401、登录后 200")
 
@@ -101,8 +104,8 @@ def check_missing_file(tmp: Path) -> None:
     sub.mkdir(parents=True, exist_ok=True)
     # 显式指定一个不存在的日志路径：不能依赖进程级 logger/配置目录里是否恰好
     # 有历史 logs/orcsy.log，否则在开发机上会读到旧日志导致误报。
-    start(PORTS[2], make_state(sub, "", sub / "missing.log"))
-    code, _, body = req(PORTS[2], "/api/logs")
+    port = start(make_state(sub, "", sub / "missing.log"))
+    code, _, body = req(port, "/api/logs")
     assert code == 200 and body.get("ok") is True and body.get("log_tail") == "", (code, body)
     print("ok: 日志文件不存在 → 空串不报错")
 

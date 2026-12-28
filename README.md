@@ -8,7 +8,7 @@ English | [简体中文](README.zh-CN.md)
 
 Orcsy is a self-hosted multi-agent task orchestrator. It turns Markdown tasks — or open Issues from GitHub / Gitee / GitLab / Gitea — into isolated git-worktree changes, then runs independent review, real tests and deterministic quality gates before the final human-approved commit.
 
-![version](https://img.shields.io/badge/version-0.45.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
+![version](https://img.shields.io/badge/version-0.46.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
 
 [Live Demo](https://orcsy-demo.oscode.top) (password: `demo`) · [Download](https://github.com/easy-open-meta/Orcsy/releases/latest) · [User Guide](docs/user-guide.md) · [Docker Compose](docker-compose.yml) · [Architecture](docs/architecture.md)
 
@@ -84,7 +84,7 @@ docker compose up -d --build
 
 - Data lives in `./orcsy-data` (`/data`), repositories in `./projects` (`/projects`).
 - Compose starts two containers from the same image: **`orcsy`** (dashboard, scheduler, LLM calls, `/data`) and **`orcsy-runner`** (executes `run_command`; sees `/projects` only, never `/data`). If Runner is unavailable, `run_command` fails closed.
-- Paths not migrated to Runner yet (`dev_server_start`, external harnesses, CI gates, pre-merge retests, eval acceptance) also **fail closed** when Runner is configured; trusted deployments can opt out with `ORCSY_RUNNER_ALLOW_APP_SIDE_EXEC=1`.
+- CI gate steps, pre-merge re-tests and eval acceptance commands run inside the Runner (within `/projects`) via its socket, and **fail closed** if the Runner is unavailable. Paths not migrated to the Runner yet (`dev_server_start`, external harnesses) also **fail closed** when Runner is configured; trusted deployments can opt out with `ORCSY_RUNNER_ALLOW_APP_SIDE_EXEC=1`.
 - A non-loopback bind requires `web.auth_password`: first start generates `/data/config.yaml`, then refuses to run until you set a strong password and restart. Passwords can be changed in Settings afterwards.
 - One-shot external scheduling: `docker run --rm -v "$PWD/orcsy-data:/data" -v "$PWD/projects:/projects" orcsy:latest run --once`.
 - Extend the toolchain (e.g. Node) with a small `FROM orcsy:latest` `Dockerfile.custom`; see the [User Guide](docs/user-guide.md) for mounts, SSH/HTTPS push credentials, upgrades and troubleshooting.

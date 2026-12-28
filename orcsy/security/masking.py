@@ -250,7 +250,9 @@ class MaskingSession:
                                     hits += n
                 for tc in m.get("tool_calls") or []:
                     fn = tc.get("function") if isinstance(tc, dict) else None
-                    args = fn.get("arguments") if fn else None
+                    if not isinstance(fn, dict):
+                        continue
+                    args = fn.get("arguments")
                     if isinstance(args, str):
                         a2, n = self.mask_text(args)
                         if n:

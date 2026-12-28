@@ -9,19 +9,14 @@ from __future__ import annotations
 import copy
 import os
 import shutil
-import sys
 import tempfile
 import threading
+import time
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-_stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
-if callable(_stdout_reconfigure):
-    _stdout_reconfigure(encoding="utf-8", errors="replace")
-
+import _bootstrap  # noqa: F401
 import yaml
 
 import orcsy.security.egress as E
@@ -284,10 +279,11 @@ def check_tool_url() -> None:
         ]
         ctx = ToolContext(root=root, knowledge_refs=refs)
         last = ""
-        for _ in range(3):  # Windows 回环偶发 RST，重试至多 3 次
+        for attempt in range(10):  # Windows 回环偶发 RST：带退避重试
             last = dispatch_tool(ctx, "read_knowledge", {"id": "page"})
             if not last.startswith("错误：请求失败"):
                 break
+            time.sleep(0.25 * (attempt + 1))
         assert "Doc Title" in last and "Reference body text" in last, last
         assert "evil()" not in last and "b{}" not in last, last
         assert EXTERNAL_TOOL_CONTENT_NOTICE in last and ctx.external_content_seen
@@ -296,10 +292,11 @@ def check_tool_url() -> None:
         # 注入内容：命中硬规则并标记 taint
         ctx2 = ToolContext(root=root, knowledge_refs=refs)
         last = ""
-        for _ in range(3):
+        for attempt in range(10):
             last = dispatch_tool(ctx2, "read_knowledge", {"id": "inject"})
             if not last.startswith("错误：请求失败"):
                 break
+            time.sleep(0.25 * (attempt + 1))
         assert "suspected injection patterns" in last, last
         assert ctx2.injection_suspected is True
         print("ok: read_knowledge URL（egress 拒绝/SSRF 拒绝/HTML 转文本/不可信声明/注入扫描）")

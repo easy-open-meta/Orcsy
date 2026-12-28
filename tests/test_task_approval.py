@@ -11,16 +11,11 @@ from __future__ import annotations
 
 import json
 import shutil
-import sys
 import tempfile
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-_stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)  # GBK 控制台打不出 ✅ 等字符
-if callable(_stdout_reconfigure):
-    _stdout_reconfigure(encoding="utf-8", errors="replace")
+import _bootstrap  # noqa: F401
 
 import orcsy.tasks.approval as ta
 import orcsy.tasks.comments as tc

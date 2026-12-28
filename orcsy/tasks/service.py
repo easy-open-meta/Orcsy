@@ -19,6 +19,7 @@ import json
 import re
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from orcsy.runtime.logging_setup import get_logger
 from orcsy.runtime.session_bus import cleanup_if_finished
@@ -270,9 +271,11 @@ def create_or_update_task(agents: dict, data: dict) -> dict:
         raise ValueError("任务不能依赖自身")
     if depends_on:
         agent = agents.get(project)
-        known = {p.stem for p in agent.tasks_dir.glob("*.md")} if agent and agent.tasks_dir.is_dir() else set()
-        done_dir = agent.tasks_dir / "done" if agent else None
-        if done_dir and done_dir.is_dir():
+        if agent is None:
+            raise ValueError(f"项目不存在：{project}")
+        known = {p.stem for p in agent.tasks_dir.glob("*.md")} if agent.tasks_dir.is_dir() else set()
+        done_dir = agent.tasks_dir / "done"
+        if done_dir.is_dir():
             known |= {p.stem for p in done_dir.glob("*.md")}
         missing = [d for d in depends_on if d not in known]
         if missing:
@@ -628,7 +631,7 @@ def get_task(agents: dict, params: dict) -> dict:
             "version_token": task_version_token(path, t.status)}
 
 
-def requeue_qa_blocked_tasks(project: object, new_cap: int) -> list[str]:
+def requeue_qa_blocked_tasks(project: Any, new_cap: int) -> list[str]:
     """QA 回归上限调高后，把因轮次超限受阻的任务自动重新入队。
 
     只处理 ``status=blocked`` 且 ``qa_round < new_cap`` 的任务；历史任务

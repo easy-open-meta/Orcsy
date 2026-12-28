@@ -10,6 +10,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -46,7 +47,7 @@ def http_request(port: int, path: str, method: str = "GET",
         data = json.dumps(body).encode("utf-8")
     last_err = None
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    for _ in range(4):
+    for attempt in range(12):
         req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
         try:
             with opener.open(req, timeout=10) as resp:
@@ -59,6 +60,7 @@ def http_request(port: int, path: str, method: str = "GET",
             return e.code, e.headers, res_json
         except (ConnectionResetError, TimeoutError, OSError) as e:
             last_err = e
+            time.sleep(0.25 * (attempt + 1))
     if last_err:
         raise last_err
     raise RuntimeError("请求失败")

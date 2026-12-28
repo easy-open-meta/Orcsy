@@ -178,12 +178,6 @@ def _task_outcome(project: Path, task_id: str) -> tuple[str, str]:
 def _run_acceptance(command: list[str], cwd: Path,
                     allowed_commands: list[str] | None = None) -> dict:
     started = time.monotonic()
-    # 验收命令在 App 进程内执行：配置了 Runner 即绕过隔离，按未通过处理（见 runner.py）
-    from orcsy.runtime.runner import app_side_exec_refusal
-    refusal = app_side_exec_refusal("评测验收命令")
-    if refusal:
-        return {"command": list(command), "exit_code": None, "passed": False,
-                "duration_seconds": 0.0, "output": refusal}
     if allowed_commands is not None:
         from orcsy.tools.cmd import check_command_allowed
         ok, reason = check_command_allowed(command, allowed_commands)
@@ -191,6 +185,15 @@ def _run_acceptance(command: list[str], cwd: Path,
             return {"command": list(command), "exit_code": None, "passed": False,
                     "duration_seconds": 0.0,
                     "output": f"验收命令不在项目命令白名单内：{reason}"}
+    from orcsy.runtime.runner import app_side_exec_allowed, get_runner
+    if get_runner() is not None and not app_side_exec_allowed():
+        return _run_acceptance_via_runner(command, cwd, allowed_commands, started)
+    return _run_acceptance_local(command, cwd, started)
+
+
+def _run_acceptance_local(command: list[str], cwd: Path,
+                          started: float) -> dict:
+    """未配置 Runner（或显式放行）时在 App 进程内执行验收命令。"""
     try:
         proc = subprocess.run(
             command, cwd=cwd, shell=False, stdin=subprocess.DEVNULL,
@@ -210,6 +213,39 @@ def _run_acceptance(command: list[str], cwd: Path,
         return {"command": list(command), "exit_code": None, "passed": False,
                 "duration_seconds": round(time.monotonic() - started, 2),
                 "output": f"验收命令超时（>{ACCEPTANCE_TIMEOUT}s）"}
+
+
+def _run_acceptance_via_runner(command: list[str], cwd: Path,
+                               allowed_commands: list[str] | None,
+                               started: float) -> dict:
+    """Runner 执行分支：验收命令在 Runner 内运行，不可用时 fail closed。"""
+    from orcsy.runtime.runner import RunnerError, RunnerUnavailable, run_via_runner
+
+    def _failed(output: str) -> dict:
+        return {"command": list(command), "exit_code": None, "passed": False,
+                "duration_seconds": round(time.monotonic() - started, 2),
+                "output": redact_text(output[-MAX_ACCEPTANCE_OUTPUT:],
+                                      MAX_ACCEPTANCE_OUTPUT)}
+
+    try:
+        result = run_via_runner(
+            command, cwd=cwd, timeout=ACCEPTANCE_TIMEOUT,
+            allowed_commands=allowed_commands)
+    except RunnerUnavailable as exc:
+        return _failed(f"Runner 不可用：{exc}。已配置 Runner，验收命令不会退回 App 进程执行。")
+    except RunnerError as exc:
+        return _failed(f"Runner 执行失败：{exc}")
+    out = result.stdout + (("\n[stderr]\n" + result.stderr) if result.stderr else "")
+    if result.cancelled:
+        return _failed("验收命令已取消")
+    if result.error:
+        return _failed(f"Runner 执行失败：{result.error}")
+    if result.timed_out:
+        return _failed(f"验收命令超时（>{ACCEPTANCE_TIMEOUT}s）")
+    return {"command": list(command), "exit_code": result.code,
+            "passed": result.code == 0,
+            "duration_seconds": round(time.monotonic() - started, 2),
+            "output": redact_text(out[-MAX_ACCEPTANCE_OUTPUT:], MAX_ACCEPTANCE_OUTPUT)}
 
 
 def build_report(manifest: EvalManifest, *, project: Path | None = None,

@@ -13,11 +13,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-_stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
-if callable(_stdout_reconfigure):
-    _stdout_reconfigure(encoding="utf-8", errors="replace")
+import _bootstrap  # noqa: F401
 
 from orcsy.runtime.runner import RunnerClient, set_runner_for_tests
 from orcsy.security.process_guard import (

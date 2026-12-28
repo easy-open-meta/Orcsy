@@ -9,13 +9,13 @@ from pathlib import (
 )
 
 from orcsy.config import ProjectQualityConfig, assert_review_model_distinct, review_enabled_for
-from orcsy.executor.types import TaskResult
+from orcsy.executor.types import TaskResult, _ExecutorBase
 from orcsy.git.ops import Git, GitError
 from orcsy.tasks.control import get_task_controls
 from orcsy.tasks.model import Task, append_progress
 
 
-class ExecutorGatesMixin:
+class ExecutorGatesMixin(_ExecutorBase):
     """TaskExecutor 的 gates 领域方法集；由 executor.TaskExecutor 继承组合。"""
 
     def _review_active(self) -> tuple[bool, str]:

@@ -40,7 +40,8 @@ export function normalizeTierCapability(raw: unknown): TierCapability {
   const supported = !!r.supported && values.length > 0
   return {
     supported,
-    needsThinking: !!r.needs_thinking,
+    // 后端/模型列表用 snake_case（needs_thinking）；本地已归一对象为 camelCase（needsThinking）
+    needsThinking: !!(r.needs_thinking ?? r.needsThinking),
     param: String(r.param ?? ''),
     values: supported ? values : [],
   }

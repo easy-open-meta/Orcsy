@@ -213,7 +213,7 @@ class SecretStore:
         self._legacy_probed.add(key)
         try:
             keyring.delete_password(_SERVICE, key)
-        except keyring.errors.PasswordDeleteError:
+        except keyring.errors.PasswordDeleteError:  # pyright: ignore[reportAttributeAccessIssue] — keyring 运行时暴露 errors 子模块，类型桩未声明
             pass  # 同时启动的另一个实例刚接管过，两边各持一份作用域副本
         except Exception as e:  # noqa: BLE001
             log.warning("旧版全局凭据条目删除失败，可在系统凭据管理器中手动删除：%s", e)

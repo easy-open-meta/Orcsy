@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from ..config import ApprovalProviderConfig
-from .base import ProviderDecision, ProviderError, ProviderHandle
+from .base import ApprovalProvider, ProviderDecision, ProviderError, ProviderHandle
 from .dingtalk import DingTalkProvider
 from .fake import FakeProvider
 from .feishu import FeishuProvider
@@ -51,7 +51,7 @@ class UnimplementedProvider:
         return
 
 
-def build_provider(name: str, config: ApprovalProviderConfig):
+def build_provider(name: str, config: ApprovalProviderConfig) -> ApprovalProvider:
     """按 ``config.type`` 实例化 Provider；未知类型返回 fail-closed 占位。"""
     cls = _PROVIDERS.get(str(getattr(config, "type", "") or "").lower())
     if cls is None:

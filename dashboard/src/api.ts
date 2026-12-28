@@ -1838,6 +1838,19 @@ export const api = {
       error?: string
     }>,
   config: (p: Record<string, unknown>) => post('/api/config', p),
+  /** 配置场景预设（T-04）：3 档只读模板元信息与开关差异 */
+  settingsProfiles: () => get('/api/settings/profiles') as Promise<{
+    ok: boolean; recommended: string; message?: string
+    profiles: {
+      name: string; title: string; description: string; recommended: boolean
+      toggles: Record<string, boolean>; enabled: string[]; disabled: string[]
+      budget_defaults: Record<string, number>; project_defaults: Record<string, any>
+    }[]
+  }>,
+  /** 应用配置场景预设：保留已有 API Key / 凭据引用与 projects 列表，写审计 */
+  applySettingsProfile: (profile: string) => post('/api/settings/apply-profile', { profile }) as Promise<{
+    ok: boolean; profile: string; message?: string; applied?: Record<string, any>
+  }>,
   /** 预算汇率「立即更新」：自动模式下强制重新获取，返回当前生效汇率 */
   budgetRefreshExchangeRate: () => post('/api/budget/exchange-rate/refresh', {}) as Promise<{
     ok: boolean; refreshed?: boolean; message?: string;

@@ -143,7 +143,7 @@ def extract_title(body: str) -> str:
     return text or (body or "").strip()
 
 
-def resolve_assignee(agent: object, mentions: list[str]) -> str:
+def resolve_assignee(agent: Any, mentions: list[str]) -> str:
     """由 @ 成员数决定 assignee：0/≥2 → 空（PM 拆单）；恰 1 → 该成员（小组模式）。
 
     单兵模式恒空：唯一候选是「项目 Agent」，而单兵路由的 assignee 守卫会跳过
@@ -172,7 +172,7 @@ def _is_progress_cmd(body: str) -> bool:
     return rest == "" or rest[0].isspace() or rest[0] == "@"
 
 
-def _last_progress(task: object) -> str:
+def _last_progress(task: Any) -> str:
     """任务正文「## 执行进度」节最后一条（去时间戳），无进度返回空串。"""
     body = task.description or ""
     marker = f"\n{PROGRESS_HEADING}\n"
@@ -189,7 +189,7 @@ def _last_progress(task: object) -> str:
     return last[2:].strip() if last.startswith("- ") else last
 
 
-def _member_progress(agent: object, member_id: str) -> list[dict]:
+def _member_progress(agent: Any, member_id: str) -> list[dict]:
     """该成员当前未完成任务的进度摘要（标题/状态/最近进度）。"""
     tasks_dir = Path(agent.tasks_dir)
     out: list[dict] = []
@@ -204,7 +204,7 @@ def _member_progress(agent: object, member_id: str) -> list[dict]:
     return out
 
 
-def _query_progress(agent: object, project: str, body: str, author: dict) -> dict:
+def _query_progress(agent: Any, project: str, body: str, author: dict) -> dict:
     """`/进度 @成员`：确定性读任务文件汇总成员进度，回一条 progress 系统消息。"""
     rest = body.strip()[len(_PROGRESS_CMD):].strip()
     if not rest:
@@ -244,7 +244,7 @@ def _task_created_text(title: str, task_id: str, assignee: str,
     return f"已创建任务 {task_id}「{title}」，{who}。"
 
 
-def _bridge_advice(agent: object, project: str, task_id: str,
+def _bridge_advice(agent: Any, project: str, task_id: str,
                    body: str, author: dict, mentions: list[str]) -> None:
     """≥2 个 @：把人类消息写进任务评论线程并触发 #11 的 @Agent 只读建议。
 

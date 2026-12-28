@@ -32,14 +32,35 @@ def cmd_init(args: argparse.Namespace) -> int:
     print(f"初始化 orcsy 目录：{root}")
 
     config_path = root / CONFIG_NAME
+    profile = str(getattr(args, "profile", "") or "").strip()
+    if profile and getattr(args, "no_config", False):
+        print("  --profile 与 --no-config 不能同时使用（--no-config 不生成 config.yaml）")
+        return 1
     if getattr(args, "no_config", False):
         # 安装器「初始化示例任务」走这里：只落模板；config 由应用首次启动自动生成
         print("  跳过 config.yaml（应用首次启动时会在默认数据目录自动生成）")
     elif config_path.exists():
         print(f"  跳过（已存在）：{config_path}")
+    elif profile:
+        # 按场景预设生成标准 config.yaml（字段仍为常规配置，无额外版本/私有段）
+        from orcsy.config import load_config, save_config
+        from orcsy.config.profiles import apply_profile, describe_profile
+
+        config_path.write_text(CONFIG_EXAMPLE, encoding="utf-8")
+        try:
+            cfg = load_config(config_path, require_api_key=False)
+            cfg.source_path = config_path
+            save_config(apply_profile(cfg, profile))
+        except ValueError as e:
+            config_path.unlink(missing_ok=True)
+            print(f"配置预设无效：{e}")
+            return 1
+        spec = describe_profile(profile)
+        print(f"  已生成：{config_path}（预设：{spec['name']} — {spec['title']}）")
     else:
         config_path.write_text(CONFIG_EXAMPLE, encoding="utf-8")
         print(f"  已生成：{config_path}")
+        print("  提示：可用 --profile personal_fast|intranet_trusted|strict_team 生成场景预设配置")
 
     # 任务/指引模板落到数据目录作参考样本（不覆盖已有），往项目 tasks/ 里复制即可用
     _write_templates(root)

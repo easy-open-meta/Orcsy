@@ -8,11 +8,13 @@
 - 未配置时保持旧的本地 subprocess 行为，单容器/单机升级不受影响。
 
 App 侧执行策略（同样只在配置了 Runner 时生效）：Runner 的边界是「项目代码只在
-Runner 内执行」。还没有迁移到 Runner 的路径——后台开发服务、外部 Harness、CI 门禁、
-合入前重测、评测验收——一旦在 App 进程里启动项目命令就绕过了这层隔离，所以统一
-fail closed（app_side_exec_refusal）；App 自己的 git 操作也不再执行仓库钩子
-（_disable_git_hooks）。部署方确认项目可信时，可用 ORCSY_RUNNER_ALLOW_APP_SIDE_EXEC=1
-显式放行，恢复旧行为。
+Runner 内执行」。已经迁入 Runner 的路径——run_command、LSP、CI 门禁（ci_gate）、
+合入前重测（premerge）、评测验收（evaluation）——统一经 RunnerClient / run_via_runner
+在 Runner 内执行，Runner 不可用时 fail closed（RunnerUnavailable），绝不静默回退到
+App 侧。仍未迁移的路径——后台开发服务（dev_server_start）、外部 Harness——一旦在 App
+进程里启动项目命令就绕过了这层隔离，所以统一 fail closed（app_side_exec_refusal）；
+App 自己的 git 操作也不再执行仓库钩子（_disable_git_hooks）。部署方确认项目可信时，
+可用 ORCSY_RUNNER_ALLOW_APP_SIDE_EXEC=1 显式放行，恢复旧行为。
 
 协议是单行 JSON：请求 {action: run|cancel|ping, ...}，响应 {ok, result|error}。
 Unix socket 供 Docker 使用；TCP 仅用于本机测试/源码模式的显式启用。
@@ -637,6 +639,38 @@ class RunnerClient:
         self._cancel(job_id)
 
 
+def _truncate_runner_output(text: str, limit: int) -> str:
+    """按字节上限截断 Runner 输出，并附截断提示。"""
+    if limit <= 0 or len(text.encode("utf-8")) <= limit:
+        return text
+    return text[:limit] + "\n…（Runner 输出过长，已截断）"
+
+
+def run_via_runner(command: list[str], *, cwd: str | Path, timeout: int,
+                   env: dict[str, str] | None = None,
+                   allowed_commands: list[str] | None = None,
+                   stop_event: object | None = None,
+                   transaction_id: str = "",
+                   max_output_bytes: int = MAX_OUTPUT_BYTES) -> RunnerResult:
+    """按当前全局 Runner 配置执行 argv；未配置或不可用时抛 RunnerUnavailable。
+
+    供 CI 门禁、合入前重测、评测验收等已迁入 Runner 的路径复用：命令在 Runner
+    的 /projects 边界内执行，输出按 max_output_bytes 截断，stop_event 会转发为
+    cancel 请求；任何失败都不回退 App 侧执行（fail closed）。
+    """
+    client = get_runner()
+    if client is None:
+        raise RunnerUnavailable("未配置 Runner（ORCSY_RUNNER_SOCKET 为空）")
+    result = client.run(
+        command, cwd=cwd, timeout=timeout, env=env,
+        allowed_commands=allowed_commands, stop_event=stop_event,
+        transaction_id=transaction_id)
+    if max_output_bytes and max_output_bytes > 0:
+        result.stdout = _truncate_runner_output(result.stdout, max_output_bytes)
+        result.stderr = _truncate_runner_output(result.stderr, max_output_bytes)
+    return result
+
+
 _CLIENT: RunnerClient | None = None
 _CLIENT_LOCK = threading.Lock()
 _HEALTH_CACHE: dict[str, Any] | None = None
@@ -799,6 +833,7 @@ __all__ = [
     "app_side_exec_refusal",
     "configure_from_env",
     "get_runner",
+    "run_via_runner",
     "runner_health",
     "serve",
     "set_runner_for_tests",

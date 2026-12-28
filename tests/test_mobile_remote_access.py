@@ -170,15 +170,16 @@ def _read_raw(port: int, path: str, headers: dict | None = None) -> tuple[str, b
     """读非 JSON 响应（图标/二维码），返回 (content_type, body)。
     Windows 本机回环偶发 ConnectionResetError，重试三次（e2e_web 同款）。"""
     last_err: Exception | None = None
-    for _ in range(3):
+    for attempt in range(10):
         url = f"http://127.0.0.1:{port}{path}"
-        req = urllib.request.Request(url, headers=headers or {})
+        req = urllib.request.Request(url, headers={"Connection": "close",
+                                                   **(headers or {})})
         try:
             with urllib.request.urlopen(req, timeout=10) as resp:
                 return resp.headers["Content-Type"], resp.read()
-        except ConnectionResetError as e:
+        except (ConnectionResetError, TimeoutError, OSError) as e:
             last_err = e
-            continue
+            time.sleep(0.25 * (attempt + 1))
     raise last_err  # type: ignore[misc]
 
 

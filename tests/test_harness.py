@@ -14,11 +14,7 @@ import threading
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-_stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)  # GBK 控制台打不出 ✅ 等字符
-if callable(_stdout_reconfigure):
-    _stdout_reconfigure(encoding="utf-8", errors="replace")
+import _bootstrap  # noqa: F401
 
 from orcsy.config import load_config, resolve_project_team_members, save_config
 from orcsy.integrations.harness import HarnessError, HarnessSpec, preflight_harness, run_harness, validate_harness_spec

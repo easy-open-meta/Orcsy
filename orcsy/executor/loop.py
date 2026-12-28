@@ -8,6 +8,7 @@ from pathlib import (
 )
 
 from orcsy.executor.types import READONLY_VERIFY_ROLES as READONLY_VERIFY_ROLES
+from orcsy.executor.types import _ExecutorBase
 from orcsy.git.worktree import WORKTREE_DIR as WORKTREE_DIR
 from orcsy.integrations.mirrors import decorate_skill_body
 from orcsy.llm import AgentResponse, finish_response
@@ -25,7 +26,7 @@ from orcsy.tools import (
 from orcsy.tools.memory import LONG_TERM_FILE
 
 
-class ExecutorLoopMixin:
+class ExecutorLoopMixin(_ExecutorBase):
     """TaskExecutor 的 Agent 循环、提示词构建与外部 Harness 执行 mixin。"""
 
     def _agent_loop(self, task: Task, guide_content: str, skills: list[Skill],

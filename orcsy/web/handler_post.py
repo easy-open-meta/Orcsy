@@ -204,8 +204,13 @@ class WebPostMixin(BaseHTTPRequestHandler):
                 self._json(self.state.archive_project_now(body))
             elif path == "/api/storage/probe":
                 self._json(self.state.storage_probe(body))
-            elif path == "/api/config":
+            elif path in ("/api/config", "/api/settings"):
                 self._json(self.state.save_settings(body))
+            elif path == "/api/settings/apply-profile":
+                from orcsy.web.settings_service.service import apply_settings_profile
+                self._json(apply_settings_profile(
+                    self.state, str(body.get("profile") or ""),
+                    actor=getattr(self, "_audit_actor", ""), ip=self._client_ip()))
             elif path == "/api/alerts/test":
                 self._json(alerts.test_channel(
                     self.state.config, str(body.get("channel") or "")))

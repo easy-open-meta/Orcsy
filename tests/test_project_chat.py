@@ -7,16 +7,11 @@ Web 接口。
 from __future__ import annotations
 
 import shutil
-import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-_stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)  # GBK 控制台打不出 ✅ 等字符
-if callable(_stdout_reconfigure):
-    _stdout_reconfigure(encoding="utf-8", errors="replace")
+import _bootstrap  # noqa: F401
 
 import orcsy.tasks.chat as pc
 import orcsy.tasks.comments as tc

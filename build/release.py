@@ -143,13 +143,13 @@ def _trust_env(url: str) -> bool:
 
 # 本机回环 RST 常成串出现（与 orcsy/updater.py 的下载重试同款经验），
 # 3 次往往落在同一突发窗口里，取 5 次 + 递进退避覆盖
-_RETRY_ATTEMPTS = 5
+_RETRY_ATTEMPTS = 10
 
 
 def _get(url: str, **kwargs) -> httpx.Response:
     """幂等 GET：Windows 本机回环偶发 ConnectionResetError（快速连断竞态）。
 
-    与 orcsy/issues.py 的 _get_json 同款处理：重试最多 3 次、递进退避。
+    与 orcsy/issues.py 的 _get_json 同款处理：重试最多 10 次、递进退避。
     只包 GET（幂等）；上传/删除等非幂等请求不重试。
     """
     last: Exception | None = None
@@ -159,7 +159,7 @@ def _get(url: str, **kwargs) -> httpx.Response:
         except httpx.TransportError as e:
             last = e
             if attempt < _RETRY_ATTEMPTS - 1:
-                time.sleep(0.2 * (attempt + 1))
+                time.sleep(0.3 * (attempt + 1))
     raise last  # type: ignore[misc]
 
 
@@ -173,7 +173,7 @@ def _post_retry(url: str, **kwargs) -> httpx.Response:
         except httpx.TransportError as e:
             last = e
             if attempt < _RETRY_ATTEMPTS - 1:
-                time.sleep(0.2 * (attempt + 1))
+                time.sleep(0.3 * (attempt + 1))
     raise last  # type: ignore[misc]
 
 
@@ -271,7 +271,7 @@ def upload_asset(repo_url: str, release_id: int, path: Path, token: str,
         except httpx.TransportError as e:
             last = e
             if attempt < _RETRY_ATTEMPTS - 1:
-                time.sleep(0.2 * (attempt + 1))
+                time.sleep(0.3 * (attempt + 1))
     raise ReleaseError(f"上传附件 {path.name} 失败（网络传输错误）：{last}") from last
 
 

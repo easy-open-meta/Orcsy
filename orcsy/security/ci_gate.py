@@ -99,23 +99,102 @@ def _tracked_changes(repo: Git | None) -> list[str]:
     return [ln for ln in lines if not ln.startswith("??")]
 
 
+def _runner_mode() -> bool:
+    """配置了 Runner 且未显式放行 App 侧执行时，CI 步骤走 Runner。"""
+    from orcsy.runtime.runner import app_side_exec_allowed, get_runner
+    return get_runner() is not None and not app_side_exec_allowed()
+
+
 def _run_step(step, *, cwd: Path, allowed: list[str] | None,
               stop_event: Event | None, extra_env: dict[str, str] | None,
               repo: Git | None) -> CIStepResult:
     name = step.name
     command = list(step.command)
+    ok, reason = check_command_allowed(command, allowed)
+    if not ok:
+        return CIStepResult(name=name, command=command, verdict="error",
+                            error=f"命令不在白名单：{reason}", duration_ms=0)
+    if stop_event is not None and stop_event.is_set():
+        return CIStepResult(name=name, command=command, verdict="error",
+                            error="任务已停止，CI 门禁取消", duration_ms=0)
+    if _runner_mode():
+        return _run_step_via_runner(
+            step, command, cwd=cwd, allowed=allowed, stop_event=stop_event,
+            extra_env=extra_env, repo=repo)
+    return _run_step_local(
+        step, command, cwd=cwd, stop_event=stop_event,
+        extra_env=extra_env, repo=repo)
+
+
+def _run_step_via_runner(step, command: list[str], *, cwd: Path,
+                         allowed: list[str] | None, stop_event: Event | None,
+                         extra_env: dict[str, str] | None,
+                         repo: Git | None) -> CIStepResult:
+    """Runner 执行分支：命令在 Runner 内运行，不可用时 fail closed。"""
+    from orcsy.runtime.runner import RunnerError, RunnerUnavailable, run_via_runner
+
+    name = step.name
     started = time.monotonic()
 
     def _elapsed() -> int:
         return int((time.monotonic() - started) * 1000)
 
-    ok, reason = check_command_allowed(command, allowed)
-    if not ok:
-        return CIStepResult(name=name, command=command, verdict="error",
-                            error=f"命令不在白名单：{reason}", duration_ms=_elapsed())
-    if stop_event is not None and stop_event.is_set():
-        return CIStepResult(name=name, command=command, verdict="error",
-                            error="任务已停止，CI 门禁取消", duration_ms=_elapsed())
+    try:
+        result = run_via_runner(
+            command, cwd=cwd, timeout=step.timeout_seconds,
+            env=dict(extra_env or {}), allowed_commands=allowed,
+            stop_event=stop_event)
+    except RunnerUnavailable as exc:
+        return CIStepResult(
+            name=name, command=command, verdict="error", duration_ms=_elapsed(),
+            error=f"Runner 不可用：{exc}。已配置 Runner，CI 门禁步骤不会退回 App 进程执行。")
+    except RunnerError as exc:
+        return CIStepResult(
+            name=name, command=command, verdict="error", duration_ms=_elapsed(),
+            error=f"Runner 执行失败：{exc}")
+
+    output = result.stdout + (("\n[stderr]\n" + result.stderr) if result.stderr else "")
+    text = output[-TAIL_CHARS:]
+    if result.cancelled or (stop_event is not None and stop_event.is_set()):
+        return CIStepResult(
+            name=name, command=command, verdict="error", exit_code=result.code,
+            duration_ms=_elapsed(), output=text, error="任务已停止，CI 门禁取消")
+    if result.error:
+        return CIStepResult(
+            name=name, command=command, verdict="error", exit_code=result.code,
+            duration_ms=_elapsed(), output=text, error=f"Runner 执行失败：{result.error}")
+    if result.timed_out:
+        return CIStepResult(
+            name=name, command=command, verdict="fail" if step.required else "warn",
+            exit_code=result.code, duration_ms=_elapsed(), output=text,
+            error=f"步骤超时（{step.timeout_seconds} 秒）")
+    if result.code != 0:
+        return CIStepResult(
+            name=name, command=command,
+            verdict="fail" if step.required else "warn",
+            exit_code=result.code, duration_ms=_elapsed(), output=text,
+            error=f"退出码 {result.code}")
+    dirty = _tracked_changes(repo)
+    if dirty:
+        preview = "；".join(dirty[:5])
+        return CIStepResult(
+            name=name, command=command,
+            verdict="fail" if step.required else "warn",
+            exit_code=0, duration_ms=_elapsed(), output=text,
+            error=f"步骤修改了受版本控制的文件，验证对象与提交不一致：{preview}")
+    return CIStepResult(name=name, command=command, verdict="pass",
+                        exit_code=0, duration_ms=_elapsed(), output=text)
+
+
+def _run_step_local(step, command: list[str], *, cwd: Path,
+                    stop_event: Event | None,
+                    extra_env: dict[str, str] | None,
+                    repo: Git | None) -> CIStepResult:
+    name = step.name
+    started = time.monotonic()
+
+    def _elapsed() -> int:
+        return int((time.monotonic() - started) * 1000)
 
     env = _augmented_env()
     env.update(extra_env or {})
@@ -211,14 +290,6 @@ def run_ci_gate(ci: ProjectCIConfig | None, *, work_root: Path,
         return CIResult(verdict="skipped", summary="未启用 CI 门禁")
     if not ci.steps:
         return CIResult(verdict="skipped", summary="CI 门禁未配置步骤")
-
-    # 步骤在 App 进程内执行：配置了 Runner 即绕过隔离，一步都不跑（见 runner.py）
-    from orcsy.runtime.runner import app_side_exec_refusal
-    refusal = app_side_exec_refusal("CI 门禁步骤")
-    if refusal:
-        return CIResult(
-            verdict="error", summary="CI 门禁中止：步骤未在 App 侧执行",
-            error=refusal + "请关闭项目的 CI 门禁（ci.enabled）再重新完成。")
 
     results: list[CIStepResult] = []
     for step in ci.steps:

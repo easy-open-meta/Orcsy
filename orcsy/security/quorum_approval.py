@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -165,8 +166,10 @@ class QuorumApprovalOutcome:
 class QuorumApprovalManager:
     """单实例、文件持久化的 quorum 审批引擎。"""
 
-    def __init__(self, state_dir: Path,
-                 provider_factory=None):
+    def __init__(
+        self, state_dir: Path,
+        provider_factory: Callable[[str, ApprovalProviderConfig], ApprovalProvider] | None = None,
+    ):
         self.state_dir = Path(state_dir)
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self._path = self.state_dir / "risk_approvals.json"

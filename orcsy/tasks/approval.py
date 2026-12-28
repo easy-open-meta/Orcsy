@@ -21,6 +21,7 @@ from __future__ import annotations
 import datetime as _dt
 import threading
 from pathlib import Path
+from typing import Any
 
 from orcsy.config import TaskApprovalConfig
 from orcsy.runtime.logging_setup import get_logger
@@ -173,10 +174,10 @@ def _post_request(tasks_dir: Path, task: Task, *, source: str, by: str,
         body=(f"任务执行前需要人工审批。\n- 触发依据：{source}\n"
               f"- 发起：{by_name}\n- 等待期间不执行工具、不消耗 token；"
               "同意后恢复执行，拒绝后转受阻。"),
-        kind="approval_request", **{"source": source})
+        kind="approval_request", source=source)
 
 
-def _suspend(agent: object, path: Path, task: Task, *, source: str, by: str,
+def _suspend(agent: Any, path: Path, task: Task, *, source: str, by: str,
              by_name: str) -> bool:
     """open → awaiting_approval（调用方须持有 gate_lock）。挂起即作废任何旧凭证。"""
     if not set_task_file_status(path, STATUS_AWAITING_APPROVAL):
@@ -205,7 +206,7 @@ def _suspend(agent: object, path: Path, task: Task, *, source: str, by: str,
     return True
 
 
-def gate_if_needed(agent: object, task: Task) -> bool:
+def gate_if_needed(agent: Any, task: Task) -> bool:
     """调度器领取前的闸门：需要审批则挂起并返回 True（本轮跳过该任务）。
 
     挂起写入失败也返回 True（fail-closed）：宁可本轮不执行等下轮重试，也不能
@@ -302,8 +303,8 @@ def respond(agents: dict, project: str, task_ids: list[str], *, approved: bool,
                           else "人类已**拒绝**执行，任务转为受阻（可修改后重新入队，"
                                "重新入队会再次触发审批）。"),
                     kind="approval_decision",
-                    **{"decision": "approved" if approved else "rejected",
-                       "by": author["id"]})
+                    decision="approved" if approved else "rejected",
+                    by=author["id"])
             except OSError as e:
                 failed.append({"id": task_id, "reason": f"评论写入失败：{e}"})
                 continue
@@ -328,7 +329,7 @@ def respond(agents: dict, project: str, task_ids: list[str], *, approved: bool,
     return {"ok": True, "decided": decided, "failed": failed}
 
 
-def apply_timeouts(agent: object) -> list[str]:
+def apply_timeouts(agent: Any) -> list[str]:
     """处理超时的审批：按 timeout_action 转受阻 / 视为拒绝 / 仅提醒一次。"""
     conf = _CFG
     if conf.timeout_minutes <= 0:
@@ -377,7 +378,7 @@ def apply_timeouts(agent: object) -> list[str]:
                     body=f"{label}（等待 {conf.timeout_minutes} 分钟），任务转为受阻；"
                          "可重新入队再次发起审批。",
                     kind="approval_decision",
-                    **{"decision": "timeout", "by": "system"})
+                    decision="timeout", by="system")
             except OSError:
                 continue
             set_task_file_status(path, "blocked")

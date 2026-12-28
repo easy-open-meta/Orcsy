@@ -17,11 +17,7 @@ import time
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-_stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
-if callable(_stdout_reconfigure):
-    _stdout_reconfigure(encoding="utf-8", errors="replace")
+import _bootstrap  # noqa: F401
 
 from orcsy.config import (
     ExecSandboxConfig,
@@ -33,9 +29,11 @@ from orcsy.config import (
 from orcsy.security.process_guard import isolation_level
 from orcsy.security.windows_sandbox import (
     SandboxResult,
+    SandboxUnavailable,
     cleanup,
     delete_profile,
     run_as_appcontainer,
+    status,
 )
 from orcsy.tools import ToolContext
 from orcsy.tools.cmd import tool_run_command, windows_sandbox_enabled
@@ -140,6 +138,56 @@ def check_fail_closed_branch() -> None:
         assert "沙箱不可用" in out and "未执行" in out, out
         assert "LOCAL" not in out, out
     print("② AppContainer 不可用时 fail closed，不回退同用户执行 ✅")
+
+
+def check_status_remediation() -> None:
+    """status() 诊断：非管理员缺特权时返回结构化 remediation（mock 覆盖非 Windows）。"""
+    import json as _json
+
+    from orcsy.security import windows_sandbox as sbx
+
+    privilege_msg = (
+        "Windows AppContainer 模式需要 SeAssignPrimaryTokenPrivilege/"
+        "SeIncreaseQuotaPrivilege，但本机管理员令牌未授予该特权（组策略"
+        "「替换进程级令牌」未包含当前账户）。")
+    # 非 Windows 平台：明确不支持且无 remediation
+    with mock.patch.object(sbx.os, "name", "posix"):
+        non_win = status()
+    assert non_win["supported"] is False and non_win["available"] is False, non_win
+    assert non_win.get("remediation") is None
+
+    # 非管理员缺特权（模拟 Windows 环境）：available=False + remediation 三条路径
+    with mock.patch.object(sbx.os, "name", "nt"), \
+            mock.patch.object(sbx, "_enable_privileges",
+                              side_effect=SandboxUnavailable(privilege_msg)):
+        diag = status(profile="OrcsySbxProbe")
+    assert diag["supported"] is True and diag["available"] is False, diag
+    assert diag["profile"] == "OrcsySbxProbe"
+    rem = diag.get("remediation")
+    assert isinstance(rem, dict), diag
+    assert rem["code"] == "missing_se_assign_primary_token_privilege"
+    option_ids = {o["id"] for o in rem["options"]}
+    assert option_ids == {"run_as_admin", "docker_runner", "exec_sandbox_scrub"}, option_ids
+    text = _json.dumps(rem, ensure_ascii=False)
+    assert "管理员" in text and "Runner" in text and "exec_sandbox" in text, text
+    assert "allowed_commands" in text, text
+
+    # 其它错误不误报 remediation
+    with mock.patch.object(sbx.os, "name", "nt"), \
+            mock.patch.object(sbx, "_enable_privileges",
+                              side_effect=SandboxUnavailable("OpenProcessToken 失败")):
+        other = status()
+    assert other["available"] is False and other.get("remediation") is None, other
+
+    # 可用时：available=True 且无 remediation 提示
+    with mock.patch.object(sbx.os, "name", "nt"), \
+            mock.patch.object(sbx, "_enable_privileges"), \
+            mock.patch.object(sbx, "_ensure_profile", return_value=(None, "S-1-15-2-1")), \
+            mock.patch.object(sbx, "_localuser_sid", return_value=None):
+        ok = status()
+    assert ok["supported"] is True and ok["available"] is True, ok
+    assert ok["sid"] == "S-1-15-2-1" and ok.get("remediation") is None, ok
+    print("①b status() 非管理员特权缺失 remediation 诊断（mock） ✅")
 
 
 def _integration() -> bool:
@@ -314,6 +362,7 @@ def _integration_network_and_localuser() -> None:
 
 def main() -> int:
     check_config()
+    check_status_remediation()
     check_fail_closed_branch()
     _integration()
     check_network_entries()

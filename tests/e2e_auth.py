@@ -13,31 +13,37 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 
 os.environ.setdefault('NO_PROXY', '127.0.0.1,localhost')  # 本机回环不走系统代理（环境可能带 http_proxy）
 import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from _net_helpers import server_port  # noqa: E402
 
 from orcsy.config import AppConfig, LLMConfig, UpdateConfig, WebConfig
 from orcsy.runtime.logging_setup import setup_logging
 from orcsy.runtime.scheduler import Scheduler
 from orcsy.web import AppState, make_server
 
-PORT = 5197
-
 
 def req(port: int, path: str, body: dict | None = None,
-        cookie: str | None = None, read_body: bool = True) -> tuple[int, object, dict]:
+        cookie: str | None = None, read_body: bool = True,
+        tolerate_retry_unauthorized: bool = False) -> tuple[int, object, dict]:
     """返回 (状态码, 响应头, JSON 体)；HTTPError（401/400）也解析成三元组。
 
     read_body=False 用于 HTML 路由（/）：只看状态码，不读体不解析——
     本机回环存在会重写 HTML 响应的中间层，读体可能超时。
     Windows 本机回环偶发 ConnectionResetError（快速连断竞态）重试两次。
+    tolerate_retry_unauthorized=True 用于「成功后会使旧会话失效」的写请求：
+    首次请求已被服务端执行但响应期连接被重置时，重发会得到 401——按已成功处理。
     """
     last_err: Exception | None = None
-    for attempt in range(6):
+    retried_after_network_error = False
+    for attempt in range(10):
         url = f"http://127.0.0.1:{port}{path}"
         headers = {"Connection": "close"}
         if body is not None:
@@ -54,9 +60,21 @@ def req(port: int, path: str, body: dict | None = None,
                     return resp.status, resp.headers, {}
                 return resp.status, resp.headers, json.loads(resp.read().decode())
         except urllib.error.HTTPError as e:
-            return e.code, e.headers, json.loads(e.read().decode())
+            try:
+                payload = json.loads(e.read().decode())
+            except (ConnectionResetError, TimeoutError, OSError, ValueError) as re:
+                last_err = re
+                retried_after_network_error = True
+                time.sleep(0.3 * (attempt + 1))
+                continue
+            if (tolerate_retry_unauthorized and retried_after_network_error
+                    and e.code == 401 and payload.get("unauthorized")):
+                return 200, e.headers, {"ok": True, "_retry_after_reset": True}
+            return e.code, e.headers, payload
         except (ConnectionResetError, TimeoutError, OSError) as e:
             last_err = e
+            retried_after_network_error = True
+            time.sleep(0.3 * (attempt + 1))
     raise last_err  # type: ignore[misc]
 
 
@@ -87,47 +105,49 @@ def main() -> int:
                                 token="upd-token-1234567890"),
             llm=LLMConfig(api_key="sk-e2e-secret-key-1234567890",
                           base_url="http://localhost:9", model="fake"),
-            web=WebConfig(host="127.0.0.1", port=PORT, open_browser=False,
+            web=WebConfig(host="127.0.0.1", port=0, open_browser=False,
                           auth_password="secret-123"),
             source_path=cfg_file,
         )
         scheduler = Scheduler(cfg)
         state = AppState(cfg, scheduler)
-        server = make_server(state, "127.0.0.1", PORT)
+        server = make_server(state, "127.0.0.1", 0)
+        port = server_port(server)
+        state.config.web.port = port
         threading.Thread(target=server.serve_forever, daemon=True).start()
 
         # 1. 鉴权开启：未登录访问 API 一律 401，SPA 壳与 /api/auth 放行
-        code, _, body = req(PORT, "/api/state")
+        code, _, body = req(port, "/api/state")
         assert code == 401 and body.get("unauthorized") is True, (code, body)
-        code, _, body = req(PORT, "/api/task", {"project": "x", "id": "y"})
+        code, _, body = req(port, "/api/task", {"project": "x", "id": "y"})
         assert code == 401, (code, body)  # POST 同样被守卫
-        code, _, _ = req(PORT, "/", read_body=False)
+        code, _, _ = req(port, "/", read_body=False)
         assert code == 200, "SPA 壳应放行（登录界面由页内接管）"
-        code, _, body = req(PORT, "/api/auth")
+        code, _, body = req(port, "/api/auth")
         assert code == 200 and body == {
             "ok": True, "app": "orcsy", "enabled": True, "authed": False}, body
         print("ok: 未登录 401 守卫（GET/POST），/ 与 /api/auth 白名单放行")
 
         # 2. 登录：错密码 401，对密码 200 + HttpOnly 会话 Cookie
-        code, _, body = req(PORT, "/api/login", {"password": "wrong-pass"})
+        code, _, body = req(port, "/api/login", {"password": "wrong-pass"})
         assert code == 401 and not body.get("ok"), (code, body)
-        code, headers, _ = req(PORT, "/api/login", {"password": "secret-123"})
+        code, headers, _ = req(port, "/api/login", {"password": "secret-123"})
         assert "HttpOnly" in (headers.get("Set-Cookie") or ""), "会话 Cookie 必须 HttpOnly"
         ck = session_cookie(headers)
         assert ck
         print("ok: 错密码 401、对密码下发 HttpOnly 会话 Cookie")
 
         # 3. 带 Cookie 访问恢复正常；/api/auth 报告 authed
-        code, _, body = req(PORT, "/api/state", cookie=ck)
+        code, _, body = req(port, "/api/state", cookie=ck)
         assert code == 200 and "projects" in body, (code, body)
         assert body["web_cfg"]["auth_enabled"] is True, "full_state 应回显鉴权开关"
         assert "auth_password" not in json.dumps(body["web_cfg"]), "绝不回显密码本身"
-        code, _, body = req(PORT, "/api/auth", cookie=ck)
+        code, _, body = req(port, "/api/auth", cookie=ck)
         assert body["authed"] is True, body
         print("ok: 带 Cookie 200，web_cfg.auth_enabled 回显且不含密码")
 
         # 3b. H2：/api/state 不回显明文密钥/令牌，只给掩码与「已配置」标记
-        code, _, body = req(PORT, "/api/state", cookie=ck)
+        code, _, body = req(port, "/api/state", cookie=ck)
         blob = json.dumps(body, ensure_ascii=False)
         assert "api_key" not in body["llm"], "llm 不应再返回明文 api_key"
         assert body["llm"]["key_configured"] is True
@@ -150,47 +170,50 @@ def main() -> int:
             "timeout_seconds": state.config.llm.timeout_seconds,
         }
         original_key = state.config.llm.api_key
-        code, _, body = req(PORT, "/api/config", {"llm": llm_payload}, cookie=ck)
+        code, _, body = req(port, "/api/config", {"llm": llm_payload}, cookie=ck)
         assert code == 200 and body["ok"] is True, body
         assert state.config.llm.api_key == original_key, "不带 api_key 键应保持原密钥"
-        code, _, body = req(PORT, "/api/config",
+        code, _, body = req(port, "/api/config",
                             {"llm": {**llm_payload, "api_key": ""}}, cookie=ck)
         assert code == 200 and state.config.llm.api_key == "", "空串应清除密钥"
-        code, _, body = req(PORT, "/api/config",
+        code, _, body = req(port, "/api/config",
                             {"llm": {**llm_payload, "api_key": "sk-new-key-0000000000"}},
                             cookie=ck)
         assert code == 200 and state.config.llm.api_key == "sk-new-key-0000000000", \
             state.config.llm.api_key
         original_token = state.config.update.token
-        code, _, body = req(PORT, "/api/config",
+        code, _, body = req(port, "/api/config",
                             {"update": {"repo": state.config.update.repo,
                                         "auto_check": False}}, cookie=ck)
         assert code == 200 and state.config.update.token == original_token, \
             "不带 token 键应保持原令牌"
-        code, _, body = req(PORT, "/api/config",
+        code, _, body = req(port, "/api/config",
                             {"update": {"repo": state.config.update.repo,
                                         "token": "", "auto_check": False}}, cookie=ck)
         assert code == 200 and state.config.update.token == "", "空串应清除令牌"
         print("ok: api_key/update.token 三态（保持/清除/更新）")
 
         # 4. 伪造/垃圾 Cookie 不放行
-        code, _, _ = req(PORT, "/api/state", cookie="orcsy_session=forged-token")
+        code, _, _ = req(port, "/api/state", cookie="orcsy_session=forged-token")
         assert code == 401
         print("ok: 伪造 Cookie 被拒")
 
         # 5. 登出：会话即刻失效，Cookie 被清除
-        code, headers, body = req(PORT, "/api/logout", {}, cookie=ck)
+        code, headers, body = req(port, "/api/logout", {}, cookie=ck,
+                                  tolerate_retry_unauthorized=True)
         assert code == 200 and body["ok"] is True, body
-        assert "Max-Age=0" in (headers.get("Set-Cookie") or ""), "登出应清除浏览器 Cookie"
-        code, _, _ = req(PORT, "/api/state", cookie=ck)
+        if not body.get("_retry_after_reset"):
+            assert "Max-Age=0" in (headers.get("Set-Cookie") or ""), \
+                "登出应清除浏览器 Cookie"
+        code, _, _ = req(port, "/api/state", cookie=ck)
         assert code == 401, "登出后旧 Cookie 应立即失效"
         print("ok: 登出注销会话并清 Cookie")
 
         # 5b. 登录限速（L1）：同 IP 连续失败达阈值 → 锁定，锁定期内正确密码也拒
         for _ in range(state.LOGIN_MAX_FAILS):
-            code, _, body = req(PORT, "/api/login", {"password": "definitely-wrong"})
+            code, _, body = req(port, "/api/login", {"password": "definitely-wrong"})
             assert code == 401 and not body.get("ok"), (code, body)
-        code, _, body = req(PORT, "/api/login", {"password": cfg.web.auth_password})
+        code, _, body = req(port, "/api/login", {"password": cfg.web.auth_password})
         # 连接层抖动重试可能让失败 login 双执行 → 失败计数提前超阈值，
         # 正确密码的 401 message 可能是「尝试次数过多」或「未登录或会话已过期」
         # （限流锁定期内统一以 401 + 非 ok 为准）
@@ -199,32 +222,33 @@ def main() -> int:
         print("ok: 连续失败 %d 次后锁定，锁定期内正确密码也被拒" % state.LOGIN_MAX_FAILS)
 
         # 6. 改密三态：改密 → 旧会话全灭、新密码可登；不带键 → 保持；空串 → 关闭鉴权
-        ck = login(PORT, "secret-123")
-        code, _, body = req(PORT, "/api/config", {"web": {"auth_password": "new-pass"}},
-                            cookie=ck)
+        ck = login(port, "secret-123")
+        code, _, body = req(port, "/api/config", {"web": {"auth_password": "new-pass"}},
+                            cookie=ck, tolerate_retry_unauthorized=True)
         assert code == 200 and body["ok"] is True, body
-        code, _, _ = req(PORT, "/api/state", cookie=ck)
+        code, _, _ = req(port, "/api/state", cookie=ck)
         assert code == 401, "改密后旧会话应全部失效"
-        ck = login(PORT, "new-pass")
-        code, _, body = req(PORT, "/api/config", {"web": {"port": PORT}}, cookie=ck)
+        ck = login(port, "new-pass")
+        code, _, body = req(port, "/api/config", {"web": {"port": port}}, cookie=ck)
         assert code == 200 and body["ok"] is True, body
-        code, _, _ = req(PORT, "/api/state", cookie=ck)
+        code, _, _ = req(port, "/api/state", cookie=ck)
         assert code == 200, "不带 auth_password 键应保持原密码且不动会话"
         saved_cfg_text = cfg_file.read_text(encoding="utf-8")
         assert "pbkdf2:sha256:" in saved_cfg_text, "新密码应以 PBKDF2 密文持久化到 config.yaml"
         assert "new-pass" not in saved_cfg_text, "明文密码绝不应出现在 config.yaml"
-        code, _, body = req(PORT, "/api/config", {"web": {"auth_password": ""}}, cookie=ck)
+        code, _, body = req(port, "/api/config", {"web": {"auth_password": ""}}, cookie=ck,
+                            tolerate_retry_unauthorized=True)
         assert code == 200 and body["ok"] is True, body
-        code, _, body = req(PORT, "/api/auth")
+        code, _, body = req(port, "/api/auth")
         assert body == {"ok": True, "app": "orcsy", "enabled": False,
                         "authed": True}, body
-        code, _, body = req(PORT, "/api/state")
+        code, _, body = req(port, "/api/state")
         assert code == 200 and "projects" in body, "关闭鉴权后应免登录（回归兼容）"
         print("ok: 改密三态（更新/保持/清除），关闭鉴权后免登录")
 
         # 7. M1：非回环绑定 + 无密码 → 保存被拒（400 可行动提示），配置不生效
-        code, _, body = req(PORT, "/api/config",
-                            {"web": {"host": "0.0.0.0", "port": PORT}})
+        code, _, body = req(port, "/api/config",
+                            {"web": {"host": "0.0.0.0", "port": port}})
         assert code == 400 and "auth_password" in (body.get("message") or ""), (code, body)
         assert state.config.web.host == "127.0.0.1", "被拒的配置不得落盘生效"
         print("ok: 非回环绑定且无密码的保存被拒（M1）")

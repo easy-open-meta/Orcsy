@@ -6,13 +6,14 @@ import json
 from pathlib import (
     Path,
 )
+from typing import Any
 
-from orcsy.executor.types import TaskResult
+from orcsy.executor.types import TaskResult, _ExecutorBase
 from orcsy.git.ops import Git, GitError
 from orcsy.tasks.model import Task, append_progress
 
 
-class ExecutorRecordsMixin:
+class ExecutorRecordsMixin(_ExecutorBase):
     """TaskExecutor 的 records 领域方法集；由 executor.TaskExecutor 继承组合。"""
 
     def _rec(self):
@@ -146,7 +147,7 @@ class ExecutorRecordsMixin:
         except Exception:  # noqa: BLE001 — 候选登记旁路不影响合入主链路
             self.log.warning("候选补丁登记失败（忽略）", exc_info=True)
 
-    def _record_gate_artifact(self, kind: str, gate: object) -> None:
+    def _record_gate_artifact(self, kind: str, gate: Any) -> None:
         """CI / 质量门结果入台账（ci.json / quality.json + 事件）；旁路。"""
         rec = self._rec()
         if rec is None or gate is None:
@@ -177,13 +178,13 @@ class ExecutorRecordsMixin:
         except Exception:  # noqa: BLE001 — 台账旁路
             self.log.warning("%s 工件记录失败（可忽略）", kind, exc_info=True)
 
-    def _record_ci_artifact(self, ci: object) -> None:
+    def _record_ci_artifact(self, ci: Any) -> None:
         self._record_gate_artifact("ci", ci)
 
-    def _record_quality_artifact(self, quality: object) -> None:
+    def _record_quality_artifact(self, quality: Any) -> None:
         self._record_gate_artifact("quality", quality)
 
-    def _record_security_artifact(self, security: object) -> None:
+    def _record_security_artifact(self, security: Any) -> None:
         self._record_gate_artifact("security", security)
 
     @staticmethod
@@ -201,7 +202,7 @@ class ExecutorRecordsMixin:
             lines.append("")
         return "\n".join(lines)
 
-    def _record_review_artifact(self, review: object,
+    def _record_review_artifact(self, review: Any,
                                 disputes: list[dict] | None = None) -> None:
         rec = self._rec()
         if rec is None or review is None:
@@ -250,7 +251,7 @@ class ExecutorRecordsMixin:
         except Exception:  # noqa: BLE001 — 台账旁路
             self.log.warning("审查工件记录失败（可忽略）", exc_info=True)
 
-    def _record_merge_event(self, merged: bool, review: object = None) -> None:
+    def _record_merge_event(self, merged: bool, review: Any = None) -> None:
         if not merged:
             return
         self._rec_event("merge", mode=("commit_and_merge" if self.commit_and_merge

@@ -29,21 +29,25 @@ MAP = {
 ALLOWED = ["alice@example.com", "bob@example.com"]
 
 
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def _post(port: int, path: str, body: bytes,
           headers: dict[str, str] | None = None) -> tuple[int, dict]:
     last: Exception | None = None
-    for _ in range(5):
+    for attempt in range(10):
         try:
             req = urllib.request.Request(
                 f"http://127.0.0.1:{port}{path}", data=body, method="POST",
-                headers={"Content-Type": "application/json", **(headers or {})})
-            with urllib.request.urlopen(req, timeout=10) as r:
+                headers={"Connection": "close", "Content-Type": "application/json",
+                         **(headers or {})})
+            with _OPENER.open(req, timeout=10) as r:
                 return r.status, json.loads(r.read().decode())
         except urllib.error.HTTPError as exc:
             return exc.code, json.loads(exc.read().decode())
-        except (urllib.error.URLError, ConnectionError, TimeoutError) as exc:
+        except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as exc:
             last = exc
-            time.sleep(0.3)
+            time.sleep(0.25 * (attempt + 1))
     raise last  # type: ignore[misc]
 
 

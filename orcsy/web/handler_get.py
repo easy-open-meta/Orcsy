@@ -102,6 +102,9 @@ class WebGetMixin(BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001 — 新端点异常转 JSON 不崩连接
                 log.exception("读取 Agent 活动轨迹失败")
                 self._json({"ok": False, "message": f"读取活动轨迹失败：{e}"}, 500)
+        elif path == "/api/settings/profiles":
+            from orcsy.web.settings_service.service import list_settings_profiles
+            self._json(list_settings_profiles())
         elif path == "/api/harness/presets":
             self._json(self.state.harness_presets())
         elif path == "/api/lsp/matrix":

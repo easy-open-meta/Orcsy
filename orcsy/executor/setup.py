@@ -6,6 +6,7 @@ import tempfile
 from pathlib import (
     Path,
 )
+from typing import Any
 
 from orcsy.config import (
     ApprovalProviderConfig,
@@ -16,6 +17,7 @@ from orcsy.config import (
     RiskApprovalConfig,
 )
 from orcsy.executor.types import READONLY_VERIFY_ROLES as READONLY_VERIFY_ROLES
+from orcsy.executor.types import _ExecutorBase
 from orcsy.git.ops import Git, GitError
 from orcsy.git.worktree import WORKTREE_DIR as WORKTREE_DIR
 from orcsy.git.worktree import WorktreeManager, safe_wt_name
@@ -27,7 +29,7 @@ from orcsy.tools import (
 )
 
 
-class ExecutorSetupMixin:
+class ExecutorSetupMixin(_ExecutorBase):
     """TaskExecutor 的初始化、路径/worktree/审批门与工具开关 mixin。"""
 
     def __init__(self, project: ProjectConfig, llm: LLMConfig,
@@ -64,10 +66,10 @@ class ExecutorSetupMixin:
                  max_split_depth: int = 1,
                  max_agent_turns: int | None = None,
                  extra_system_prompt: str = "",
-                 merge_lock: object | None = None,
-                 merge_coordinator: object | None = None,
+                 merge_lock: Any | None = None,
+                 merge_coordinator: Any | None = None,
                  skills_base: Path | None = None,
-                 claims: object | None = None) -> None:
+                 claims: Any | None = None) -> None:
         self.project = project
         self.llm = llm
         # 任务指纹/租约（V1-R2）；None = 未启用（单元测试直构/兼容旧调用）

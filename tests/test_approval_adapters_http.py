@@ -50,7 +50,9 @@ def _retry(fn, attempts: int = 8):
         except Exception as exc:  # noqa: BLE001 — 仅回环抖动重试
             last = exc
             text = str(exc)
-            if "10054" not in text and "Connect" not in text:
+            if not any(tok in text for tok in (
+                    "10054", "Connect", "ReadError", "WriteError",
+                    "RemoteProtocolError", "Timeout")):
                 raise
             time.sleep(0.2 * (i + 1))
     raise last  # type: ignore[misc]

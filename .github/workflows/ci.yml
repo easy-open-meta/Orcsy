@@ -51,6 +51,10 @@ jobs:
       - name: pyright (strict syntax gate)
         run: npx --yes pyright@${{ env.PYRIGHT_VERSION }}
 
+      # 核心 4 个领域包（config/tasks/executor/security）开启关键严格规则
+      - name: pyright (strict core packages)
+        run: npx --yes pyright@${{ env.PYRIGHT_VERSION }} -p pyrightconfig.strict-core.json
+
       # 仓库有历史存量告警（见 tools/lint_baseline.json），只拦新增；
       # ruff 在有告警时退出码为 1 属预期，是否通过由 lint_budget 判定
       - name: ruff (no new findings vs tools/lint_baseline.json)
@@ -63,6 +67,10 @@ jobs:
         run: |
           npm ci
           node ../tools/i18n_missing.mjs
+
+      - name: Dashboard unit tests (vitest)
+        working-directory: dashboard
+        run: npm test
 
       # 改了 dashboard/src 却忘记重新生成 orcsy/web/dashboard_html.py 时在这里拦下
       - name: Build dashboard and check the embedded page is in sync
@@ -100,7 +108,6 @@ jobs:
       - name: Unit and subsystem tests
         run: |
           uv run python tests/run_all.py --unit-only --jobs 4 `
-            --retries 1 `
             --junit-xml reports/unit-windows.xml `
             --json-report reports/unit-windows.json `
             --log-dir reports/logs *> run_all.log
@@ -147,7 +154,6 @@ jobs:
         run: |
           set -o pipefail
           uv run python tests/run_all.py --unit-only --jobs 4 \
-            --retries 1 \
             --junit-xml reports/unit-linux.xml \
             --json-report reports/unit-linux.json \
             --log-dir reports/logs 2>&1 | tee run_all.log
@@ -162,3 +168,35 @@ jobs:
             run_all.log
           if-no-files-found: ignore
           retention-days: 7
+
+  # ---- 无浏览器 E2E 回归：mock LLM / 本机 HTTP / 临时目录，不依赖真实浏览器或公网 ----
+  e2e-headless:
+    name: Headless E2E regression (no browser)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install Python and dependencies
+        run: |
+          uv python install 3.12
+          uv sync --python 3.12
+
+      - name: Git identity (tests commit inside temporary repos)
+        run: |
+          git config --global user.name "orcsy-ci"
+          git config --global user.email "orcsy-ci@localhost"
+
+      - name: Headless E2E tests
+        run: |
+          set -euo pipefail
+          for name in e2e_fake_llm e2e_approval e2e_review e2e_web e2e_project_team e2e_auth e2e_task_stop e2e_project_import e2e_project_api e2e_skills; do
+            echo "::group::${name}"
+            uv run python "tests/${name}.py"
+            echo "::endgroup::"
+          done

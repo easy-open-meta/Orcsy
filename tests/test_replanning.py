@@ -11,11 +11,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-_stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
-if callable(_stdout_reconfigure):
-    _stdout_reconfigure(encoding="utf-8", errors="surrogateescape")
+import _bootstrap  # noqa: F401
 
 from orcsy.config import ProjectConfig, ReplanConfig, resolve_replan, validate_replan
 from orcsy.runtime.replanning import apply_replan, consider_replan, list_plans, load_plan, record_split

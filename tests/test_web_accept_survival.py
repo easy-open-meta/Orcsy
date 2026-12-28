@@ -32,13 +32,13 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from _net_helpers import server_port  # noqa: E402
 
 from orcsy.config import AppConfig, LLMConfig, WebConfig
 from orcsy.runtime.scheduler import Scheduler
 from orcsy.web import AppState, make_server
-
-PORT_MAIN = 5211   # 线程创建失败用例
-PORT_ACCEPT = 5213  # get_request 异常用例
 
 
 def req(port: int, path: str) -> tuple[int, dict]:
@@ -67,20 +67,22 @@ def make_state(tmp: Path) -> AppState:
     cfg_file.write_text("llm: {}\n", encoding="utf-8")
     cfg = AppConfig(
         llm=LLMConfig(api_key="k", base_url="http://localhost:9", model="fake"),
-        web=WebConfig(host="127.0.0.1", port=PORT_MAIN, open_browser=False),
+        web=WebConfig(host="127.0.0.1", port=0, open_browser=False),
         source_path=cfg_file,
     )
     return AppState(cfg, Scheduler(cfg))
 
 
-def start(port: int, state: AppState):
-    server = make_server(state, "127.0.0.1", port)
+def start(state: AppState):
+    server = make_server(state, "127.0.0.1", 0)
+    state.config.web.port = server_port(server)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
 
 def check_thread_start_failure(tmp: Path) -> None:
-    start(PORT_MAIN, make_state(tmp))
+    server = start(make_state(tmp))
+    port = server_port(server)
     # 模拟资源紧张：前 3 条连接的处理线程创建失败
     real_start = threading.Thread.start
     counter = {"n": 0}
@@ -94,20 +96,21 @@ def check_thread_start_failure(tmp: Path) -> None:
     threading.Thread.start = flaky_start  # type: ignore[method-assign]
     try:
         # 客户端重试期内应撑过失败窗口拿到响应（服务端不再死亡）
-        code, body = req(PORT_MAIN, "/api/logs")
+        code, body = req(port, "/api/logs")
         assert code == 200 and body.get("ok") is True, (code, body)
     finally:
         threading.Thread.start = real_start  # type: ignore[method-assign]
     assert counter["n"] >= 3, counter
     # 失败窗口过后连续请求全部成功：accept 循环没有死
     for _ in range(5):
-        code, body = req(PORT_MAIN, "/api/logs")
+        code, body = req(port, "/api/logs")
         assert code == 200 and body.get("ok") is True, (code, body)
     print(f"ok: 线程创建失败 ×{counter['n']} 后服务存活，后续请求全部 200")
 
 
 def check_get_request_failure(tmp: Path) -> None:
-    server = start(PORT_ACCEPT, make_state(tmp))
+    server = start(make_state(tmp))
+    port = server_port(server)
     orig_get = server.get_request
     counter = {"n": 0}
 
@@ -119,13 +122,13 @@ def check_get_request_failure(tmp: Path) -> None:
 
     server.get_request = flaky_get  # type: ignore[method-assign]
     try:
-        code, body = req(PORT_ACCEPT, "/api/logs")
+        code, body = req(port, "/api/logs")
         assert code == 200 and body.get("ok") is True, (code, body)
     finally:
         server.get_request = orig_get  # type: ignore[method-assign]
     assert counter["n"] >= 1, counter
     for _ in range(5):
-        code, body = req(PORT_ACCEPT, "/api/logs")
+        code, body = req(port, "/api/logs")
         assert code == 200 and body.get("ok") is True, (code, body)
     print("ok: accept 瞬时异常后监听循环自愈，后续请求全部 200")
 

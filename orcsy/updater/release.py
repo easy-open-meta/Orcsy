@@ -169,7 +169,7 @@ def check_update(update_cfg: dict[str, Any], current_version: str) -> dict[str, 
             raise UpdateError(str(e)) from e
         trust_env = urlparse(url).hostname not in ("127.0.0.1", "localhost", "::1")
         last_err: Exception | None = None
-        for attempt in range(5):
+        for attempt in range(10):
             try:
                 query = dict(params) if params is not None else {}
                 query.update(extra or {})
@@ -177,7 +177,7 @@ def check_update(update_cfg: dict[str, Any], current_version: str) -> dict[str, 
                                  timeout=30, trust_env=trust_env)
             except httpx.HTTPError as e:
                 last_err = e
-                if attempt < 4 and isinstance(e, httpx.TransportError):
+                if attempt < 9 and isinstance(e, httpx.TransportError):
                     time.sleep(0.5 * (attempt + 1))
                     continue
                 raise UpdateError(f"检查更新失败：{e}") from e

@@ -8,14 +8,14 @@ from pathlib import (
     Path,
 )
 
-from orcsy.executor.types import TaskResult
+from orcsy.executor.types import TaskResult, _ExecutorBase
 from orcsy.git.ops import GitError
 from orcsy.tasks.control import get_task_controls
 from orcsy.tasks.model import Task, append_progress
 from orcsy.tools import TaskStopped
 
 
-class ExecutorRiskMixin:
+class ExecutorRiskMixin(_ExecutorBase):
     """TaskExecutor 的 risk 领域方法集；由 executor.TaskExecutor 继承组合。"""
 
     def _assess_merge_risk(self, result: TaskResult, branch: str, wt_path: Path):
@@ -187,6 +187,11 @@ class ExecutorRiskMixin:
                              assessment, branch: str, wt_path: Path) -> bool:
         """Phase 2：外部 Provider 的 N 人会签（按 email 白名单计数）。"""
         cfg = self.risk_approval_cfg
+        if cfg is None:
+            result.block_reason = "risk_approval_provider_error"
+            result.notes = (result.notes + chr(10) if result.notes else "") + (
+                "风险审批未配置，拒绝合入")
+            return False
         level = assessment.level
         provider_name = str(cfg.provider or "")
         provider_cfg = self.approval_providers.get(provider_name)

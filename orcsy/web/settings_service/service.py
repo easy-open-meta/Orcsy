@@ -286,6 +286,42 @@ def save_settings(state: AppState, data: dict) -> dict:
             "message": f"配置已保存并生效（看板 host/port 变更下次启动生效）{host_reset_note}{note}"}
 
 
+def list_settings_profiles() -> dict:
+    """GET /api/settings/profiles：3 档预设元信息与开关差异。"""
+    from orcsy.config.profiles import profiles_payload
+    return {"ok": True, **profiles_payload()}
+
+
+def apply_settings_profile(state: AppState, profile_name: str, *,
+                           actor: str = "unknown", ip: str = "") -> dict:
+    """POST /api/settings/apply-profile：应用场景预设、热重载并写审计日志。
+
+    预设不改写用户已填写的 llm 凭据（含 api_key_ref）与 projects 列表；
+    保存仍走标准 save_config 字段，不新增配置版本。
+    """
+    from orcsy.config.profiles import apply_profile, describe_profile
+
+    spec = describe_profile(profile_name)  # 非法预设名 → ValueError
+    name = spec["name"]
+    new_cfg = apply_profile(state.config, name)
+    state.scheduler.reload_config(new_cfg)
+    state._apply_config(new_cfg)
+    state._save_config(new_cfg)
+    detail = {"profile": name, "enabled": spec["enabled"], "disabled": spec["disabled"]}
+    try:
+        from orcsy.runtime.audit import get_audit_log
+        get_audit_log().record(
+            "settings.apply_profile", actor=actor or "unknown", ip=ip,
+            target=name, detail=detail)
+    except Exception:  # noqa: BLE001 — 审计失败不影响预设应用
+        log.warning("审计写入失败（忽略）：settings.apply_profile", exc_info=True)
+    log.info("Web 应用配置预设：%s", name)
+    return {"ok": True, "profile": name, "applied": detail,
+            "message": f"已应用配置预设「{spec['title']}」"}
+
+
 __all__ = [
+    "apply_settings_profile",
+    "list_settings_profiles",
     "save_settings",
 ]

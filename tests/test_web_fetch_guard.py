@@ -187,7 +187,7 @@ def check_real_httpx_redirect() -> None:
     try:
         # Windows 本机回环偶发 RST（快速连断竞态）：重试几次覆盖突发窗口
         last: Exception | None = None
-        for _ in range(5):
+        for attempt in range(10):
             try:
                 with httpx.Client(follow_redirects=False, timeout=5.0,
                                   trust_env=False) as client:
@@ -196,7 +196,7 @@ def check_real_httpx_redirect() -> None:
                 break
             except httpx.TransportError as e:
                 last = e
-                time.sleep(0.2)
+                time.sleep(0.25 * (attempt + 1))
         else:
             raise last  # type: ignore[misc]
         assert status == 200 and b"final body" in bytes(buf), bytes(buf)

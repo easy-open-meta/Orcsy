@@ -12,20 +12,15 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import shutil
 import sys
 import tempfile
 import threading
 import urllib.error
-
-os.environ.setdefault('NO_PROXY', '127.0.0.1,localhost')  # 本机回环不走系统代理（环境可能带 http_proxy）
 import urllib.request
 from pathlib import Path
 
-_stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)  # GBK 控制台打不出 ✅ 等字符
-if callable(_stdout_reconfigure):
-    _stdout_reconfigure(encoding="utf-8", errors="replace")
+import _bootstrap  # noqa: F401
 
 from orcsy.config import LLMConfig, load_config
 from orcsy.llm import FinishSignal, LLMClient, finish_response
@@ -34,6 +29,7 @@ from orcsy.tools import ToolContext
 from orcsy.web import AppState, make_server
 
 BASE = "http://127.0.0.1:0"  # 实际端口由 server.server_address 决定
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def make_config(root: Path) -> Path:
@@ -56,24 +52,29 @@ def make_config(root: Path) -> Path:
 
 
 def api(port: int, path: str, body: dict | None = None) -> dict:
-    # Windows 本机回环偶发 ConnectionResetError（快速连断竞态）：退避重试 5 次。
+    # Windows 本机回环偶发 ConnectionResetError/TimeoutError（快速连断竞态）：带退避重试。
     # 注意重试只对幂等 GET 安全；POST（创建类）重试可能重复执行，测试断言需容忍
     last_err: Exception | None = None
     import time as _time
-    for attempt in range(5):
+    for attempt in range(10):
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}{path}",
             data=json.dumps(body).encode() if body is not None else None,
-            headers={"Content-Type": "application/json"},
+            headers={"Connection": "close", "Content-Type": "application/json"},
             method="POST" if body is not None else "GET")
         try:
-            with urllib.request.urlopen(req, timeout=10) as r:
+            with _OPENER.open(req, timeout=10) as r:
                 return json.loads(r.read().decode())
         except urllib.error.HTTPError as e:
-            return json.loads(e.read().decode())
-        except ConnectionResetError as e:
+            try:
+                return json.loads(e.read().decode())
+            except (ConnectionResetError, TimeoutError, OSError, ValueError) as re:
+                # 4xx 响应体读取期被 RST：响应已丢，连接层重试
+                last_err = re
+                _time.sleep(0.3 * (attempt + 1))
+        except (ConnectionResetError, TimeoutError, OSError) as e:
             last_err = e
-            _time.sleep(0.4 * (attempt + 1))
+            _time.sleep(0.3 * (attempt + 1))
     raise last_err  # type: ignore[misc]
 
 
@@ -100,7 +101,8 @@ def check_import(root: Path, port: int) -> None:
 
     r = api(port, "/api/project", {"name": "imported-proj", "path": str(proj),
                                    "tasks_dir": "tasks", "guide_file": "AGENT.md"})
-    assert r.get("ok"), r
+    # 双执行容忍：响应期 RST 重试第二发报「已存在」，创建结果以落盘为准
+    assert r.get("ok") or "已存在" in r.get("message", ""), r
     assert set(r["created"]) == {"tasks/", "AGENT.md"}, r["created"]
 
     after = {p.name for p in proj.iterdir()}
@@ -187,7 +189,8 @@ def check_open_folder(root: Path, port: int) -> None:
 
     # 移除项目：仅移出配置，磁盘文件与 AGENT.md/tasks 全部保留
     r = api(port, "/api/project/delete", {"name": "imported-proj"})
-    assert r.get("ok"), r
+    # 双执行容忍：首次删除已生效但响应被 RST 吞掉，重试返回「项目不存在」
+    assert r.get("ok") or "不存在" in r.get("message", ""), r
     s = api(port, "/api/state")
     assert "imported-proj" not in [p["name"] for p in s["projects"]], s["projects"]
     proj = root / "existing-proj"

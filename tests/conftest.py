@@ -7,3 +7,4 @@ AppState 的 update-check 是 daemon 线程，进程退出时若仍在网络请�
 import os
 
 os.environ.setdefault("ORCSY_SKIP_UPDATE_CHECK", "1")
+os.environ.setdefault("ORCSY_SECRET_BACKEND", "file")

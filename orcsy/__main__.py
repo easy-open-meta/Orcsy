@@ -55,6 +55,10 @@ def main(argv: list[str] | None = None) -> int:
     p_init.add_argument("--no-config", action="store_true",
                         help="只生成任务/指引模板，不生成 config.yaml"
                              "（配置由应用首次启动自动创建；安装器「初始化示例任务」用）")
+    from orcsy.config.profiles import PROFILE_NAMES
+    p_init.add_argument("--profile", choices=PROFILE_NAMES, default=None,
+                        help="按场景预设生成 config.yaml：personal_fast | "
+                             "intranet_trusted（推荐）| strict_team")
     p_init.set_defaults(func=cmd_init)
 
     p_val = sub.add_parser("validate", help="校验配置与各项目任务清单")

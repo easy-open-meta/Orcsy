@@ -1,8 +1,9 @@
 """批量测试回归运行器。
 
 工程化执行 `tests/` 目录下所有的直跑式测试文件（test_*.py 和 e2e_*.py）：
-每个文件在独立子进程中运行以隔离模块级单例状态，支持并行调度（自动避开
-固定端口冲突）、分片、失败即停以及 JUnit XML / JSON 报告。
+每个文件在独立子进程中运行以隔离模块级单例状态，支持并行调度（操作系统级
+资源用例按 `# orcsy-test: serial` 独占运行）、分片、失败即停以及 JUnit XML /
+JSON 报告。测试服务端一律绑定临时端口（port=0），不再依赖固定端口互斥。
 
 用法：
     uv run python tests/run_all.py                        # 运行全部测试
@@ -19,20 +20,14 @@ import argparse
 import concurrent.futures
 import json
 import os
-import re
 import subprocess
 import sys
 import time
-from collections import Counter
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-# 测试文件里显式绑定的本机端口：同一时刻不让两个使用相同端口的测试并行，
-# 避免固定端口（如 5218）的用例在并行时互相抢占。
-_PORT_RE = re.compile(
-    r"(?:port\s*=\s*|PORT\s*=\s*|127\.0\.0\.1:|localhost:)(\d{4,5})\b")
 # 会操作系统级防火墙/会话的用例必须独占运行。
 _SERIAL_TESTS = frozenset({"test_windows_sandbox.py"})
 _SERIAL_MARKER = "# orcsy-test: serial"
@@ -43,7 +38,6 @@ class TestItem:
     name: str
     path: Path
     tier: str
-    ports: frozenset[int] = field(default_factory=frozenset)
     serial: bool = False
 
 
@@ -109,10 +103,8 @@ def discover_tests(
             text = p.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             text = ""
-        ports = frozenset(
-            int(m) for m in _PORT_RE.findall(text) if 1024 <= int(m) <= 65535)
         serial = p.name in _SERIAL_TESTS or _SERIAL_MARKER in text
-        items.append(TestItem(p.name, p, item_tier, ports, serial))
+        items.append(TestItem(p.name, p, item_tier, serial))
     if shard_count > 1:
         items = [it for i, it in enumerate(items) if i % shard_count == shard_index - 1]
     return items
@@ -270,12 +262,11 @@ def run_tests(
     env: dict[str, str],
     log_dir: Path | None = None,
 ) -> dict[str, TestResult]:
-    """带端口/独占资源冲突检测的并行调度。"""
+    """带独占资源冲突检测的并行调度。"""
     pending = list(items)
     order = {it.name: idx for idx, it in enumerate(items, start=1)}
     total = len(items)
     active: dict[concurrent.futures.Future, TestItem] = {}
-    active_ports: Counter[int] = Counter()
     serial_active = False
     stop_launching = False
     results: dict[str, TestResult] = {}
@@ -285,21 +276,17 @@ def run_tests(
             return False
         if item.serial:
             return not active
-        return all(active_ports[p] == 0 for p in item.ports)
+        return True
 
     def launch(pool: concurrent.futures.ThreadPoolExecutor, item: TestItem) -> None:
         nonlocal serial_active
         fut = pool.submit(run_one, item, timeout=timeout, cwd=cwd, env=env)
         active[fut] = item
-        for port in item.ports:
-            active_ports[port] += 1
         if item.serial:
             serial_active = True
 
     def finish(result: TestResult, item: TestItem) -> None:
         nonlocal serial_active
-        for port in item.ports:
-            active_ports[port] -= 1
         if item.serial:
             serial_active = False
         results[result.name] = result
@@ -411,12 +398,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.list:
         for item in items:
-            flags = []
-            if item.ports:
-                flags.append("ports=" + ",".join(str(p) for p in sorted(item.ports)))
-            if item.serial:
-                flags.append("serial")
-            suffix = f"\t{' '.join(flags)}" if flags else ""
+            suffix = "\tserial" if item.serial else ""
             print(f"{item.name}\t{item.tier}{suffix}")
         return 0
 

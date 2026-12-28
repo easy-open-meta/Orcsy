@@ -179,7 +179,7 @@ class MentionRunner:
         except Exception:  # noqa: BLE001
             pass
 
-    def _member(self, agent: object, member_id: str) -> dict | None:
+    def _member(self, agent: Any, member_id: str) -> dict | None:
         members: dict = getattr(agent, "members", None) or {}
         if member_id in members:
             m = members[member_id]
@@ -200,14 +200,14 @@ class MentionRunner:
                     "llm": llm_cfg, "extra_prompt": "", "allow_test_scripts": False}
         return None
 
-    def _task_path(self, agent: object, task_id: str) -> Path | None:
+    def _task_path(self, agent: Any, task_id: str) -> Path | None:
         tasks_dir = Path(agent.tasks_dir)
         for cand in (tasks_dir / f"{task_id}.md", tasks_dir / "done" / f"{task_id}.md"):
             if cand.is_file():
                 return cand
         return None
 
-    def _diff_context(self, agent: object, task_id: str) -> str:
+    def _diff_context(self, agent: Any, task_id: str) -> str:
         """当前 diff：优先最近一次 run 的 diff.patch，否则主工作区 diff。"""
         try:
             from orcsy.runlog import get_run_store
@@ -307,17 +307,18 @@ class MentionRunner:
         finally:
             self._release(key)
 
-    def _post_status(self, agent: object, task_id: str, comment: dict,
+    def _post_status(self, agent: Any, task_id: str, comment: dict,
                      member_id: str, text: str, *, consume: bool = True) -> None:
         """系统状态说明。consume=True（终态：成员离组/预算耗尽/运行失败）带
         mention_of 消费这次 @；consume=False（可恢复：每日上限）不带——mention
         留在待回复队列，条件消失后由下一次扫描自动续跑。"""
+        extra_kwargs: dict[str, Any] = {} if consume else {"member": member_id}
         append_comment(
             Path(agent.tasks_dir), task_id,
             author={"type": "system", "id": "system", "name": "系统"},
             body=text, reply_to=str(comment["id"]), kind="mention_status",
             mention_of=member_id if consume else "",
-            **({} if consume else {"member": member_id}))
+            **extra_kwargs)
 
     @staticmethod
     def _limit_notified(tasks_dir: Path, task_id: str,
@@ -332,7 +333,7 @@ class MentionRunner:
                    and str(c.get("created_at") or "").startswith(today)
                    for c in read_comments(tasks_dir, task_id))
 
-    def _execute(self, agent: object, task_id: str, comment: dict,
+    def _execute(self, agent: Any, task_id: str, comment: dict,
                  member: dict, conf: Any, stop_event: threading.Event) -> None:
         from orcsy.llm import BudgetExceeded, FinishSignal, LLMClient, TaskStopped, finish_response
         from orcsy.runtime.budget import BudgetTracker, get_budget_config, project_budget_exhausted

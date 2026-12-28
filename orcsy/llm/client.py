@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from orcsy.config import LLMConfig
 from orcsy.llm.client_activity import LLMActivityMixin
 from orcsy.llm.client_context import LLMContextMixin
@@ -53,9 +55,9 @@ class LLMClient(LLMActivityMixin, LLMMessageMixin, LLMLoopMixin, LLMContextMixin
         self._masking = MaskingSession()
         # 运行台账事件出口（V1-R1）：executor 注入 RunRecorder.event 的适配
         # 函数；None = 未启用台账。台账是旁路，异常一律吞掉，不影响任务。
-        self.event_sink = None
+        self.event_sink: Any = None
         # 预算硬闸：executor/review 注入 BudgetTracker；None = 不限制
-        self.budget = None
+        self.budget: Any = None
         # 实时行动轨迹句柄（OBS-04）：executor/review/subagent 注入；None = 不记录
-        self.activity = None
+        self.activity: Any = None
 

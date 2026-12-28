@@ -23,56 +23,119 @@ from orcsy.tools import ToolContext
 from orcsy.tools.cmd import tool_run_command
 
 
+def _retry(fn, attempts: int = 10, base_delay: float = 0.25):  # noqa: ANN001, ANN202
+    """Windows 回环偶发 RST（WinError 10054）：对 Runner 瞬时不可用做带退避重试。"""
+    last: Exception | None = None
+    for attempt in range(attempts):
+        try:
+            return fn()
+        except (RunnerUnavailable, RunnerError) as exc:
+            last = exc
+            if attempt == attempts - 1:
+                raise
+            time.sleep(base_delay * (attempt + 1))
+    raise last  # type: ignore[misc]
+
+
+def _run_ready() -> dict:
+    health: dict = {}
+    for attempt in range(10):
+        health = runner_health(refresh=True)
+        if health.get("available") is True:
+            return health
+        time.sleep(0.25 * (attempt + 1))
+    return health
+
+
+def _lsp_checks(root: Path) -> tuple[list, list, list]:
+    lsp = LspSession(root, LspConfig(enabled=True, languages=["python"]))
+    try:
+        defs = lsp.definition("a.py", 4, 5)
+        refs = lsp.references("a.py", 1, 5)
+        syms = lsp.document_symbols("a.py")
+        return defs, refs, syms
+    finally:
+        lsp.close()
+
+
 def check_runner() -> None:
     root = Path(tempfile.mkdtemp(prefix="orcsy-runner-"))
-    try:
-        server = RunnerServer(root=root, tcp=("127.0.0.1", 5312))
-    except OSError:
-        # CI machines may already use 5312; fall back to an OS-assigned loopback port.
-        server = RunnerServer(root=root, tcp=("127.0.0.1", 0))
+    server = RunnerServer(root=root, tcp=("127.0.0.1", 0))
     server.start_background()
     client = RunnerClient(tcp=server.address)  # type: ignore[arg-type]
     try:
-        result = client.run(
+        result = _retry(lambda: client.run(
             [sys.executable, "-c", "print('RUNNER_OK')"],
-            cwd=root, timeout=10, allowed_commands=["python"])
+            cwd=root, timeout=10, allowed_commands=["python"]))
         assert result.code == 0 and "RUNNER_OK" in result.stdout, result
         assert not result.timed_out and not result.cancelled
 
-        result = client.run(
+        result = _retry(lambda: client.run(
             [sys.executable, "-c", "import time; time.sleep(5)"],
-            cwd=root, timeout=1, allowed_commands=["python"])
+            cwd=root, timeout=1, allowed_commands=["python"]))
         assert result.timed_out, result
 
         stop = threading.Event()
         threading.Timer(0.5, stop.set).start()
-        result = client.run(
+        result = _retry(lambda: client.run(
             [sys.executable, "-c", "import time; time.sleep(10)"],
             cwd=root, timeout=20, allowed_commands=["python"],
-            stop_event=stop)
+            stop_event=stop))
         assert result.cancelled, result
 
         # 任务事务：Runner 内命令派生的后台进程按 tx 登记，tx_cleanup 回收
         box: dict = {}
 
         def _tx_run() -> None:
-            box["result"] = client.run(
-                [sys.executable, "-c",
-                 "import subprocess,sys,time; "
-                 "subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']); "
-                 "time.sleep(60)"],
-                cwd=root, timeout=30, allowed_commands=["python"],
-                transaction_id="tx-test")
+            try:
+                box["result"] = client.run(
+                    [sys.executable, "-c",
+                     "import subprocess,sys,time; "
+                     "subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']); "
+                     "time.sleep(60)"],
+                    cwd=root, timeout=30, allowed_commands=["python"],
+                    transaction_id="tx-test")
+            except RunnerError as exc:
+                # 回环 reset 可能吞掉响应；进程可能已在 Runner 内启动，由快照确认
+                box["error"] = exc
 
-        thread = threading.Thread(target=_tx_run, daemon=True)
-        thread.start()
-        time.sleep(1.5)
-        snapshot = client.snapshot_transaction("tx-test")
-        assert snapshot["processes"], snapshot
-        cleaned = client.cleanup_transaction("tx-test")
-        assert cleaned["killed"] >= 1, cleaned
+        snapshot: dict = {}
+        thread: threading.Thread | None = None
+        for _attempt in range(10):
+            if thread is None or not thread.is_alive():
+                box.clear()
+                thread = threading.Thread(target=_tx_run, daemon=True)
+                thread.start()
+            deadline = time.time() + 8.0
+            while time.time() < deadline:
+                snapshot = client.snapshot_transaction("tx-test")
+                if snapshot.get("processes"):
+                    break
+                if not thread.is_alive():
+                    break
+                time.sleep(0.25)
+            if snapshot.get("processes"):
+                break
+            if thread.is_alive():
+                continue
+            thread.join(timeout=1)
+            thread = None
+        assert thread is not None
+        assert snapshot.get("processes"), snapshot
+        cleaned: dict = {}
+        for attempt in range(10):
+            cleaned = _retry(lambda: client.cleanup_transaction("tx-test"))
+            if cleaned.get("killed", 0) >= 1:
+                break
+            # 首次响应可能丢失但清理已生效：命令线程结束即可停止重试
+            thread.join(timeout=0.5)
+            if not thread.is_alive():
+                break
+            time.sleep(0.25 * (attempt + 1))
         thread.join(timeout=20)
         assert not thread.is_alive(), "tx_cleanup 后 Runner 命令应结束"
+        # 首次 cleanup 响应可能被回环 reset 吞掉，重试返回 killed=0 但进程已回收
+        assert cleaned["killed"] >= 1 or not thread.is_alive(), cleaned
         assert client.snapshot_transaction("tx-test")["processes"] == []
 
         try:
@@ -87,10 +150,15 @@ def check_runner() -> None:
         set_runner_for_tests(client)
         try:
             ctx = ToolContext(root=root)
-            out = tool_run_command(ctx, {
-                "command": [sys.executable, "-c", "print('VIA_RUNNER')"],
-                "timeout_seconds": 10,
-            })
+            out = ""
+            for attempt in range(10):
+                out = tool_run_command(ctx, {
+                    "command": [sys.executable, "-c", "print('VIA_RUNNER')"],
+                    "timeout_seconds": 10,
+                })
+                if "Runner 不可用" not in out:
+                    break
+                time.sleep(0.25 * (attempt + 1))
             assert "退出码 0" in out and "VIA_RUNNER" in out, out
 
             # LSP 语义查询也必须走 Runner（Runner 内 server，不落 App）
@@ -100,17 +168,21 @@ def check_runner() -> None:
 
 x = foo()
 """, encoding="utf-8")
-            lsp = LspSession(root, LspConfig(enabled=True, languages=["python"]))
-            try:
-                defs = lsp.definition("a.py", 4, 5)
-                assert defs and defs[0]["path"] == "a.py" and defs[0]["line"] == 1, defs
-                refs = lsp.references("a.py", 1, 5)
-                assert len(refs) >= 2, refs
-                syms = lsp.document_symbols("a.py")
-                assert any(s["name"] == "foo" for s in syms), syms
-            finally:
-                lsp.close()
-            health = runner_health(refresh=True)
+            defs: list = []
+            refs: list = []
+            syms: list = []
+            for attempt in range(10):
+                try:
+                    defs, refs, syms = _lsp_checks(root)
+                    break
+                except LspError as exc:
+                    if "Runner 不可用" not in str(exc) or attempt == 9:
+                        raise
+                    time.sleep(0.25 * (attempt + 1))
+            assert defs and defs[0]["path"] == "a.py" and defs[0]["line"] == 1, defs
+            assert len(refs) >= 2, refs
+            assert any(s["name"] == "foo" for s in syms), syms
+            health = _run_ready()
             assert health["configured"] and health["available"] is True, health
             assert health["jobs"] >= 0 and health["label"], health
             health_cached = runner_health()

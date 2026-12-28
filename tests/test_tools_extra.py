@@ -12,6 +12,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -216,12 +217,13 @@ def check_web_fetch() -> None:
         ctx = ToolContext(root=root)
 
         def _fetch(url, **kw):
-            # 回环偶发 RST（本项目已知环境怪癖，WinError 10054）：重试至多 3 次
+            # 回环偶发 RST（本项目已知环境怪癖，WinError 10054）：带退避重试
             last = ""
-            for _ in range(3):
+            for attempt in range(10):
                 last = T.tool_web_fetch(ctx, {"url": url, **kw})
                 if not last.startswith("错误：请求失败"):
                     return last
+                time.sleep(0.25 * (attempt + 1))
             return last
 
         out = _fetch(f"http://127.0.0.1:{port}/page")

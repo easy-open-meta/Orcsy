@@ -8,7 +8,7 @@
 
 Orcsy 是一个自托管的多 Agent 任务编排系统：把 Markdown 任务，或 GitHub / Gitee / GitLab / Gitea 的 open Issue，变成独立 git worktree 里的真实代码；再经过独立审查、真实测试与确定性质量门，最终提交由人工确认。
 
-![version](https://img.shields.io/badge/version-0.45.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
+![version](https://img.shields.io/badge/version-0.46.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-green) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey) ![license](https://img.shields.io/badge/license-Apache--2.0-orange)
 
 [在线演示](https://orcsy-demo.oscode.top)（密码：`demo`） · [下载](https://github.com/easy-open-meta/Orcsy/releases/latest) · [用户指南](docs/用户指南.md) · [Docker Compose](docker-compose.yml) · [架构说明](docs/architecture.md)
 
@@ -84,7 +84,7 @@ docker compose up -d --build
 
 - 数据落在 `./orcsy-data`（容器内 `/data`），受管仓库在 `./projects`（`/projects`）。
 - Compose 启动同镜像双容器：**`orcsy`**（看板、调度、模型调用、`/data`）与 **`orcsy-runner`**（执行 `run_command`；只挂 `/projects`，看不到 `/data`）。Runner 不可用时 `run_command` 直接 fail closed。
-- 尚未迁入 Runner 的路径（`dev_server_start`、外部 Harness、CI 门禁、合入前重测、评测验收）在配置 Runner 后同样 **fail closed**；可信部署可显式设置 `ORCSY_RUNNER_ALLOW_APP_SIDE_EXEC=1` 放行。
+- CI 门禁步骤、合入前重测与评测验收命令已迁入 Runner（通过 Runner socket 在 `/projects` 边界内执行），Runner 不可用时 **fail closed**，不回退 App 侧执行；尚未迁入 Runner 的路径（`dev_server_start`、外部 Harness）在配置 Runner 后同样 **fail closed**，可信部署可显式设置 `ORCSY_RUNNER_ALLOW_APP_SIDE_EXEC=1` 放行。
 - 非回环监听必须设置 `web.auth_password`：首次启动生成 `/data/config.yaml` 后因空密码拒绝启动，设置强密码并重启即可（之后可在设置页修改）。
 - 外部 cron 单轮执行：`docker run --rm -v "$PWD/orcsy-data:/data" -v "$PWD/projects:/projects" orcsy:latest run --once`。
 - 需要额外工具链（如 Node）时写一个小的 `FROM orcsy:latest` `Dockerfile.custom`；挂载、SSH/HTTPS 推送凭据、升级与排障见[用户指南](docs/用户指南.md)。

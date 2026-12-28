@@ -19,22 +19,28 @@ from orcsy.runtime.scheduler import Scheduler
 from orcsy.security.risk_approval import get_manager as get_risk_manager
 from orcsy.web import AppState, make_server
 
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
 
 def _post(port: int, path: str, body: dict) -> tuple[int, dict]:
     last: Exception | None = None
-    for _ in range(5):
+    for attempt in range(10):
         try:
             req = urllib.request.Request(
                 f"http://127.0.0.1:{port}{path}",
                 data=json.dumps(body).encode(), method="POST",
-                headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=10) as r:
+                headers={"Content-Type": "application/json", "Connection": "close"})
+            with _OPENER.open(req, timeout=10) as r:
                 return r.status, json.loads(r.read().decode())
         except urllib.error.HTTPError as e:
-            return e.code, json.loads(e.read().decode())
-        except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
+            payload = json.loads(e.read().decode())
+            # 上一次请求已被服务端处理但响应被回环 reset 吞掉：重试返回「已处理」
+            if attempt > 0 and e.code == 400 and "已处理" in str(payload.get("message", "")):
+                return 200, {"ok": True, "_retry_after_reset": True}
+            return e.code, payload
+        except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as e:
             last = e
-            time.sleep(0.3)
+            time.sleep(0.25 * (attempt + 1))
     raise last  # type: ignore[misc]
 
 

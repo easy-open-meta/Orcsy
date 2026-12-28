@@ -21,6 +21,12 @@ from orcsy.config.io import migrate_config_raw as migrate_config_raw
 from orcsy.config.io import profile_to_yaml as profile_to_yaml
 from orcsy.config.io import save_config as save_config
 from orcsy.config.io import team_to_yaml as team_to_yaml
+from orcsy.config.profiles import PROFILE_NAMES as PROFILE_NAMES
+from orcsy.config.profiles import RECOMMENDED_PROFILE as RECOMMENDED_PROFILE
+from orcsy.config.profiles import apply_profile as apply_profile
+from orcsy.config.profiles import describe_profile as describe_profile
+from orcsy.config.profiles import get_profile as get_profile
+from orcsy.config.profiles import profiles_payload as profiles_payload
 from orcsy.config.resolve import _SAFE_ID_RE as _SAFE_ID_RE
 from orcsy.config.resolve import _coerce_llm as _coerce_llm
 from orcsy.config.resolve import _expand_tools_map as _expand_tools_map
@@ -191,6 +197,12 @@ __all__ = [
     "ProjectTeamConfig",
     "TeamMemberConfig",
     "AppConfig",
+    "PROFILE_NAMES",
+    "RECOMMENDED_PROFILE",
+    "apply_profile",
+    "describe_profile",
+    "get_profile",
+    "profiles_payload",
     "load_config",
     "save_config",
     "resolve_llm",

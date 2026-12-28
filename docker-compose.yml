@@ -37,9 +37,11 @@ services:
       # git 提交身份(不设则用镜像内置默认 Orcsy Agent / orcsy@localhost):
       # ORCSY_GIT_NAME: 你的名字
       # ORCSY_GIT_EMAIL: you@example.com
-      # App 侧执行默认 fail closed：后台开发服务(dev_server_*)、外部 Harness、CI 门禁、
-      # 合入前重测、评测验收尚未迁入 Runner，配置了 Runner 就不在 App 容器里执行
-      # (在 App 内跑项目命令等于能读 /data 的配置与凭据)。受信项目要继续用再显式放行：
+      # CI 门禁步骤、合入前重测、评测验收已迁入 Runner（经 Runner socket 在 /projects
+      # 边界内执行，Runner 不可用时 fail closed，不回退 App 侧）。尚未迁入 Runner 的
+      # 后台开发服务(dev_server_*) 与外部 Harness 仍默认 fail closed：配置了 Runner 就
+      # 不在 App 容器里执行（在 App 内跑项目命令等于能读 /data 的配置与凭据）。
+      # 受信项目要继续用再显式放行：
       # ORCSY_RUNNER_ALLOW_APP_SIDE_EXEC: "1"
     volumes:
       - ./orcsy-data:/data # 配置、技能库、日志
