@@ -229,10 +229,24 @@ def check_apply_gate() -> None:
         (U.sys.platform, U.sys.frozen, U.sys.executable) = orig
 
 
+def _assert_wait_exit_race_guard(cmd: str) -> None:
+    """等旧进程退出不得把「刚检查完就退出」误判成 60s 超时。
+
+    Wait-Process 在 Get-Process 与 Wait-Process 之间进程退出时会抛
+    「Cannot find a process」；旧脚本 catch 直接 exit 1 → old-process-lingering，
+    必须在 catch 里再查一次进程是否真的还在。
+    """
+    assert "Wait-Process -Id %PID% -Timeout 60 -ErrorAction " in cmd
+    assert "} catch { if (Get-Process -Id %PID% -ErrorAction " in cmd
+    assert 'SilentlyContinue) { exit 1 } } }"' in cmd
+    assert "} catch { exit 1 } }" not in cmd
+
+
 def check_watchdog_script() -> None:
     cmd = _watchdog_bat(Path("D:/x"), Path("C:/u/logs/install.log"),
                         Path("C:/t/orcsy-update-result.json"),
                         Path("D:/x/orcsy-tray.exe"), 4321, "abc123")
+    _assert_wait_exit_race_guard(cmd)
     # 零 UAC：绝不出现提权动词
     assert "runas" not in cmd and "ShellExecute" not in cmd
     assert '\\"' not in cmd, f"引号被转义，cmd 会解析失败：{cmd}"
@@ -610,6 +624,7 @@ def check_copier_script() -> None:
                       Path("C:/u/temp/orcsy-elev-1/copy-done.txt"),
                       4321, ["orcsy-tray.exe", "orcsy-web.exe"])
     cmd.encode("ascii")  # 纯 ASCII：控制台代码页安全
+    _assert_wait_exit_race_guard(cmd)
     assert "set PID=4321" in cmd and "Wait-Process" in cmd      # 等旧进程退出
     assert 'move /y "%DST%" "%DST%.old"' in cmd                 # 先备份
     assert 'copy /y "%SRC%" "%DST%"' in cmd                     # 再复制
@@ -629,6 +644,9 @@ def check_watchdog_elevated_script() -> None:
                                  4321, Path("C:/u/temp/orcsy-elev-1/copy-done.txt"),
                                  "abc123")
     cmd.encode("ascii")
+    _assert_wait_exit_race_guard(cmd)
+    # 提权看护脚本的日志时间戳也必须初始化（否则 [%NOW%] 为空显示 []）
+    assert 'set "NOW="' in cmd and "Get-Date" in cmd
     # 看护自身绝不提权（UAC 只发生在拉起复制脚本那一次）
     assert "runas" not in cmd and "ShellExecute" not in cmd
     assert "set PID=4321" in cmd and "Wait-Process" in cmd      # 等旧进程退出
@@ -940,6 +958,7 @@ def check_restart_watchdog() -> None:
             assert bat.parent.name.startswith("orcsy-restart-"), bat.parent
             assert bat.parent.parent == Path(tempfile.gettempdir())
             cmd = bat.read_text(encoding="gbk")
+            _assert_wait_exit_race_guard(cmd)
             assert f"set PID={U.os.getpid()}" in cmd and "Wait-Process" in cmd
             assert f'cd /d "{d}"' in cmd            # 新进程工作目录 = 安装目录
             assert "orcsy-web.exe" in cmd.split("start", 1)[1]

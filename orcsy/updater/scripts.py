@@ -55,7 +55,8 @@ def _watchdog_bat(app_dir: Path, log: Path, result: Path, tray: Path,
         "rem ---- wait for the old process to exit (max ~60s) ----",
         'powershell -NoProfile -Command "if (Get-Process -Id %PID% -ErrorAction '
         'SilentlyContinue) { try { Wait-Process -Id %PID% -Timeout 60 -ErrorAction '
-        'Stop } catch { exit 1 } }"',
+        'Stop } catch { if (Get-Process -Id %PID% -ErrorAction '
+        'SilentlyContinue) { exit 1 } } }"',
         "if errorlevel 1 goto timeout",
         "rem ---- clean or roll back *.old images ----",
         'for %%F in ("%APPDIR%\\*.old") do call :handle_old "%%~fF" "%%~dpnF"',
@@ -182,7 +183,8 @@ def write_restart_watchdog(app_dir: Path | str, pid: int) -> Path:
         # 此时贸然拉新会撞端口/双实例；用户可手动再启动）
         'powershell -NoProfile -Command "if (Get-Process -Id %PID% -ErrorAction '
         'SilentlyContinue) { try { Wait-Process -Id %PID% -Timeout 60 -ErrorAction '
-        'Stop } catch { exit 1 } }"',
+        'Stop } catch { if (Get-Process -Id %PID% -ErrorAction '
+        'SilentlyContinue) { exit 1 } } }"',
         "if errorlevel 1 exit /b 1",
         # 新进程工作目录与升级看护拉起时一致（安装目录），不留在 %TEMP%
         f'cd /d "{app_dir}"',
@@ -221,7 +223,8 @@ def _copier_bat(staging: Path, app_dir: Path, log: Path, marker: Path,
         "rem ---- wait for the old process to exit (max ~60s) ----",
         'powershell -NoProfile -Command "if (Get-Process -Id %PID% -ErrorAction '
         'SilentlyContinue) { try { Wait-Process -Id %PID% -Timeout 60 -ErrorAction '
-        'Stop } catch { exit 1 } }"',
+        'Stop } catch { if (Get-Process -Id %PID% -ErrorAction '
+        'SilentlyContinue) { exit 1 } } }"',
         "if errorlevel 1 goto timeout",
         'echo [%NOW%] elevated copy started >> "%LOG%"',
         "rem ---- backup + copy each member ----",
@@ -287,12 +290,17 @@ def _watchdog_bat_elevated(app_dir: Path, log: Path, result: Path, tray: Path,
         f'set "MARKER={marker_s}"',
         f"set PID={pid}",
         f'set "IID={install_id}"',
+        'set "NOW="',
+        'for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command '
+        '"(Get-Date).ToString(\'yyyy-MM-dd HH:mm:ss\')"`) do set "NOW=%%T"',
+        'if not defined NOW set "NOW=%time%"',
         "set ERR=0",
         "set REASON=ok",
         "rem ---- wait for the old process to exit (max ~60s) ----",
         'powershell -NoProfile -Command "if (Get-Process -Id %PID% -ErrorAction '
         'SilentlyContinue) { try { Wait-Process -Id %PID% -Timeout 60 -ErrorAction '
-        'Stop } catch { exit 1 } }"',
+        'Stop } catch { if (Get-Process -Id %PID% -ErrorAction '
+        'SilentlyContinue) { exit 1 } } }"',
         "if errorlevel 1 goto timeout",
         "rem ---- wait for the elevated copier marker (max ~120s) ----",
         "set /a W=0",
