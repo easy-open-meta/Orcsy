@@ -10,6 +10,12 @@ dimensions (Added/Fixed/Changed); for engineering details see the `docs/` design
 
 ## [Unreleased]
 
+## [0.46.2] — 2026-12-28
+
+### Fixed / 修复
+- **Skill-source scan aborted by Windows protected mount points (WinError 448)**: junctions created by skill managers (e.g. `~/.zcode/skills/<name>` -> shared skill library) can trigger `ERROR_UNTRUSTED_MOUNT_POINT` during `Path.is_dir()`; the previous scanner wrapped the whole source directory in one `try/except OSError`, so one such junction skipped every skill from that source and logged `扫描技能来源 … 失败（跳过）`. Scanning is now per entry: inaccessible links fall back to the `os.readlink()` target path (so the skill is still listed and importable), and an unreadable entry only skips itself with a warning; manual import of a junction path uses the same fallback.
+  **中文**：**技能来源扫描因 Windows 受保护装入点（WinError 448）整源跳过**：技能管理器创建的目录联接（如 `~/.zcode/skills/<name>` 指向共享技能库）会让 `Path.is_dir()` 抛出 `ERROR_UNTRUSTED_MOUNT_POINT`；此前扫描器把整个来源目录包在同一个 `try/except OSError` 中，任一联接报错就会跳过该来源下全部技能并打印「扫描技能来源 … 失败（跳过）」。现改为逐条目容错：无法直接遍历的链接回退到 `os.readlink()` 目标路径（技能仍可正常列出与导入），真正不可读的条目只跳过自身并告警；手动导入联接目录路径也走同一回退。
+
 ## [0.46.1] — 2026-12-28
 
 ### Fixed / 修复
