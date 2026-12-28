@@ -314,16 +314,73 @@ def resolve_import_name(src: Path) -> str:
     return src.name
 
 
+def _read_link_target(d: Path) -> Path | None:
+    """读取符号链接/目录联接的目标路径；不沿链接遍历，避开 WinError 448。"""
+    try:
+        raw = os.readlink(d)
+    except (OSError, ValueError):
+        return None
+    if raw.startswith("\\\\?\\UNC\\"):
+        raw = "\\\\" + raw[8:]
+    elif raw.startswith("\\\\?\\"):
+        raw = raw[4:]
+    target = Path(raw)
+    if not target.is_absolute():
+        target = d.parent / target
+    return target
+
+
+def _accessible_dir(d: Path) -> Path | None:
+    """返回可遍历的目录路径；受保护装入点（WinError 448 等）改走链接目标。"""
+    try:
+        if d.is_dir():
+            return d
+    except OSError:
+        pass
+    target = _read_link_target(d)
+    if target is not None:
+        try:
+            if target.is_dir():
+                return target
+        except OSError:
+            pass
+    return None
+
+
+def _skill_dir_in_source(d: Path) -> Path | None:
+    """扫描条目若是技能目录则返回实际可访问路径，否则返回 None。"""
+    direct_err: OSError | None = None
+    try:
+        if d.is_dir() and (d / "SKILL.md").is_file():
+            return d
+    except OSError as e:
+        direct_err = e
+    target = _read_link_target(d)
+    if target is not None:
+        try:
+            if target.is_dir() and (target / "SKILL.md").is_file():
+                if direct_err is not None:
+                    log.debug("技能目录 %s 无法直接遍历（%s），改由链接目标访问：%s",
+                              d, direct_err, target)
+                return target
+        except OSError as e:
+            direct_err = direct_err or e
+    if direct_err is not None:
+        log.warning("跳过无法访问的技能目录 %s：%s", d, direct_err)
+    return None
+
+
 def import_skill(src: Path, base: Path) -> Skill:
     """把本地技能目录整库复制进技能库（含脚本等附属文件），返回解析结果。
 
     技能名优先取 SKILL.md frontmatter 的 name（校验合法性），否则用目录名。
     """
-    if not src.is_dir():
+    actual = _accessible_dir(src)
+    if actual is None:
         raise ValueError(f"目录不存在：{src}")
-    if not (src / "SKILL.md").is_file():
+    if not (actual / "SKILL.md").is_file():
         raise ValueError(f"所选目录缺少 SKILL.md，不像技能目录：{src}")
-    name = resolve_import_name(src)
+    name = resolve_import_name(actual)
     if not _SAFE_COMPONENT_RE.fullmatch(name) or name in (".", ".."):
         raise ValueError(f"技能名不合法：{name!r}，请改用合规目录名或在 SKILL.md 里写 name")
     base.mkdir(parents=True, exist_ok=True)
@@ -331,11 +388,11 @@ def import_skill(src: Path, base: Path) -> Skill:
     if dst.exists():
         raise ValueError(f"技能库中已存在同名技能：{name}")
     try:
-        shutil.copytree(src, dst)
+        shutil.copytree(actual, dst)
     except OSError as e:
         raise ValueError(f"复制技能目录失败：{e}")  # noqa: B904 — 消息直出，链路无需保留
     skill = parse_skill_dir(dst)
-    log.info("导入技能 %s ← %s", name, src)
+    log.info("导入技能 %s ← %s", name, actual)
     return skill
 
 
@@ -361,19 +418,25 @@ def scan_source_dir(label: str, base: Path, target: Path | None = None,
     （导入时本就按名冲突）只显示第一次出现的来源，seen 记录已列出的名字。
     目录不存在或出错返回 None。
     """
-    if not base.is_dir():
+    base_dir = _accessible_dir(base)
+    if base_dir is None:
         return None
     seen = seen if seen is not None else set()
     entries: list[dict] = []
     try:
-        children = sorted(base.iterdir(), key=lambda x: x.name.lower())
-        for d in children:
-            if not (d.is_dir() and (d / "SKILL.md").is_file()):
+        children = sorted(base_dir.iterdir(), key=lambda x: x.name.lower())
+    except OSError as e:
+        log.warning("扫描技能来源 %s 失败（跳过）：%s", base, e)
+        return None
+    for d in children:
+        try:
+            actual = _skill_dir_in_source(d)
+            if actual is None:
                 continue
-            name = resolve_import_name(d)
+            name = resolve_import_name(actual)
             if name in seen:
                 continue
-            s = parse_skill_dir(d)
+            s = parse_skill_dir(actual)
             exists = False
             if target is not None:
                 try:
@@ -383,13 +446,12 @@ def scan_source_dir(label: str, base: Path, target: Path | None = None,
             entries.append({
                 "name": name,
                 "description": s.description,
-                "path": str(d),
+                "path": str(actual),
                 "exists": exists,
             })
             seen.add(name)
-    except OSError as e:
-        log.warning("扫描技能来源 %s 失败（跳过）：%s", base, e)
-        return None
+        except OSError as e:
+            log.warning("跳过无法扫描的技能目录 %s：%s", d, e)
     return {"tool": label, "path": str(base), "skills": entries} if entries else None
 
 
