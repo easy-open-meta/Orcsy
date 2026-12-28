@@ -8,6 +8,7 @@
 //   - 文件保持原有 LF 行尾（索引为 LF；写成 CRLF 会产生全文件噪音 diff）
 import fs from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 const EN = {
   // ---- App.vue 页脚 ----
@@ -225,20 +226,16 @@ const TW = {
   '该角色暂无运行记录': '該角色尚無執行紀錄',
 }
 
-function patch(file, pack, label) {
+async function patch(file, pack, label) {
   let src = fs.readFileSync(file, 'utf8')
   const eol = src.includes('\r\n') ? '\r\n' : '\n'
   src = src.replace(/\r\n/g, '\n')
   const end = src.lastIndexOf('\n} as Record<string, string>')
   if (end < 0) throw new Error(file + ': 找不到对象收尾')
 
-  // 现有 key：从源码按字面解析（与语言包求值结果一致的方式是直接 import，这里用轻量正则 + JSON 等价判断兜底）
-  const existing = new Set()
-  const re = /^[ \t]*(["'])((?:\\[\s\S]|(?!\1)[^\\])*)\1[ \t]*:/gm
-  let m
-  while ((m = re.exec(src))) {
-    try { existing.add(JSON.parse('"' + m[2].replace(/\/g/, '\\').replace(/\n/g, '\n').replace(/"/g, '\\"') + '"')) } catch { existing.add(m[2]) }
-  }
+  // 现有 key：直接加载 TS 语言包模块求值，避免手写字符串转义/正则解析（Node 22.18+ 原生剥离类型）
+  const mod = await import(pathToFileURL(path.resolve(file)).href + '?t=' + Date.now())
+  const existing = new Set(Object.keys(mod.default || {}))
 
   const lines = []
   const dup = []
@@ -264,6 +261,6 @@ const allEn = Object.keys(EN), allTw = Object.keys(TW)
 if (allEn.length !== allTw.length || allEn.some(k => !(k in TW))) {
   throw new Error(`EN/TW key 集合不一致: en=${allEn.length} tw=${allTw.length}`)
 }
-patch('src/locales/en.ts', EN, 'en')
-patch('src/locales/zhTW.ts', TW, 'zhTW')
+await patch('src/locales/en.ts', EN, 'en')
+await patch('src/locales/zhTW.ts', TW, 'zhTW')
 console.log(`total: ${allEn.length}`)
