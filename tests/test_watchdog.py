@@ -179,10 +179,110 @@ def check_running_task_mutations_rejected() -> None:
         print("ok: 执行中任务禁止编辑/删除/清空（先强制停止）")
 
 
+def check_pending_review_not_reaped() -> None:
+    """补审期间任务保持 in_progress，不得被看门狗判定状态漂移而误杀。
+
+    回归背景（2026-12-30 生产）：补审路径（`_rescan_pending_reviews`）
+    从不把任务标成 in_progress，任务文件恒为 open；审查期间执行线程是活的
+    （`review_task` 内部注册停止信号），看门狗每 10 秒巡检判定「状态漂移」
+    并强制停止 → 审查以 TaskStopped 收场（verdict=error）→ 下轮补审再被
+    同样杀掉，形成自旋：任务 P0-1-Architecture 被误杀 500+ 次，审查轮次
+    无限自增，下游 7 个任务全部卡在 waiting。
+    """
+    from orcsy.agent import ProjectAgent
+    from orcsy.config import LLMConfig, ProjectConfig
+    from orcsy.tasks.model import parse_task_file
+
+    with tempfile.TemporaryDirectory(prefix="orcsy-watchdog-") as td:
+        root = Path(td)
+        proj_dir = root / "proj"
+        (proj_dir / "tasks").mkdir(parents=True)
+        (proj_dir / "AGENT.md").write_text("指引。\n", encoding="utf-8")
+        task_path = proj_dir / "tasks" / "T-pending.md"
+        task_path.write_text(
+            "---\ntitle: 待补审任务\npriority: P1\nstatus: open\n"
+            "review_pending: true\n---\n\n正文。\n", encoding="utf-8")
+
+        proj = ProjectConfig(name="proj", path=proj_dir, tasks_dir="tasks",
+                             guide_file="AGENT.md")
+        llm = LLMConfig(api_key="k", base_url="http://localhost:9", model="m")
+        agent = ProjectAgent(proj, llm, state_dir=root / "state")
+
+        # 补审开工前必须标 in_progress：否则看门狗会把补审当状态漂移误杀。
+        task = parse_task_file(task_path)
+        agent._mark_pending_review_in_progress(task)
+        after = parse_task_file(task_path)
+        assert after.status == "in_progress", after.status
+
+        # 看门狗巡检：补审中的任务不得被停止。
+        sched = Scheduler.__new__(Scheduler)
+        sched.agents = [SimpleNamespace(
+            project=SimpleNamespace(name="proj"),
+            tasks_dir=proj_dir / "tasks")]
+        controls = get_task_controls()
+        ev = controls.begin("proj", "T-pending")
+        try:
+            sched._reap_orphan_runs(controls)
+            assert not ev.is_set(), "补审中的任务不应被看门狗误停"
+        finally:
+            controls.end("proj", "T-pending")
+        print("ok: 补审期间任务为 in_progress → 看门狗不误杀")
+
+
+def check_stop_source_recorded() -> None:
+    """停止信号须记住来源：看板点击 vs 看门狗兜底，日志/回报不得混为一谈。"""
+    from orcsy.tasks.control import TaskControls
+    controls = TaskControls()
+    controls.begin("proj", "T-1")
+    assert controls.stop_source("proj", "T-1") == ""
+    controls.stop("proj", "T-1", source="看板")
+    assert controls.stop_source("proj", "T-1") == "看板", \
+        controls.stop_source("proj", "T-1")
+    controls.end("proj", "T-1")
+    assert controls.stop_source("proj", "T-1") == "", "注销后应清掉来源记录"
+    print("ok: 停止来源如实记录（看板 / 看门狗）")
+
+
+def check_pending_review_error_falls_back_to_open() -> None:
+    """补审抛异常时任务必须回退 open+pending，不能永远卡在 in_progress。
+
+    任务卡在 in_progress 意味着：普通扫描不认（只扫 open）、依赖链全卡在
+    waiting、再无人补审——等于任务被静默吞掉。
+    """
+    from orcsy.agent import ProjectAgent
+    from orcsy.config import LLMConfig, ProjectConfig
+    from orcsy.tasks.model import parse_task_file
+
+    with tempfile.TemporaryDirectory(prefix="orcsy-watchdog-") as td:
+        root = Path(td)
+        proj_dir = root / "proj"
+        (proj_dir / "tasks").mkdir(parents=True)
+        (proj_dir / "AGENT.md").write_text("指引。\n", encoding="utf-8")
+        task_path = proj_dir / "tasks" / "T-pending.md"
+        task_path.write_text(
+            "---\ntitle: 待补审任务\npriority: P1\nstatus: open\n"
+            "review_pending: true\n---\n\n正文。\n", encoding="utf-8")
+
+        proj = ProjectConfig(name="proj", path=proj_dir, tasks_dir="tasks",
+                             guide_file="AGENT.md")
+        llm = LLMConfig(api_key="k", base_url="http://localhost:9", model="m")
+        agent = ProjectAgent(proj, llm, state_dir=root / "state")
+
+        def boom(task):
+            raise RuntimeError("模拟补审崩溃")
+
+        agent._review_pending_task = boom
+        agent._rescan_pending_reviews()
+        after = parse_task_file(task_path)
+        assert after.status == "open", f"异常后应回退 open，实为 {after.status}"
+        assert after.review_pending is True, "异常后应保持 pending 等下轮补审"
+        print("ok: 补审异常回退 open+pending（不卡在 in_progress）")
+
+
 def main() -> int:
     _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
     if callable(_stdout_reconfigure):
-        _stdout_reconfigure(encoding="utf-8", errors="replace")
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     check_reap_by_status()
     check_keep_in_progress()
     check_reap_missing_or_archived()
@@ -190,6 +290,9 @@ def main() -> int:
     check_create_tasks_keeps_running_status()
     check_partial_write_does_not_stop()
     check_running_task_mutations_rejected()
+    check_pending_review_not_reaped()
+    check_stop_source_recorded()
+    check_pending_review_error_falls_back_to_open()
     print("\n任务看门狗自检全部通过 ✅")
     return 0
 

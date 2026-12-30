@@ -621,7 +621,11 @@ def review_task(project: ProjectConfig, task: Task, work_root: Path,
         result.error = f"审查调用大模型失败：{e}"
     except TaskStopped:
         result.verdict = VERDICT_ERROR
-        result.error = "审查已被用户在看板强制停止"
+        # 如实回报停止来源：看门狗兜底停止（状态漂移）不是用户点的停止，
+        # 写成「用户在看板强制停止」会把排查方向带偏（2026-12-30 补审自旋）。
+        src = controls.stop_source(project.name, task.id) if controls else ""
+        result.error = ("审查已被强制停止" if not src
+                        else f"审查已被{src}强制停止")
     except Exception as e:  # noqa: BLE001 — 审查失败不能拖垮调度循环
         log.exception("任务 %s 审查出现未预期异常", task.id)
         result.verdict = VERDICT_ERROR

@@ -478,7 +478,7 @@ class Scheduler:
             task_id = str(item.get("task_id") or "")
             agent = by_name.get(project)
             if agent is None:
-                controls.stop(project, task_id)
+                controls.stop(project, task_id, source="看门狗")
                 continue
             base = Path(agent.tasks_dir)
             path = base / f"{task_id}.md"
@@ -508,11 +508,11 @@ class Scheduler:
                     missing = True
             if missing:
                 # 文件已删除或移走：执行已失去目标，直接停
-                if controls.stop(project, task_id):
+                if controls.stop(project, task_id, source="看门狗"):
                     log.warning("任务 %s/%s 已不存在（或已归档），已请求停止执行（看门狗）",
                                 project, task_id)
             elif status and status != "in_progress":
-                if controls.stop(project, task_id):
+                if controls.stop(project, task_id, source="看门狗"):
                     log.warning(
                         "任务 %s/%s 当前状态为 %s 但执行线程仍在运行，已请求停止（看门狗）",
                         project, task_id, status)

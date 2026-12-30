@@ -59,14 +59,45 @@ class AgentReviewMixin:
         results: list[TaskResult] = []
         for task in pending:
             self.log.info("补审任务 %s（review_pending，重跑审查不重跑任务）", task.id)
-            result = self._review_pending_task(task)
-            if result is not None:
-                self._write_back_result(task, result)
-                self._cleanup_session_bus(task)
-                self._release_claim(task)
-                self._record_health(task, result)
-                results.append(result)
+            # 开工前标 in_progress：审查期间有活着的执行线程（review_task 内部
+            # 注册停止信号），任务文件若仍是 open 会被看门狗判定「状态漂移」
+            # 并强制停止 → 审查以 error 收场 → 下轮补审再被同样杀掉，自旋。
+            self._mark_pending_review_in_progress(task)
+            try:
+                result = self._review_pending_task(task)
+                if result is not None:
+                    self._write_back_result(task, result)
+                    self._cleanup_session_bus(task)
+                    self._release_claim(task)
+                    self._record_health(task, result)
+                    results.append(result)
+                # result 为 None 表示已自行归档（审查未启用兜底），文件已移走，
+                # 无需再改状态。
+            except Exception:
+                # 补审/回写异常不能让任务永远停在 in_progress（无人扫描、
+                # 下游依赖全卡）。回退到 open 并保持 pending，下轮补审接手。
+                self.log.warning("补审任务 %s 异常，回退为待办等待下轮补审",
+                                 task.id, exc_info=True)
+                set_task_file_status(task.path, "open")
+                set_task_file_review_pending(task.path, True)
         return results
+
+    def _mark_pending_review_in_progress(self, task: Task) -> None:
+        """补审开始前把任务标成 in_progress（看门狗的状态漂移判定需要）。
+
+        补审只跑审查、不重跑执行 Agent，但审查期间同样有活着的执行线程
+        （`review_task` 内部注册停止信号）。若任务文件仍是 open，看门狗每
+        10 秒巡检就会判定「状态漂移」并强制停止——审查随即以 TaskStopped
+        收场（verdict=error），下轮补审再被同样杀掉，形成自旋：
+        2026-12-30 生产实例上任务 P0-1-Architecture 被误杀 500+ 次，
+        审查轮次无限自增，下游 7 个任务全部卡在 waiting。
+
+        任务真正结束前必须保持 in_progress（与正常执行路径一致，参见
+        `orcsy/tools/task/create.py` 里 create_tasks 不提前改 done 的同源教训）。
+        收尾状态由 `_write_back_result` 按各分支写回（done/blocked/open），
+        此处只负责开工标记。
+        """
+        self._set_status(task.path, "in_progress")
 
     def _review_pending_task(self, task: Task) -> TaskResult | None:
         """对 pending 任务只执行审查门并落结果；返回合成 TaskResult 或 None。"""

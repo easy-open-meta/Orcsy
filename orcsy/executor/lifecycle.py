@@ -312,13 +312,22 @@ class ExecutorLifecycleMixin(_ExecutorBase):
             if use_worktree and not self._transaction_rollback_reason(result):
                 self._cleanup_worktree_changes(wt_path)
         except TaskStopped:
-            self.log.warning("任务 %s 已被用户在看板强制停止", task.id)
+            # 如实回报停止来源：看门狗兜底停止（状态漂移）不是用户点的停止，
+            # 统一写成「用户在看板强制停止」会把排查方向带偏。
+            src = controls.stop_source(self.project.name, task.id)
+            if src == "看板":
+                stop_text = "已被用户在看板强制停止"
+            elif src:
+                stop_text = f"已被{src}停止"
+            else:
+                stop_text = "已被强制停止"
+            self.log.warning("任务 %s %s", task.id, stop_text)
             result.outcome = "cancelled"
-            result.notes = "已被用户在看板强制停止"
+            result.notes = stop_text
             result.turns = int(usage.get("turns", 0))
             result.prompt_tokens = int(usage.get("prompt_tokens", 0))
             result.completion_tokens = int(usage.get("completion_tokens", 0))
-            append_progress(task.path, "⏹ 已被用户在看板强制停止（可按需重新入队）")
+            append_progress(task.path, f"⏹ {stop_text}（可按需重新入队）")
             if use_worktree and not self._transaction_rollback_reason(result):
                 self._cleanup_worktree_changes(wt_path)
         except Exception as e:  # noqa: BLE001 — 单任务失败不能拖垮调度循环
