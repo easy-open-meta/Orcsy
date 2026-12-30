@@ -10,6 +10,8 @@ dimensions (Added/Fixed/Changed); for engineering details see the `docs/` design
 
 ## [Unreleased]
 
+## [0.46.3] — 2026-12-30
+
 ### Fixed / 修复
 - **Supplemental review was killed by the task watchdog, causing an infinite self-spin**: the supplemental-review path (`review_pending` tasks re-run only the review agent) never marked the task `in_progress`, so the task file stayed `open` while the review thread was alive. The watchdog (10s sweep) then judged this as status drift and force-stopped the review, which closed as `verdict=error`; the next round was killed the same way, spinning indefinitely. Observed on a local instance: one task was killed 500+ times, its review round counter grew without bound, and 7 downstream tasks stayed blocked in `waiting`. Supplemental reviews now mark the task `in_progress` before starting (and fall back to `open` + `review_pending` if the review raises), so the watchdog no longer misfires; the stop log now records whether the stop came from the dashboard or the watchdog instead of always claiming the user stopped it.
   **中文**：**补审被任务看门狗误杀，形成无限自旋**：补审路径（`review_pending` 任务只重跑审查 Agent）从不把任务标成 `in_progress`，任务文件恒为 `open` 而审查线程仍在运行；看门狗（10 秒巡检）随即判定「状态漂移」并强制停止，审查以 `verdict=error` 收场，下一轮被同样杀掉，无限自旋。本机实例实测：单任务被误杀 500+ 次、审查轮次无限自增、下游 7 个任务全部卡在 `waiting`。现补审开工前标 `in_progress`（补审异常时回退 `open` + `review_pending`），看门狗不再误杀；停止日志同时如实标注来源是看板点击还是看门狗兜底，不再一律显示「用户强制停止」。
